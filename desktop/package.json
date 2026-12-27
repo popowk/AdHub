@@ -1,0 +1,7 @@
+{
+  "name": "adhub-desktop",
+  "productName": "AdHub",
+  "version": "0.6.0",
+  "private": true,
+  "main": "main.cjs"
+}

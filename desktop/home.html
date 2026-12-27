@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>AdHub 桌面助手</title>
+<link rel="stylesheet" href="./home.css">
+<script defer src="./home.js"></script>
+</head>
+<body>
+<header><img src="./mark.svg" width="30" height="30" alt=""><strong>AdHub</strong><small>桌面助手</small><small id="version"></small></header>
+<main>
+<h1>连接投放账户</h1>
+<p>选择公司后在巨量官网登录。每个公司使用独立的浏览器登录环境。</p>
+<label for="profile">公司或团队</label>
+<input id="profile" list="profiles" maxlength="40" value="默认" placeholder="输入名称创建，或选择已有公司">
+<datalist id="profiles"></datalist>
+<div class="grid">
+<button data-op="local">巨量本地推 <span>↗</span><small>进入抖音来客，打开本地推</small></button>
+<button data-op="ad">巨量营销 <span>↗</span><small>进入巨量广告投放后台</small></button>
+</div>
+<section>
+<label for="address">AdHub 工作台地址</label>
+<input id="address" type="url" placeholder="https://你的工作台域名" spellcheck="false">
+<p>导出 CSV、TSV 或 XLSX 后可选择送到工作台预览。请核对账户和层级，确认导入后才会写入数据。</p>
+<div class="actions"><button data-op="work" class="primary">打开工作台</button><button data-op="file">选择已有报表</button></div>
+</section>
+<p id="status" role="status"></p>
+</main>
+<footer>关闭窗口后助手仍会运行。可从菜单栏或系统托盘重新打开或退出。</footer>
+</body></html>
