@@ -1,3 +1,4 @@
+import { fields } from './feedback.mjs';
 import { aggregate,dayNow,digest,num,pick,resolveQuery,shift,span,targetKey } from './domain.mjs';
 
 const kinds=['missing','feedback','pending','difference','traffic','future'];
@@ -26,7 +27,8 @@ export function inspectQuality(query,rows,accounts,other,today=dayNow()){
   for(const r of rows){
     if(r.day>today){add('future',r,'获客日在未来','核对日期格式和时区');continue}
     if(r.leads==null)add('feedback',r,'回访五项均未填','补充该来源的销售回访汇总');
-    else if(r.pending)add('pending',r,'还有 '+r.pending+' 条留资待核实','确认跟进结果后更新当日完整汇总',{pending:r.pending});
+    else if(r.pending)add('pending',r,'还有 '+r.pending+' 条留资待核实','确认跟进结果后更新当日完整汇总',{
+      pending:r.pending,feedback:Object.fromEntries(fields.map(f=>[f,r[f]]))});
     if(r.day===today)continue;
     if(r.clicks>r.impressions||!r.impressions&&r.cents>0)
       add('traffic',r,!r.impressions?'展示为零但有点击或花费':'点击量大于展示量','核对展示、点击与花费的报表口径');

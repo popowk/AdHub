@@ -74,7 +74,7 @@ async function start(){
     toast(outcome==='ok'?'巨量授权成功':'未能完成授权，请检查配置与登录状态');
   }
 }
-const rp=()=>reportCenter({state,data:analysis,api,heading,filters,pager,copy,refresh,toast,info});
+const rp=()=>reportCenter({state,data:analysis,api,heading,filters,pager,copy,refresh,toast,info,field,modal,dialog});
 const ix=()=>insights({v,state,api,heading,filters,field,dialog,modal,render,refresh,toast,pager,pageSize,sorted,showObject});
 const pl=()=>planning({state,book,info,api,heading,field,selectField,dateFields,selectedDates,copy,toast,refresh,pager,dialog,modal});
 const st=()=>studio({info,state,work,v,api,heading,dialog,modal,field,selectField,dateFields,selectedDates,copy,toast,refresh,pager,error});
@@ -472,10 +472,16 @@ setInterval(async()=>{
   if(state.route==='goals'&&!app.querySelector('#pl-search:focus')&&$('#pl-search')?.value===state.planSearch){
     await refresh(true).catch(()=>{});return;
   }
-  if(!['home','mcp','ideas'].includes(state.route))return;
+  const reporting=['reports','quality'].includes(state.route);
+  if(!reporting&&!['home','mcp','ideas'].includes(state.route))return;
+  const active=seq;
   try{
     const result=await api('suggestions?space='+state.space+'&limit=1');
-    if(result.unread!==ideas.unread||result.last?.at!==ideas.last?.at)await refresh();
+    if(active!==seq||modal.open)return;
+    const date=$('#rp-date');
+    if(reporting&&(document.activeElement?.matches('input,select')||date&&date.value!==date.defaultValue))return;
+    const changed=reporting&&(result.batch!==ideas.batch||result.today!==ideas.today||result.items[0]?.id!==ideas.items[0]?.id);
+    if(changed||result.unread!==ideas.unread||!reporting&&result.last?.at!==ideas.last?.at)await refresh(reporting);
   }catch{}
 },12000);
 start().catch(err=>{

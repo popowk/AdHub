@@ -88,7 +88,7 @@ try{
   await click('[data-act=columns][data-value=base]');
   await checkStudio({page,origin,tool,click,byAction,heading,width});
   await checkPlanning({page,tool,click,byAction,heading,width});
-  await checkReports({page,click,byAction,heading,width});
+  await checkReports({page,click,byAction,heading,width,tool});
   await click('.side a[href="#home"]');await heading('投放总览');
   console.log('Passed: common dates, CSV comparison, alerts, rules, score, tags, grouped creatives, HTML escaping');
   await page.setViewportSize({width:390,height:844});

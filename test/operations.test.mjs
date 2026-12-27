@@ -1,3 +1,5 @@
+import { followupWorkbook } from '../src/followup.mjs';
+import { inflateRawSync,crc32 } from 'node:zlib';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -181,4 +183,26 @@ test('closed reports persist over restarts, skip partial dates and regenerate af
   next.importRows([row({cost:11})]);
   assert.equal(next.reports.read(q).history[0].cost,11);
   next.close();
+});
+
+test('return worksheet keeps long IDs as text, empty feedback blank, demo provenance and untrusted names as strings',async()=>{
+  await assert.rejects(followupWorkbook([],'live'),/没有/);
+  await assert.rejects(followupWorkbook(Array(30001),'live'),/3 万/);
+  const book=await followupWorkbook([row({name:'=1+2 & 站房 <test>',objectId:'0009007199254740993'}),row({...crm(),objectId:'002'})],'demo');
+  const parts={};
+  for(let i=0;book.readUInt32LE(i)===0x04034b50;){
+    const n=book.readUInt16LE(i+26),key=book.toString('utf8',i+30,i+30+n),start=i+30+n+book.readUInt16LE(i+28);
+    const end=start+book.readUInt32LE(i+18),body=inflateRawSync(book.subarray(start,end));
+    assert.equal(crc32(body),book.readUInt32LE(i+14));
+    parts[key]=body.toString();
+    i=end;
+  }
+  assert.equal(Object.keys(parts).length,6);
+  const xml=parts['xl/worksheets/sheet1.xml'];
+  assert.match(xml,/r="E2" t="inlineStr"[^>]*><is><t [^>]+>0009007199254740993</);
+  assert.match(xml,/=1\+2 &amp; 站房 &lt;test&gt;/);
+  assert.doesNotMatch(xml,/<f[ >]/);
+  assert.match(xml,/r="G2" s="3"><\/c>/);
+  assert.match(xml,/r="G3" s="3"><v>8<\/v>/);
+  assert.match(xml,/>demo<\/t>/);
 });

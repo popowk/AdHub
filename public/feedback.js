@@ -119,3 +119,62 @@ export function openFeedback({state,dialog,modal,field,selectField,api,afterImpo
     }
   };
 }
+
+// A one-row update uses the same preview and atomic apply as file imports.
+export function quickFeedback(r,{api,modal,dialog,field,refresh,toast}){
+  const {day,level,account,platform,objectId,name}=r;
+  const fields={leads:'去重留资',qualified:'有效项目',pending:'待核实',quoted:'已报价',won:'已成交'};
+  const inputs=Object.entries(fields).map(([id,label])=>field(label,
+    `<input id="quick-${id}" type="number" min="0" step="1" required inputmode="numeric" value="${r.feedback?.[id]??''}">`)).join('');
+  dialog('回填当日销售结果',`<div><h3>${e(name)}</h3><p class="note">${day} · ${e(describe(r))}</p></div>
+    <p>填写这个来源在获客日的完整结果。只更新回访数字，消耗和平台转化保持不变。</p>
+    <div class="formrow" id="quick-fields">${inputs}</div>
+    <div class="between wrap"><small>没有留资时五项均为 0。</small><button type="button" id="quick-none" class="link">确认无留资</button></div>
+    <div id="quick-summary" class="stack" hidden></div>
+    <div class="d-actions">${btn('close','取消')}<button id="quick-save" class="btn primary" type="button">核对结果</button></div>`);
+  const group=$('#quick-fields'),save=$('#quick-save'),empty=$('#quick-none'),summary=$('#quick-summary'),error=modal.querySelector('.error');
+  const controls=[...group.querySelectorAll('input'),empty,save];
+  const current=()=>save.isConnected&&modal.open;
+  let approval;
+  const reset=()=>{
+    approval=null;save.textContent='核对结果';summary.hidden=true;error.hidden=true;
+  };
+  group.oninput=reset;
+  empty.onclick=()=>{reset();group.querySelectorAll('input').forEach(el=>el.value='0')};
+  save.onclick=async()=>{
+    const row={day,level,account,platform,objectId,name};
+    for(const id of Object.keys(fields)){
+      const input=$('#quick-'+id);
+      if(!input.reportValidity())return;
+      row[id]=input.value;
+    }
+    controls.forEach(el=>el.disabled=true);
+    error.hidden=true;
+    try{
+      if(approval){
+        await api('feedback/apply',approval);
+        if(current())modal.close();
+        toast('已回填 '+day+' 的销售结果');
+        await refresh(true);
+        return;
+      }
+      const request={space:'live',rows:[row]};
+      const result=await api('feedback/preview',request);
+      if(!current())return;
+      const item=result.items[0];
+      if(item.status==='unchanged')throw Error('回访结果没有变化');
+      if(!['ready','replace'].includes(item.status))throw Error(item.reason||'请刷新数据后核对来源');
+      const replace=item.status==='replace';
+      const line=(label,v)=>`<tr><td>${label}</td>${numbers(v).map(n=>'<td>'+n+'</td>').join('')}</tr>`;
+      summary.innerHTML=`<div class="scroll"><table class="quick-table"><thead><tr><th></th><th>留资</th><th>有效</th><th>待核实</th><th>报价</th><th>成交</th></tr></thead>
+        <tbody>${replace?line('原有',item.before):''}${line('本次',item.after)}</tbody></table></div>
+        ${replace?'<p class="note">确认后会覆盖表中原有的五项回访结果。</p>':''}`;
+      summary.hidden=false;
+      approval={...request,snapshot:result.snapshot,allowReplace:replace};
+      save.textContent=replace?'确认覆盖回访':'确认回填';
+    }catch(err){
+      if(current()){reset();error.hidden=false;error.textContent=err.message}
+      else toast(err.message);
+    }finally{controls.forEach(el=>el.disabled=false)}
+  };
+}

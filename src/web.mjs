@@ -1,3 +1,4 @@
+import { followupWorkbook } from './followup.mjs';
 import { upload,serve,remove } from './media.mjs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -78,6 +79,12 @@ export function createWeb(shared,updates){
       if(get){
         const space=spaceOf(q.space);
         if(path==='/api/quality')return ok(store.quality.list(q));
+        if(path==='/api/quality/followup.xlsx'){
+          const file=await followupWorkbook(store.quality.exportRows({...q,mode:'feedback'}),space);
+          res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition':'attachment; filename="AdHub-'+space+'-CRM.xlsx"'});
+          return res.end(file);
+        }
         if(path==='/api/quality/export')return ok(store.quality.exportRows(q));
         if(path==='/api/reports')return ok(store.reports.read(q,true));
         if(path==='/api/goals')return ok(store.planning.list(q));
@@ -93,7 +100,7 @@ export function createWeb(shared,updates){
           localSetup:localHost(host)?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB?dbPath:null}:null});
         if(path==='/api/jobs')return ok({schedules:store.jobs.list(),pending:store.jobs.tasks(100),recent:store.jobs.tasks(10,0,true)});
         if(path==='/api/review')return ok(store.review(q,true));
-        if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space)});
+        if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space),batch:store.batches(space)[0]?.id??0,today:dayNow()});
         if(path==='/api/batches')return ok(store.batches(space));
       }
       if(!post)return send(404,{error:'地址不存在'});

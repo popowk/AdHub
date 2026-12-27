@@ -1,3 +1,4 @@
+import { quickFeedback } from './feedback.js';
 import { $,e,icon,btn,channels,levels,metrics,states,badge,platform,number,fmt,shift,short,seg,empty,options } from './view.js';
 import { download,feedbackTemplate } from './import.js';
 
@@ -53,16 +54,17 @@ export function reportText(r){
   return lines.join('\n')+'\n';
 }
 
-export function reportCenter({state,data,api,heading,filters,pager,copy,refresh,toast,info}){
+export function reportCenter({state,data,api,heading,filters,pager,copy,refresh,toast,info,field,modal,dialog}){
   const action=(k,name,symbol,css='btn',more='')=>btn('rp-'+k,name,symbol,css,more);
   function quality(){
     const s=data.summary,c=s.counts;
     const tabs=Object.fromEntries(Object.keys(kinds).map(k=>[k,kinds[k]+' '+(k==='all'?Object.values(c).reduce((a,b)=>a+b,0):c[k])]));
-    const tools=`<div class="tools">${action('export','导出问题','Download')}${action('follow','下载回访清单','FileSpreadsheet')}
+    const tools=`<div class="tools">${action('export','导出问题','Download')}${action('excel','回访清单 · Excel','FileSpreadsheet')}${action('follow','回访 CSV','Download')}
       ${btn('crm','导入销售回访','Upload','btn primary')}</div>`;
-    const lines=data.items.map(r=>`<tr><td>${r.day}<small>${platform(r.platform)}</small></td>
+    const lines=data.items.map((r,i)=>`<tr><td>${r.day}<small>${platform(r.platform)}</small></td>
        <td>${badge(badgeTone(r.kind),kinds[r.kind])}</td><td>${e(r.name||'账户汇总')}<small>${e(r.account)}${r.objectId?' / '+e(r.objectId):''}</small></td>
-       <td>${e(r.reason)}<small>${e(r.action)}</small></td></tr>`).join('');
+       <td>${e(r.reason)}<small>${e(r.action)}</small>
+       ${state.space==='live'&&['feedback','pending'].includes(r.kind)?action('fill','回填结果',null,'link','data-value="'+i+'"'):''}</td></tr>`).join('');
     return heading('按已结束的账户日核对缺报。回访缺口按投放记录统计，同一行可能有多项问题。',filters())+
       `<div class="stack"><div class="cards">
         ${indicator('日报覆盖',count(s.covered,s.expected),s.covered+' / '+s.expected+' 个账户日')}
@@ -124,11 +126,20 @@ export function reportCenter({state,data,api,heading,filters,pager,copy,refresh,
   async function act(b){
     const {act,value:v}=b.dataset;
     const op=act.slice(3);
+    if(op==='fill'&&state.space==='live')return quickFeedback(data.items[Number(v)],{api,dialog,modal,field,refresh,toast});
+    if(op==='excel'){
+      const res=await fetch('/api/quality/followup.xlsx?'+args(data.query));
+      if(!res.ok)throw Error((await res.json()).error||'下载失败，请重新登录后再试');
+      const a=document.createElement('a');
+      a.download='AdHub-'+data.query.space+'-CRM-'+data.query.end+'.xlsx';
+      a.href=URL.createObjectURL(await res.blob());
+      a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);return;
+    }
     if(op==='export'||op==='follow'){
       const feedback=op==='follow';
       const rows=await api('quality/export?'+args({...data.query,mode:feedback?'feedback':'issues',kind:state.qualityKind}));
       if(!rows.length)return toast('当前范围没有需要导出的记录');
-      const demo=state.space==='demo';
+      const demo=data.query.space==='demo';
       const list=feedback?[[...feedbackTemplate()[0],'数据空间'],...rows.map(r=>[r.day,channels[r.platform],r.account,levels[r.level],r.objectId,r.name,r.leads,r.qualified,r.pending,r.quoted,r.won,demo?'demo':'live'])]:
         [['日期','平台','账户ID','层级','对象ID','名称','类型','原因','建议'],...rows.map(r=>[r.day,channels[r.platform],r.account,levels[r.level],r.objectId,r.name,kinds[r.kind],r.reason,r.action])];
       return download('AdHub-'+(demo?'demo-':'')+(feedback?'CRM':'quality')+'-'+state.end+'.csv',list);
