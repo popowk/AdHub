@@ -4,10 +4,10 @@ import { download } from './import.js';
 const criteria={minSpend:'最低消耗（元）',minImpressions:'最低展示量',minConversions:'最低转化数',minLeads:'最低留资数',
   minProjects:'最低有效项目数',changePct:'变化幅度（%）',pendingPct:'待核实占比（%）'};
 const label={scene:'应用场景',opening:'开场形式'};
-const scoreLabels={lower:'成本降低',higher:'成本升高',flat:'成本平稳',observing:'观察中',incomplete:'报表不全',feedback:'回访未齐',sample:'样本不足',mix:'对象有变化'};
+const scoreLabels={lower:'成本降低',higher:'成本升高',flat:'成本平稳',observing:'观察中',sync:'日报同步缺口',incomplete:'报表不全',feedback:'回访未齐',sample:'样本不足',mix:'对象有变化',overlap:'同期有其他调整'};
 const compareKeys=['cost','impressions','clicks','ctr','cpc','conversions','cpa','leads','pending','qualified','qualifiedRate','projectCost','quoted','won'];
 const cls=kind=>['unconverted','quality','cpa','higher'].includes(kind)?'high':
-  ['lower','reference'].includes(kind)?'good':['ctr','spend','missing','pending','above','noProjects'].includes(kind)?'medium':'';
+  ['lower','reference'].includes(kind)?'good':['ctr','spend','overlap','missing','pending','above','noProjects'].includes(kind)?'medium':'';
 const signed=n=>(n>0?'+':'')+number(n)+'%';
 const keyValue=(key,v)=>'data-'+key+'="'+e(v)+'"';
 const id=v=>keyValue('id',v);
@@ -40,11 +40,25 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
   const detailBtn=(key,name)=>btn('detail',e(name),'ChevronRight','link ix-name',value(key));
   const count=(total,page,act)=>`<div class="listfoot between"><span>共 ${total} 条</span>${pager(page,total,pageSize,act)}</div>`;
   const tools=()=>`<div class="tools">${btn('ask','复制分析指令','Sparkles')}${btn('ix-rules','预警设置','SlidersHorizontal')}</div>`;
+  const {current,previous}=v.insights.excluded;
+  const coverage=[current&&`${current} 个账户本期暂停预警`,previous&&`${previous} 个账户暂停环比预警`].filter(Boolean).join('，');
   function brief(){
     const first=alerts.find(a=>!a.resolvedAt);
     return `<div class="ix-brief between wrap"><a href="#alerts" class="flex">${icon('Bell')}${badge(first?.priority||'good',open+' 条待处理预警')}
-      ${first?`<span>${e(first.name)} · ${e(first.title)}</span>`:''}${icon('ChevronRight')}</a>
-      <a class="link" href="#compare">平台对比 ${icon('ArrowRight')}</a></div>`;
+      ${coverage?badge('medium','日报同步缺口'):''}${first?`<span>${e(first.name)} · ${e(first.title)}</span>`:''}${icon('ChevronRight')}</a>
+      <div class="tools">${btn('cpa','成本拆解','ChartColumnBig','link')}<a class="link" href="#compare">平台对比 ${icon('ArrowRight')}</a></div></div>`;
+  }
+  const driverMap=new Map(v.insights.drivers.map(d=>[d.alertId,d]));
+  function contributions(r,expand=false){
+    if(!r)return '';
+    const amount=n=>(n>0?'+':n<0?'−':'')+fmt('cost',Math.abs(n));
+    if(!r.parts.length)return `<p class="note">${metrics[r.metric]} · ${e(r.reason)}</p>`;
+    const max=Math.max(.01,...r.parts.map(d=>Math.abs(d.contribution)));
+    return `<details class="ix-driver" ${expand?'open':''}><summary>${metrics[r.metric]} ${amount(r.difference)} · ${r.parts[0].label}贡献 ${amount(r.parts[0].contribution)}</summary>
+      ${r.parts.map(d=>`<div class="ix-part"><span>${d.label}<small>${number(d.previous,0,4)}${d.unit} → ${number(d.current,0,4)}${d.unit}</small></span>
+        <div class="ix-track"><i class="${d.contribution>0?'plus':'minus'}" style="width:${100*Math.abs(d.contribution)/max}%"></i></div>
+        <strong>${amount(d.contribution)}</strong></div>`).join('')}
+      <p class="note">优先${r.parts[0].action}。按对数平均法拆解两期单位成本差额，正值推高成本，负值抵消涨幅。分项只说明数字关系，不能证明因果。</p></details>`;
   }
   function alertsPage(){
     const pending=state.alertTab!=='done';
@@ -53,9 +67,10 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
     const visible=rows.slice(page*pageSize,(page+1)*pageSize);
     return heading(`${v.query.start} 至 ${v.query.end} · 比较 ${short(v.prevStart)} – ${short(v.prevEnd)}`,filters())+
       `<div class="stack"><div class="between wrap">${seg('ix-alerts',{open:'待处理 '+open,done:'已处理 '+(alerts.length-open)},state.alertTab)}${tools()}</div>
+      ${coverage?`<div class="hint alert">${coverage}。请到<a class="link" href="#accounts">账户管理</a>补跑日报。</div>`:''}
       <div class="panel">${visible.map(a=>`<article class="ix-alert">
         <div class="flex wrap">${badge(a.resolvedAt?'good':a.priority,a.title)}${platform(a.platform)}${detailBtn(a.target,a.name)}<small>${e(a.account)} · ${e(a.objectId)}</small></div>
-        <div class="between wrap"><div class="ix-copy"><b>${e(a.evidence)}</b><p>${e(a.action)}</p>${a.resolvedAt?`<small>处理时间 ${dateTime(a.resolvedAt)}</small>`:''}</div>
+        <div class="between wrap"><div class="ix-copy"><b>${e(a.evidence)}</b><p>${e(a.action)}</p>${contributions(driverMap.get(a.id))}${a.resolvedAt?`<small>处理时间 ${dateTime(a.resolvedAt)}</small>`:''}</div>
           ${btn('ix-resolve',a.resolvedAt?'重新打开':'标为已处理',a.resolvedAt?'History':'Check','btn',id(a.id))}</div></article>`).join('')||
         empty('CircleCheck',pending?'当前范围没有待处理预警':'尚无已处理预警',v.totals.rowCount?'仅在满足样本和覆盖条件时提示。':'当前范围没有投放数据，请切换日期或导入报表。')}
         ${rows.length>pageSize?count(rows.length,page,'ix-page'):''}</div>
@@ -71,7 +86,7 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
     if(state.columns==='groups'){
       const dim=state.dimension;
       const list=groups.filter(r=>r.dimension===dim);
-      const keys=['cost','ctr','conversions','cpa','qualified','projectCost','won'];
+      const keys=['cost','impressions','clicks','ctr','conversions','cvr','cpa'];
       return `<div class="list-h ix-tags">${seg('ix-dim',label,dim)}<span class="note">按平台与账户分别汇总，点击标签筛选素材。</span></div>
         <div class="scroll"><table><thead><tr><th>${label[dim]}</th><th>平台</th><th>账户</th><th>素材数</th>${keys.map(k=>`<th>${metrics[k]}</th>`).join('')}</tr></thead>
         <tbody>${list.map((r,i)=>`<tr><td>${btn('ix-filter',e(r.tag||'未标注'),null,'link',value(i))}</td><td>${platform(r.platform)}</td><td>${e(r.account)}</td><td>${r.count}</td>${keys.map(k=>`<td>${display(k,r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -83,13 +98,14 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
       return `<article class="ix-material"><div class="ix-identity"><div class="flex wrap">${platform(o.platform)}${detailBtn(o.key,o.name)}</div>
         <div class="flex wrap">${[m.tags.scene,m.tags.opening].filter(Boolean).map(t=>badge('',t)).join('')}${btn('ix-edit','编辑标签',null,'link',value(o.key))}</div></div>
         <div class="ix-copy">${badge(cls(m.kind),m.title)}<p>${e(m.evidence)}</p><p class="note">${e(m.action)}</p></div>
-        <div class="ix-figures"><small>消耗 ${fmt('cost',o.cost)}</small><b>${o.qualified==null?'平台转化 '+o.conversions:'有效项目 '+o.qualified+(o.provisional?' *':'')}</b></div></article>`;
+        <div class="ix-figures"><small>消耗 ${fmt('cost',o.cost)}</small><b>平台转化 ${o.conversions} · ${fmt('cpa',o.cpa)}</b></div></article>`;
     }).join('')||empty('Search','未找到匹配素材')}${count(data.length,page,'page')}</div>`;
   }
   function detail(o){
     const m=byKey.get(o.key);
-    if(!m)return '';
-    return `<section class="ix-diagnosis stack"><div class="between wrap"><h2>素材诊断</h2>${badge(cls(m.kind),m.title)}</div>
+    const drivers=v.insights.drivers.filter(d=>d.target===o.key).map(r=>contributions(r,true)).join('');
+    if(!m)return drivers;
+    return drivers+`<section class="ix-diagnosis stack"><div class="between wrap"><h2>素材诊断</h2>${badge(cls(m.kind),m.title)}</div>
       <div class="ix-copy"><b>${e(m.evidence)}</b><p>${e(m.action)}</p></div>
       <div class="between wrap"><span class="note">${e(m.tags.scene||'场景未标注')} · ${e(m.tags.opening||'开场未标注')}</span>${btn('ix-edit','编辑标签',null,'link',value(o.key))}</div></section>`;
   }

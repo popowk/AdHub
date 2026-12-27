@@ -4,7 +4,7 @@ export const icon=n=>`<svg aria-hidden="true" class="icon"><use href="/icons.svg
 export const btn=(act,text,symbol,css='btn',extra='')=>`<button type="button" class="${css}" data-act="${act}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 export const ghost=(action,label,symbol)=>btn(action,'',symbol,'ghost',`aria-label="${label}" title="${label}"`);
 export const options=(map,value)=>Object.entries(map).map(([k,v])=>`<option value="${e(k)}" ${k===value?'selected':''}>${e(v)}</option>`).join('');
-export const names={home:'投放总览',goals:'目标与预算',strategies:'策略知识库',plan:'计划复盘',material:'素材复盘',library:'素材库',experiments:'投放实验',ideas:'AI 建议',compare:'平台对比',alerts:'异常预警',data:'数据来源',mcp:'MCP 连接',jobs:'自动复盘',updates:'系统更新'};
+export const names={home:'投放总览',audience:'地域与时段',changes:'调整与效果',reports:'日报与周报',quality:'数据质量',goals:'目标与预算',strategies:'策略知识库',plan:'计划复盘',material:'素材复盘',library:'素材库',experiments:'投放实验',ideas:'AI 建议',compare:'平台对比',alerts:'异常预警',data:'数据来源',accounts:'账户管理',mcp:'MCP 连接',jobs:'自动复盘',updates:'系统更新'};
 export const channels={all:'全部平台',local:'巨量本地推',ad:'巨量营销'};
 export const states={new:'待处理',accepted:'已采纳',applied:'已执行',dismissed:'已忽略'};
 export const levels={plan:'投放计划',material:'视频素材'};
@@ -31,8 +31,10 @@ export function statusNote(view){
   return !t.rowCount?'暂无记录':!t.crmComplete?`回访覆盖 ${t.crmRows}/${t.rowCount} 行。未回填记录不计作无效，回访不全时隐藏项目成本。`:
     t.pending?`尚有 ${t.pending} 条线索待核实，有效项目成本按当前回访结果暂计。`:'回访数据已齐。项目成本按总消耗除以去重有效项目数计算。';
 }
-function change(m,a,b){
-  if(!a.rowCount||!b.rowCount||a.days!==b.days||a[m]==null||!b[m])return '<span>暂无可比数据</span>';
+function change(m,{totals:a,previous:b,comparisonStatus:s}){
+  if(!s?.comparable||m==='projectCost'&&!s.projectComparable)return '<span>暂停环比</span>';
+  if(!a?.rowCount||!b?.rowCount||!Number.isFinite(a[m])||!Number.isFinite(b[m]))return '<span>暂无可比数据</span>';
+  if(b[m]===0)return '<span>上期为零</span>';
   const value=100*(a[m]/b[m]-1);
   if(Math.abs(value)<0.05)return '<span>较上期持平</span>';
   const good=(value>0)!==cash.has(m);
@@ -46,18 +48,21 @@ function spark(daily,key,color){
   const d=pointsToPath(pts);
   return `<svg aria-hidden="true" viewBox="0 0 100 34" preserveAspectRatio="none" class="spark" style="color:${color}"><defs><linearGradient id="sp-${key}" x1="0" x2="0" y1="0" y2="1"><stop stop-color="currentColor" stop-opacity=".20"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path d="${d}L100 34H0Z" fill="url(#sp-${key})"/><path d="${d}" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
 }
-export function kpis(v,active){
+export function kpis(v,active,projects=false){
   const list=[['cost','Wallet','var(--violet)'],['conversions','MousePointerClick','var(--teal)'],['cpa','Crosshair','#e3a04c'],
-    v.totals.crmRows?['projectCost','BadgeCheck','#648ee9']:['ctr','ChartNoAxesCombined','#648ee9']];
+    projects&&v.totals.crmRows?['projectCost','BadgeCheck','#648ee9']:['ctr','ChartNoAxesCombined','#648ee9']];
+  const s=v.comparisonStatus;
+  const note=!s?.comparable?(s?.reason||'两期数据完整性尚未确认')+'，暂不计算环比。':
+    projects&&v.totals.crmRows&&!s.projectComparable?(s.projectReason||'项目样本不足')+'，暂不比较有效项目成本。':'';
   return `<div class="cards">${list.map(([k,i,c])=>`<button data-act="metric" data-value="${k}" aria-pressed="${active===k}" class="panel kpi ${active===k?'is-on':''}">
     <span class="krow">${icon(i)}${metrics[k]}${k==='projectCost'&&v.totals.provisional?' · 暂计':''}</span>
-    <span class="amount">${fmt(k,v.totals.rowCount?v.totals[k]:null)}</span><span class="kbase">${change(k,v.totals,v.previous)}</span>${spark(v.daily,k,c)}</button>`).join('')}</div>`;
+    <span class="amount">${fmt(k,v.totals.rowCount?v.totals[k]:null)}</span><span class="kbase">${change(k,v)}</span>${spark(v.daily,k,c)}</button>`).join('')}</div>${note?`<p class="note">${e(note)}</p>`:''}`;
 }
 const hue=k=>k==='local'?'var(--violet)':'var(--teal)';
 const activeChannels=v=>['local','ad'].filter(k=>v.daily.some(d=>d[k].rowCount));
-export function chart(v,key,id='trend'){
+export function chart(v,key,id='trend',choices=metrics){
   return `<section class="panel chartwrap"><div class="between wrap"><h2>投放趋势</h2>
-  ${id==='trend'?`<label class="select">${metrics[key]} ${icon('ChevronDown')}<select aria-label="趋势指标" id="chart-key">${options(metrics,key)}</select></label>`:`<small>${metrics[key]}</small>`}</div>
+  ${id==='trend'?`<label class="select">${metrics[key]} ${icon('ChevronDown')}<select aria-label="趋势指标" id="chart-key">${options(choices,key)}</select></label>`:`<small>${metrics[key]}</small>`}</div>
   <div class="legend">${activeChannels(v).map(platform).join('')}</div><div id="${id}" class="plot"></div></section>`;
 }
 const get=(day,k,m)=>day[k].rowCount?day[k][m]:null;

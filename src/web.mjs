@@ -1,24 +1,30 @@
+import { followupWorkbook } from './followup.mjs';
 import { upload,serve,remove } from './media.mjs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { openStore, spaceOf } from './store.mjs';
-import { BadInput, check, version, dayNow, pick } from './domain.mjs';
+import { BadInput, check, version, dayNow } from './domain.mjs';
 import { failure, rpc, protocolOf, supported, modern } from './protocol.mjs';
 import { createAuth } from './auth.mjs';
 import { automation } from './automation.mjs';
 
+const localHost=h=>['localhost','127.0.0.1','::1','[::1]'].includes(h);
+export function validateAccess({host,origin},env=process.env){
+  const password=env.ADHUB_PASSWORD||'',token=env.ADHUB_MCP_TOKEN||'';
+  const local=localHost(host)&&(!origin||localHost(new URL(origin).hostname));
+  if(!local&&(!origin||password.length<12))throw Error('非本机部署须设置 ADHUB_ORIGIN 和至少 12 位 ADHUB_PASSWORD');
+  if(token&&token.length<24)throw Error('ADHUB_MCP_TOKEN 至少 24 位');
+  if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
+  return {local,password,token};
+}
+
 export function createWeb(shared,updates){
   const {host,port,origin,address,dbPath,mcpPath,sessions,attempts,states}=shared;
   const env=process.env;
-  const password=env.ADHUB_PASSWORD||'', token=env.ADHUB_MCP_TOKEN||'';
-
-  const localHost=h=>['localhost','127.0.0.1','::1','[::1]'].includes(h);
-  if((!localHost(host)||(origin&&!localHost(new URL(origin).hostname)))&&(!origin||password.length<12))throw Error('非本机部署须设置 ADHUB_ORIGIN 和至少 12 位 ADHUB_PASSWORD');
-  if(token&&token.length<24)throw Error('ADHUB_MCP_TOKEN 至少 24 位');
-  if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
+  const {local,password,token}=validateAccess(shared,env);
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   const same=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -46,6 +52,9 @@ export function createWeb(shared,updates){
       let uri;
       try {uri=new URL(req.url,'http://localhost')}catch{return send(400,{error:'请求地址无效'})}
       const path=uri.pathname;
+      // The panel may probe the upstream via loopback without the public Host.
+      // This route discloses readiness only, even when accessed through the proxy.
+      if((req.method==='GET'||req.method==='HEAD')&&path==='/healthz')return ok({ok:true});
       const allowed=origin?[origin]:['http://127.0.0.1:'+port,'http://localhost:'+port,'http://[::1]:'+port];
       if(!allowed.some(s=>new URL(s).host===req.headers.host) || (req.headers.origin&& !allowed.includes(req.headers.origin)))
         return send(403,{error:'来源未获准，请使用配置的访问地址'});
@@ -77,6 +86,19 @@ export function createWeb(shared,updates){
       }
       if(get){
         const space=spaceOf(q.space);
+        if(path==='/api/analysis')return ok(store.analysis.read(q,true));
+        if(path==='/api/adjustments/targets')return ok(store.adjustments.targets(space));
+        if(path==='/api/adjustments')return ok(store.adjustments.list(q,true));
+        if(path==='/api/effects')return ok(store.adjustments.effects(q,true));
+        if(path==='/api/quality')return ok(store.quality.list(q));
+        if(path==='/api/quality/followup.xlsx'){
+          const file=await followupWorkbook(store.quality.exportRows({...q,mode:'feedback'}),space);
+          res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition':'attachment; filename="AdHub-'+space+'-CRM.xlsx"'});
+          return res.end(file);
+        }
+        if(path==='/api/quality/export')return ok(store.quality.exportRows(q));
+        if(path==='/api/reports')return ok(store.reports.read(q,true));
         if(path==='/api/goals')return ok(store.planning.list(q));
         if(path==='/api/strategies')return ok(store.knowledge.list(q,true));
         if(path==='/api/strategies/source')return ok(store.knowledge.candidate(q));
@@ -85,12 +107,18 @@ export function createWeb(shared,updates){
         if(path==='/api/studio/targets')return ok(store.studio.listTargets(space));
         if(path==='/api/idea')return ok(store.idea(space,q.id));
         if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),demo:store.catalog('demo'),
+          runtime:{node:process.versions.node,port,local},
           hasPassword:!!password,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
           oauth:auth.status(),updates:updates.status(),
-          localSetup:localHost(host)?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB?dbPath:null}:null});
+          localSetup:local?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB||env.ADHUB_DATA_DIR?dbPath:null}:null});
+        if(path==='/api/accounts')return ok(store.accounts.list());
+        if(path==='/api/allocation')return ok(store.allocate(q));
         if(path==='/api/jobs')return ok({schedules:store.jobs.list(),pending:store.jobs.tasks(100),recent:store.jobs.tasks(10,0,true)});
-        if(path==='/api/review')return ok(store.review(q,true));
-        if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space)});
+        if(path==='/api/cpa')return ok(store.cpa.read(q));
+        if(path==='/api/creative-review')return ok(store.creativeReview.read(q));
+        if(path==='/api/sales')return ok(store.sales(q));
+        if(path==='/api/review')return ok(store.review(q,true,q.pending==='1'));
+        if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space),batch:store.batches(space)[0]?.id??0,revision:store.revision(),today:dayNow()});
         if(path==='/api/batches')return ok(store.batches(space));
       }
       if(!post)return send(404,{error:'地址不存在'});
@@ -98,7 +126,7 @@ export function createWeb(shared,updates){
       const chunks=[];let bytes=0;
       for await(const buf of req){
         bytes+=buf.length;
-        if(bytes>(path==='/api/import'?16:1)*1024*1024)return send(413,{error:'请求过大，请分批导入'});
+        if(bytes>(['/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:'请求过大，请分批导入'});
         chunks.push(buf);
       }
       let body;
@@ -127,7 +155,13 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',cookie(s,43200));return ok({ok:true});
       }
       if(path==='/api/logout'){sessions.delete(keyOf(req));res.setHeader('Set-Cookie',cookie('',0));return ok({ok:true})}
-      if(path==='/api/import')return ok(store.importRows(body.rows,body.crmOnly?'CRM':pick(body.source??'CSV',['CSV','XLSX'],'来源'),body.crmOnly===true));
+      if(path==='/api/breakdown/preview')return ok(store.analysis.preview(body));
+      if(path==='/api/breakdown/apply')return ok(store.analysis.apply(body));
+      if(path==='/api/adjustments')return ok(store.adjustments.change(body));
+      if(path==='/api/feedback/preview')return ok(store.feedback.preview(body));
+      if(path==='/api/feedback/apply')return ok(store.feedback.apply(body));
+      if(path==='/api/import/preview')return ok(store.daily.preview(body));
+      if(path==='/api/import')return ok(store.daily.apply(body));
       if(path==='/api/alerts/rules')return ok(store.saveRules(body));
       if(path==='/api/alerts/resolve')return ok(store.resolveAlert(body));
       if(path==='/api/goals')return ok(store.planning.change(body));
@@ -137,6 +171,7 @@ export function createWeb(shared,updates){
       if(path==='/api/studio/remove-video')return ok(await remove(store.studio,dbPath,body));
       if(path==='/api/material/tags')return ok(store.setTags(body));
       if(path==='/api/decision')return ok(store.decide(body));
+      if(path==='/api/accounts')return ok(await jobs.accounts(body));
       if(path==='/api/sync')return ok(await jobs.sync(body));
       if(path==='/api/oauth/begin'){
         const request=auth.begin();

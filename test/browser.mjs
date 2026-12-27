@@ -1,3 +1,6 @@
+import {checkAllocation,checkAccounts} from './account-browser.mjs';
+import { checkAnalysis,checkBreakdown } from './analysis-browser.mjs';
+import { checkReports,checkFeedback } from './reports-browser.mjs';
 import { checkPlanning } from './planning-browser.mjs';
 import { checkStudio } from './studio-browser.mjs';
 import { createInterface } from 'node:readline';
@@ -15,11 +18,11 @@ import { tmpdir } from 'node:os';
 const dir=mkdtempSync(join(tmpdir(),'adhub-e2e-'));
 const token=randomBytes(24).toString('hex'), password=randomBytes(15).toString('hex');
 const origin='http://127.0.0.1:18787';
-for(const name of ['server.mjs','mcp.mjs','package.json','runtime.mjs','src','public'])
+for(const name of ['app.js','server.mjs','mcp.mjs','package.json','runtime.mjs','src','public'])
   cpSync(name,join(dir,name),{recursive:true});
-const srv=spawn(process.execPath,['--import',resolve('test/fake-network.mjs'),'server.mjs'],{cwd:dir,env:{
+const srv=spawn(process.execPath,['--import',resolve('test/fake-network.mjs'),'app.js'],{cwd:dir,env:{
   ADHUB_OCEAN_APP_ID:'1234',ADHUB_OCEAN_SECRET:'local-test-app-only',
-  PATH:process.env.PATH,ADHUB_DB:join(dir,'test.sqlite'),ADHUB_PORT:'18787',
+  PATH:process.env.PATH,ADHUB_DB:join(dir,'test.sqlite'),ADHUB_DATA_DIR:join(dir,'persist'),ADHUB_PORT:'18787',
   ADHUB_PASSWORD:password,ADHUB_MCP_TOKEN:token
 },stdio:['ignore','pipe','inherit']});
 let browser,stdio;
@@ -55,6 +58,24 @@ try{
   await page.waitForSelector('#trend svg path[stroke-width]');
   await width();
   await page.screenshot({path:'desktop.png',fullPage:true});
+  assert(await page.isVisible('.kpi[data-value=ctr]'));
+  assert.equal(await page.locator('#chart-key option[value=projectCost]').count(),0);
+  await byAction('cpa').click();await page.waitForSelector('#cpa-rows tbody tr');
+  assert(await page.isEnabled('#cpa-ask'));
+  await page.selectOption('#cpa-account','1');
+  await page.waitForSelector('#cpa-rows tbody tr');
+  await page.fill('#cpa-search','not-a-real-object');
+  assert(await page.isDisabled('#cpa-export'));
+  await page.fill('#cpa-search','');
+  await page.selectOption('#cpa-filter','up');
+  await page.selectOption('#cpa-filter','all');
+  const [csvCPA]=await Promise.all([page.waitForEvent('download'),page.click('#cpa-export')]);
+  assert.match(csvCPA.suggestedFilename(),/demo-CPA-plan/);
+  await page.setViewportSize({width:360,height:800});
+  assert(await page.locator('.cpa-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+  await byAction('close').click();
+  await page.setViewportSize({width:1440,height:920});
+  console.log('Passed: advertising-first home, CPA account selection, contribution search, export and 360px dialog');
   await click('.side a[href="#compare"]');await heading('平台对比');
   await page.waitForSelector('.ix-row.ix-header');await width();
   await page.screenshot({path:'comparison.png',fullPage:true});
@@ -75,7 +96,28 @@ try{
   await click('.reco .effect-line');await page.waitForSelector('dialog .effect-review');
   await byAction('close').click();
   await click('.side a[href="#material"]');await heading('素材复盘');
+  await click('[data-act=columns][data-value=crm]');
+  await page.selectOption('#chart-key','projectCost');
+  await byAction('sales').click();
+  await page.waitForSelector('#sales-table tbody tr');
+  await page.click('[data-order=won]');
+  await page.fill('#sales-search','no-such-source');
+  assert(await page.isDisabled('#sales-export'));
+  await page.fill('#sales-search','');
+  await page.selectOption('#sales-age','3');
+  await page.waitForSelector('#sales-table tbody tr');
+  assert(await page.locator('.sales-dialog').getByText(/已排除近期/).count());
+  const [salesCSV]=await Promise.all([page.waitForEvent('download'),page.click('#sales-export')]);
+  assert.match(salesCSV.suggestedFilename(),/demo-material-sales/);
+  await page.setViewportSize({width:360,height:800});
+  assert(await page.locator('.sales-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+  await page.selectOption('#sales-age','30');
+  await page.getByText('没有符合条件的获客记录',{exact:true}).waitFor();
+  await byAction('close').click();
+  await page.setViewportSize({width:1440,height:920});
+  console.log('Passed: sales dates, search, sort, desktop export, mobile and empty cohort');
   await click('[data-act=columns][data-value=diagnosis]');
+  assert.equal(await page.inputValue('#chart-key'),'cost');
   await page.waitForSelector('.ix-material');await width();
   await page.screenshot({path:'materials.png',fullPage:true});
   await click('[data-act=ix-edit]');await page.fill('#ix-scene','<img onerror=alert(1)>');
@@ -86,7 +128,10 @@ try{
   await page.waitForSelector('.ix-filter');await click('[data-act=ix-reset]');
   await click('[data-act=columns][data-value=base]');
   await checkStudio({page,origin,tool,click,byAction,heading,width});
+  await checkAllocation({page,click,byAction,heading,width});
   await checkPlanning({page,tool,click,byAction,heading,width});
+  await checkReports({page,click,byAction,heading,width,tool});
+  await checkAnalysis({page,click,byAction,heading,width,tool});
   await click('.side a[href="#home"]');await heading('投放总览');
   console.log('Passed: common dates, CSV comparison, alerts, rules, score, tags, grouped creatives, HTML escaping');
   await page.setViewportSize({width:390,height:844});
@@ -120,6 +165,8 @@ try{
   await page.waitForSelector('.reco .accepted');
   assert.equal((await tool('list_suggestions',{})).items[0].status,'accepted');
   await click('.reco');await page.fill('#comment','未更改任何实际投放');
+  await page.click('dialog .adj-extra summary');
+  await page.fill('#adj-from','原设置');await page.fill('#adj-to','实际调整值');
   await click('[data-value=applied][data-act=decision]');
   await page.waitForSelector('.reco .applied');
   await page.locator('.effect-line').filter({hasText:'观察中'}).waitFor();
@@ -135,14 +182,27 @@ try{
   await click('[data-act=crm]');
   await page.setInputFiles('#file',{name:'CRM.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer:Buffer.from(await book.xlsx.writeBuffer())});
+  await page.check('#fb-replace');
   await page.click('#commit');
   await heading('素材复盘');
   const updated=(await tool('get_review',{level:'material'})).objects[0];
   assert.equal(updated.qualified,3);
   assert.equal(updated.projectCost,66.67);
   assert.equal(updated.cost,200);
+  await click('[data-act=columns][data-value=crm]');
+  await byAction('sales').click();
+  await page.waitForSelector('#sales-table tbody tr');
+  assert.match(await page.locator('#sales-table').innerText(),/33\.33%/);
+  assert.match(await page.locator('#sales-table').innerText(),/¥200\.00/);
+  const outcome=await tool('get_sales_review',{level:'material',start:'2026-10-02',end:'2026-10-02'});
+  assert.equal(outcome.totals.winRate,33.33);
+  assert.equal(outcome.totals.winCost,200);
+  await byAction('close').click();
+  await click('[data-act=columns][data-value=base]');
   await checkClients(join(dir,'test.sqlite'),origin,token);
   await click('a[href="#data"]');await heading('数据来源');
+  await checkFeedback({page,click,byAction,heading,tool});
+  await checkBreakdown({page,click,byAction,heading,tool});
   const callback=await page.evaluate(async()=>{
     const result=await fetch('/api/oauth/begin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     const auth=new URL((await result.json()).url);
@@ -179,7 +239,7 @@ try{
   await page.waitForSelector('[data-act=manage-enable]');
   await click('a[href="#updates"]');await heading('系统更新');
   // Keep one independent MCP process alive across the two version changes.
-  stdio=spawn(process.execPath,['mcp.mjs'],{cwd:dir,env:{ADHUB_DB:join(dir,'test.sqlite')},stdio:['pipe','pipe','inherit']});
+  stdio=spawn(process.execPath,['mcp.mjs'],{cwd:dir,env:{ADHUB_DB:join(dir,'test.sqlite'),ADHUB_DATA_DIR:join(dir,'persist')},stdio:['pipe','pipe','inherit']});
   const reader=createInterface({input:stdio.stdout,crlfDelay:Infinity});
   let rpcId=0;
   async function liveVersion(){
@@ -211,6 +271,7 @@ try{
   await byAction('menu').click();await click('a[href="#data"]');await heading('数据来源');
   await page.setViewportSize({width:1280,height:800});
   console.log('Passed: OAuth callback, scheduled reporting, task completion, UI hot update and rollback with retained data and login');
+  await checkAccounts({page,click,byAction,heading,width,tool});
   await click('[data-act=theme]');
   await page.setViewportSize({width:360,height:780});await width();
   assert.deepEqual(errors,[]);

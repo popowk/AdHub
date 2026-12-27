@@ -16,7 +16,7 @@ export async function checkClients(db,origin,token){
     }));
     for(const c of [local,remote]){
       const {tools}=await c.listTools();
-      assert.deepEqual(tools.map(x=>x.name).sort(),['get_assets','get_catalog','get_experiments','get_goals','get_insights','get_review','get_strategies','list_review_tasks','list_suggestions','submit_suggestions']);
+      assert.deepEqual(tools.map(x=>x.name).sort(),['get_adjustments','get_allocation','get_analysis','get_assets','get_catalog','get_cpa_breakdown','get_creative_review','get_data_quality','get_experiments','get_goals','get_insights','get_report','get_review','get_sales_review','get_strategies','get_strategy_effects','list_review_tasks','list_suggestions','submit_suggestions']);
     }
     const read=async(c,name,args={})=>{
       const response=await c.callTool({name,arguments:args});
@@ -24,10 +24,38 @@ export async function checkClients(db,origin,token){
       assert.deepEqual(JSON.parse(response.content[0].text),response.structuredContent);
       return response.structuredContent;
     };
+    const salesArgs={space:'demo',level:'material',minAgeDays:3,limit:2};
+    const sales=await read(local,'get_sales_review',salesArgs);
+    assert.equal(sales.items.length,2);
+    assert.deepEqual(await read(remote,'get_sales_review',salesArgs),sales);
+    assert.equal((await read(remote,'get_review',sales.query)).snapshot,sales.snapshot);
+    const inputCPA={space:'demo',platform:'ad',account:'8002',level:'plan',limit:2};
+    const breakdown=await read(local,'get_cpa_breakdown',inputCPA);
+    assert.deepEqual(breakdown,await read(remote,'get_cpa_breakdown',inputCPA));
+    assert.equal(breakdown.items.length,2);
+    assert(breakdown.comparable);
+    const scopeBudget={space:'demo',platform:'ad',account:'8002',goal:'cpa',budgetCents:125001,limitPct:10};
+    const simulated=await read(local,'get_allocation',scopeBudget);
+    assert.equal(simulated.budget,1250.01);
+    assert.deepEqual(await read(remote,'get_allocation',scopeBudget),simulated);
+    const costScope={...simulated.query,section:'drivers'};
+    assert.deepEqual(await read(local,'get_insights',costScope),await read(remote,'get_insights',costScope));
+    const simulatedAdvice={source:'SDK',query:simulated.query,snapshot:simulated.snapshot,
+      allocation:simulated.allocation,allocationSnapshot:simulated.allocationSnapshot,
+      suggestions:[{title:'预算复核',priority:'low',evidence:'模拟预算',action:'复核计划金额',verify:'三天后复核'}]};
+    const savedBudget=await read(remote,'submit_suggestions',simulatedAdvice);
+    assert.equal(savedBudget.receipts.length,1);
+    assert((await read(local,'submit_suggestions',simulatedAdvice)).receipts[0].duplicate);
+    console.log('Passed: allocation, drivers and validated suggestion replay through both MCP SDK transports');
     const experiment=(await read(local,'get_experiments',{space:'demo'})).items.find(x=>x.spec.title==='工程商获客 · 开场对比');
     assert(experiment);
     const file=(await read(remote,'get_assets',{space:'demo',id:experiment.spec.a.creative.id})).items[0];
     assert(file.script&&!file.media);
+    const videoScope={space:'demo',id:experiment.spec.a.creative.id};
+    const placement=await read(remote,'get_creative_review',videoScope);
+    assert.deepEqual(placement,await read(local,'get_creative_review',videoScope));
+    assert.equal(placement.creativeId,videoScope.id);
+    console.log('Passed: CPA contribution and creative source evidence via both MCP transports');
     const review=await read(remote,'get_review',experiment.query);
     const linked=await read(local,'submit_suggestions',{source:'MCP SDK',query:review.query,snapshot:review.snapshot,
       experimentId:experiment.id,experimentSnapshot:experiment.snapshot,suggestions:[{target:experiment.spec.a.key,priority:'low',title:'继续观察开场',
@@ -43,6 +71,35 @@ export async function checkClients(db,origin,token){
     assert.equal((await read(local,'submit_suggestions',tied)).receipts[0].duplicate,true);
     assert((await read(local,'get_goals',{space:'demo',id:goal.id})).items[0].suggestions.some(s=>s.id===received.id));
     console.log('Passed: budget and strategy attribution across both MCP transports');
+    const scope={space:'demo',period:'week',level:'plan',platform:'ad'};
+    const report=await read(remote,'get_report',scope);
+    const detail=await read(local,'get_review',report.query);
+    const qa=await read(local,'get_data_quality',report.query);
+    assert.equal(report.reviewSnapshot,detail.snapshot);
+    assert.deepEqual(report.quality,qa.summary);
+    const paramsReport={source:'SDK',query:report.query,snapshot:detail.snapshot,reportPeriod:report.period,
+      reportSnapshot:report.snapshot,suggestions:[{priority:'medium',target:report.top[0].key,title:'核对周报覆盖',
+        action:'查看账户回访覆盖率。',evidence:'演示自然周数据',verify:'复查异常清单。'}]};
+    const receipt=(await read(local,'submit_suggestions',paramsReport)).receipts[0];
+    assert((await read(remote,'get_report',scope)).suggestions.some(o=>o.id===receipt.id&&!o.stale));
+    console.log('Passed: weekly report, quality checks and linked suggestions across both MCP transports');
+    const analysis=await read(remote,'get_analysis',{space:'demo',dimension:'hour',level:'material',platform:'local'});
+    const {dimension,analysisSnapshot}=analysis;
+    assert.equal(analysis.items.length,24);
+    assert(analysis.coverage.comparable);
+    const opinion={source:'SDK',query:analysis.query,snapshot:analysis.snapshot,analysisDimension:dimension,analysisSnapshot,
+      suggestions:[{title:'确认时段拆分',priority:'medium',evidence:'时段占比示例',action:'核对转化数据',verify:'对照日报'}]};
+    const feedback=await read(local,'submit_suggestions',opinion);
+    assert(feedback.receipts[0].id);
+    assert((await read(remote,'submit_suggestions',opinion)).receipts[0].duplicate);
+    const timeline=await read(local,'get_analysis',{space:'demo',dimension:'lifecycle'});
+    assert(timeline.items[0].firstSpend);
+    const effects=await read(local,'get_strategy_effects',{space:'demo'});
+    assert(effects.summary.scored);
+    const log=await read(remote,'get_adjustments',{space:'demo',group:effects.items[0].group});
+    assert.equal(log.total,effects.items[0].count);
+    assert(!log.items.some(r=>Object.hasOwn(r,'note')));
+    console.log('Passed: hourly analysis and lifecycle via SDK, suggestion deduplication and applied strategy effects');
     const catalog=await read(remote,'get_catalog');
     assert.equal(catalog.accounts.length,1);
     const {query,snapshot,objects}=await read(local,'get_review',{level:'material'});

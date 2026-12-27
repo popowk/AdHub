@@ -42,7 +42,7 @@ export function assess(spec,rows,today=dayNow()){
   return result('direction',outcome.leader.toUpperCase()+' 组单位成本较低。请同时核实结果数量、受众和同期其他调整。');
 }
 
-export function studioStore(db,{write,rules}){
+export function studioStore(db,{write,rules,journal}){
   db.exec(`CREATE TABLE IF NOT EXISTS creatives (
     id INTEGER PRIMARY KEY,space TEXT NOT NULL,title TEXT NOT NULL,product TEXT NOT NULL,variant TEXT NOT NULL,
     script TEXT NOT NULL,share INTEGER NOT NULL,archived INTEGER NOT NULL DEFAULT 0,
@@ -231,8 +231,15 @@ export function studioStore(db,{write,rules}){
     const query=resolveQuery({space:row.space,level:'material',platform,account,start:spec.start,end:spec.end});
     const rows=rowsFor.all(row.space,platform,account,a,b,spec.start,spec.end);
     const result=assess(spec,rows);
+    const syncDays=[...new Set(journal.problems(query).filter(p=>p.axis==='daily').map(p=>p.day))].sort();
+    if(syncDays.length){
+      const dates=syncDays.slice(0,3).join('、')+(syncDays.length>3?' 等 '+syncDays.length+' 天':'');
+      Object.assign(result,{status:'sync',leader:null,improvement:null,syncDays,
+        reason:dates+' 的素材日报同步未完成，现有记录可能未更新。补齐后再比较两组成本。'});
+    }
     // A new human decision invalidates pending analysis but leaves the evidence comparison unchanged.
-    const evidence=digest([spec,rows,result.status,result.common]);
+    // Preserve existing healthy snapshots, including after a retry with identical data.
+    const evidence=digest([spec,rows,result.status,result.common,...syncDays]);
     const snapshot=digest([evidence,row.id,row.space,row.status,row.revision]);
     return {id:row.id,revision:row.revision,status:row.status,updated:row.updated,spec,query,snapshot,result,evidence};
   }
@@ -266,6 +273,7 @@ export function studioStore(db,{write,rules}){
       }else if(op==='close'){
         check(row.status==='active','仅观察中的实验可以结案');
         const live=studyResult(row);
+        check(live.result.status!=='sync','实验期间的素材日报同步未完成，请补齐后再结案');
         check(v.snapshot===live.snapshot,'实验数据已变化，请重新核对后再结案');
         const decision=pick(v.decision,decisions,'结论');
         check(decision==='inconclusive'||live.result.status==='direction','数据或差异不足，只可记录暂不选用');
@@ -304,6 +312,7 @@ export function studioStore(db,{write,rules}){
     check(item.snapshot===input.experimentSnapshot,'实验快照已变化，请重新读取实验');
     check(digest(item.query)===digest(view.query),'报表和实验范围不一致');
     check(input.suggestions.every(s=>s&&[item.spec.a.key,item.spec.b.key].includes(s.target)),'建议须明确指向实验 A 或 B 对应的素材');
+    return item.spec.goal;
   }
   function seed(){
     const targets=listTargets('demo');
@@ -325,16 +334,16 @@ export function studioStore(db,{write,rules}){
     const localA=targets.find(t=>t.objectId==='8000'),localB=targets.find(t=>t.objectId==='8001');
     if(localA&&localB){
       const local=writeStudy({space:'demo',op:'save',title:'站房改造 · 问题与现场实拍',variable:'开场形式',
-        hypothesis:'保持投放地域一致，观察采样口实拍能否带来更多明确的改造需求。',a:localA.key,b:localB.key,
-        start:shift(localA.lastDay,-6),end:localA.lastDay,goal:'projectCost',margin:10});
+        hypothesis:'保持投放地域一致，观察采样口实拍能否降低平台转化成本。',a:localA.key,b:localB.key,
+        start:shift(localA.lastDay,-6),end:localA.lastDay,goal:'cpa',margin:10});
       writeStudy({...local,space:'demo',op:'start'});
     }
     const a=targets.find(t=>t.objectId==='8010'),b=targets.find(t=>t.objectId==='8011');
     if(!a||!b)return;
     const end=shift(a.lastDay,-4);
     const v=writeStudy({space:'demo',op:'save',title:'工程商获客 · 开场对比',variable:'开场形式',
-      hypothesis:'对比问题切入和安装现场实拍，观察哪一版带来的有效项目成本更低。',a:a.key,b:b.key,
-      start:shift(end,-6),end,goal:'projectCost',margin:10});
+      hypothesis:'对比问题切入和安装现场实拍，观察哪一版的平台转化成本更低。',a:a.key,b:b.key,
+      start:shift(end,-6),end,goal:'cpa',margin:10});
     writeStudy({...v,space:'demo',op:'start'});
   }
   return {listTargets,library,assetRefs,studies,readAsset,media,validateExperiment,seed,

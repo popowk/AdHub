@@ -20,8 +20,10 @@ export function seedDemo({ingest,review,propose}) {
       const plan={...common,level:'plan',name,objectId:'10'+i};
       [a,b].forEach((title,j)=>{
         const cost=Math.round(base*scale*(j?.42:.58)*(.64+.65*rand())*(.84+day/255));
-        const impressions=Math.round(cost*(22+rand()*20)),clicks=Math.round(impressions*(.012+rand()*.013));
-        const conversions=Math.ceil(cost/(38+rand()*48));
+        // A controlled seven-day drop illustrates both CTR and account CPA diagnosis.
+        const weakening=i===0&&day>=53;
+        const impressions=Math.round(cost*(22+rand()*20)),clicks=Math.round(impressions*(.012+rand()*.013)*(weakening?.55:1));
+        const conversions=Math.ceil(cost/((38+rand()*48)*(weakening?1.7:1)));
         const leads=Math.max(1,conversions-(rand()>.72?1:0));
         const pending=i===0&&day>54?Math.ceil(leads*.55):Number(day>57&&rand()>.68);
         const qualified=Math.round((leads-pending)*(.17+.55*rand()+(i===1?.17:0)));
@@ -36,12 +38,12 @@ export function seedDemo({ingest,review,propose}) {
   ingest(facts,'示例数据','demo');
   const view=review({space:'demo',level:'plan',end,start:shift(end,-6)});
   const items=[
-    [0,'high','先补齐站房改造的回访','先核实未联系客户的建设时间和点位，再决定预算。','按同一批线索重算有效项目成本。',3],
-    [1,'medium','保留工程报价素材做对照','保留原版，测试只改开场的一版，保持区域和预算一致。','对比两版在相同回访时长内的项目成本和报价量。',7],
-    [2,'low','拆分园区出入口的拍摄场景','分别标注逆光和雨天素材，独立观察转化。','回访完成后按场景复核有效项目数量。',7]
+    [0,'high','检查站房改造素材的点击率下滑','保留原版，在相同区域和时段测试另一版开场，暂不加预算。','观察点击率能否恢复，并复核平台转化量和单次转化成本。',3],
+    [1,'medium','保留工程报价素材做对照','保留原版，测试只改开场的一版，保持区域和预算一致。','对比两版点击率、平台转化量和单次转化成本。',7],
+    [2,'low','拆分园区出入口的拍摄场景','分别标注逆光和雨天素材，独立观察转化。','在相同时段复核两版的点击率及平台转化成本。',7]
   ];
   propose({...view,source:'Codex · 模拟',suggestions:items.reverse().map(([i,priority,title,action,verify,days])=>{
     const r=view.objects.find(x=>x.objectId==='10'+i);
-    return {target:r.key,priority,title,action,verify,days,evidence:`近 7 天共 ${r.leads} 条去重留资，确认 ${r.qualified} 个有效项目，${r.pending} 条待核实。${r.quoted} 个项目已报价。`};
+    return {target:r.key,priority,title,action,verify,days,goal:'cpa',evidence:`近 7 天消耗 ${r.cost} 元，平台转化 ${r.conversions} 次。点击率 ${r.previous.ctr}% → ${r.ctr}%，转化成本 ${r.previous.cpa} → ${r.cpa} 元。`};
   })});
 }

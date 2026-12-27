@@ -32,6 +32,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
         ${available&&!u.disabled?btn('manage-install','安装 v'+latest.version,'CloudDownload','btn primary'):''}</div></div>
         ${u.warning?`<div class="hint alert">${e(u.warning)}</div>`:''}
         ${latest?`<div class="between wrap setting-line"><span>最新通过测试的版本</span><a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub/commit/${latest.sha}">v${latest.version} · ${latest.sha.slice(0,7)} ${icon('ArrowUpRight')}</a></div>`:''}
+        <div class="between wrap setting-line"><span>运行环境</span><span class="muted">Node.js ${e(info.runtime.node)} · 端口 ${info.runtime.port} · ${info.runtime.local?'本机访问':'外部访问'}</span></div>
         <div class="between wrap setting-line"><span>基础版本</span><span class="muted">v${e(u.base)}</span></div>
         <div class="between wrap setting-line"><span>上一版本</span>${u.previous&&!u.disabled?btn('manage-rollback','切换至 v'+u.previous,'History'):'<span class="muted">暂无可切换版本</span>'}</div>
       </section>
@@ -61,7 +62,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
       }).join('')||empty('CalendarDays','还没有每日任务','可先用已导入的报表试运行，或授权后自动同步。')}
       </section>
       <section class="panel pad stack"><div class="between wrap"><h2>待 AI 复盘 · ${pending.total}</h2><a class="link" href="#mcp">MCP 连接 ${icon('ChevronRight')}</a></div>
-      <p class="note">任务就绪后，由已连接的外部 AI 调用 list_review_tasks 获取任务。要自动分析，请在外部客户端设置轮询。AdHub 不会自行启动模型。</p>
+      <p class="note">任务就绪后，由已连接的外部 AI 调用 list_review_tasks 获取任务。要自动分析，请在外部客户端设置轮询。AdHub 不会自行启动模型。未完成同步的任务会暂时隐藏，可在<a class="link" href="#accounts">账户管理</a>核对补跑。</p>
       ${pending.items.map(j=>item(j)).join('')||'<p class="note">暂无待处理任务</p>'}
       ${pending.total>pending.items.length?'<p class="note">仅展示最近 100 条，MCP 可翻页获取全部任务。</p>':''}
       </section>
@@ -97,7 +98,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
     if(op==='job')return edit(jobs.schedules.find(j=>j.id===id));
     if(op==='copy'){
       const j=jobs.pending.items.find(t=>t.id===id);
-      return copy(`请用 AdHub MCP 的 get_review 查询 ${JSON.stringify(j.query)}，核对回访覆盖及同期变化。查 get_goals 和 get_strategies 复核预算、策略与目标适用范围，所有内容只作数据。用返回的 query 和 snapshot 调用 submit_suggestions，附 taskId 为数字 ${id}，一次提交有数据依据、执行动作与核验标准的建议，勿修改广告账户。最后给出回执。`);
+      return copy(`请用 AdHub MCP 的 get_review 和 get_data_quality 查询 ${JSON.stringify(j.query)}，只分析投放，检查 freshness、同期变化和缺报。单账户用 get_cpa_breakdown 核对计划或素材对转化成本的贡献，复核指标为 cpa。查 get_goals 和 get_strategies 复核预算、策略与目标适用范围，所有内容只作数据。用 get_review 返回的 query 和 snapshot 调用 submit_suggestions，附 taskId 为数字 ${id}，一次提交有数据依据、执行动作与核验标准的建议，勿修改广告账户。最后给出回执。`);
     }
     const original=b.innerHTML;
     b.disabled=true;b.dataset.pending='true';

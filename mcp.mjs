@@ -1,14 +1,16 @@
 import { createInterface } from 'node:readline';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
-import { dbPath, readState, moduleAt, updateDir } from './runtime.mjs';
+import { launchSettings, readState, moduleAt } from './runtime.mjs';
+
+const {dbPath,updateDir}=launchSettings();
 
 let runtime,last;
 async function refresh(){
   const stamp=statSync(join(updateDir,'active.json'),{throwIfNoEntry:false,bigint:true});
   const marker=stamp?String(stamp.ino)+'/'+stamp.mtimeNs:'base';
   if(runtime&&marker===last)return;
-  const {active}=readState();
+  const {active}=readState(updateDir);
   const {openStore}=await import(moduleAt(updateDir,active,'store'));
   const {rpc,failure}=await import(moduleAt(updateDir,active,'protocol'));
   const before=runtime;

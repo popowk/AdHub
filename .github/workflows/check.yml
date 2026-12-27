@@ -6,28 +6,25 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 8
-    strategy:
-      matrix:
-        node: [24, 26]
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: ${{ matrix.node }}
+          node-version: '26'
       - run: node --test test/*.test.mjs
       - name: Test web and MCP with isolated fixtures
-        if: matrix.node == 26
         run: |
-          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.56.1 @modelcontextprotocol/sdk@1 exceljs@4.4.0
+          npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.56.1 @modelcontextprotocol/sdk@1 exceljs@4.4.0 pm2@6
+          node test/baota.mjs
           if ! fc-list :lang=zh | grep -q .; then
             sudo apt-get update -qq
             sudo apt-get install -y -qq fonts-noto-cjk
           fi
           node test/browser.mjs
       - uses: actions/upload-artifact@v6
-        if: always() && matrix.node == 26
+        if: always()
         with:
           name: browser-preview
           path: |
@@ -39,5 +36,11 @@ jobs:
             experiments.png
             goals.png
             strategies.png
+            reports.png
+            quality.png
+            feedback.png
+            lifecycle.png
+            audience.png
+            effects.png
           if-no-files-found: ignore
           retention-days: 3

@@ -1,7 +1,21 @@
+import { creativeReviewService } from './creative-review.mjs';
+import { cpaService } from './cpa.mjs';
+import { salesReview } from './sales.mjs';
+import { dailyImportStore } from './daily-import.mjs';
+import { comparisonStatus,pendingIdeas } from './overview.mjs';
+import { evidenceService } from './evidence.mjs';
+import { syncJournal } from './sync-log.mjs';
+import { allocationService } from './allocation.mjs';
+import { accountStore } from './accounts.mjs';
+import { analysisStore } from './analysis.mjs';
+import { adjustmentStore,adjustmentFields } from './adjustments.mjs';
+import { feedbackStore } from './feedback.mjs';
+import { qualityStore } from './quality.mjs';
+import { reportStore } from './reports.mjs';
 import { planningStore } from './planning.mjs';
 import { knowledgeStore } from './knowledge.mjs';
 import { studioStore } from './studio.mjs';
-import { analyze, defaults, policy, evaluate, scoringGoal } from './insights.mjs';
+import { analyze, defaults, policy, scoringGoal } from './insights.mjs';
 import { jobStore } from './automation.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, resolve } from 'node:path';
@@ -11,7 +25,9 @@ import { check, pick, word, num, normalize, rowKey, digest, targetKey, ident, pl
   summarize, priorities, statuses, BadInput } from './domain.mjs';
 import { seedDemo } from './demo.mjs';
 
-export const defaultDB = process.env.ADHUB_DB===":memory:" ? ":memory:" : process.env.ADHUB_DB ? resolve(process.env.ADHUB_DB) : fileURLToPath(new URL('../data/adhub.sqlite', import.meta.url));
+const projectDir=fileURLToPath(new URL('../',import.meta.url));
+export const defaultDB=process.env.ADHUB_DB===':memory:'?':memory:':process.env.ADHUB_DB?
+  resolve(projectDir,process.env.ADHUB_DB):resolve(projectDir,process.env.ADHUB_DATA_DIR||'data','adhub.sqlite');
 const now=()=>new Date().toISOString();
 export const spaceOf=v=>pick(v??'live',['live','demo'],'空间');
 const fields='day,platform,level,account,objectId,name,cents,impressions,clicks,conversions,leads,qualified,pending,quoted,won';
@@ -64,9 +80,31 @@ export function openStore(filename=defaultDB, demo=true) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT;`);
   const jobs=jobStore(db);
-  const studio=studioStore(db,{write:fn=>within(db,fn),rules});
-  const planning=planningStore(db,{write:fn=>within(db,fn),records,catalog});
+  const feedback=feedbackStore(db,{write:fn=>within(db,fn),ingest});
+  const revision=db.prepare("SELECT v FROM meta WHERE k='operations-revision'");
+  const changed=fn=>within(db,()=>{
+    const result=fn();
+    db.exec("INSERT INTO meta VALUES('operations-revision','1') ON CONFLICT(k) DO UPDATE SET v=CAST(v AS INTEGER)+1");
+    return result;
+  });
+  const accounts=accountStore(db,{write:changed,catalog,jobs});
+  const journal=syncJournal(db,{write:changed,records,ingest,accounts});
+  const studio=studioStore(db,{write:fn=>within(db,fn),rules,journal});
+  const planning=planningStore(db,{write:fn=>within(db,fn),records,catalog,journal});
   const knowledge=knowledgeStore(db,{write:fn=>within(db,fn),studio,idea});
+  const allocation=allocationService({review,rules,planning,catalog});
+  const daily=dailyImportStore(db,{write:changed,ingest:(rows,source)=>{
+    const result=ingest(rows,source,'live',false);
+    journal.confirmed(rows);
+    return result;
+  }});
+  const quality=qualityStore(db,{catalog,records,journal});
+  const reports=reportStore(db,{write:fn=>within(db,fn),review,quality,records});
+  const analysis=analysisStore(db,{write:changed,records,review,rules,catalog,journal});
+  const adjustments=adjustmentStore(db,{write:changed,records,rules,readIdea,knowledge,journal});
+  const cpa=cpaService({records,review,rules});
+  const creativeReview=creativeReviewService(db,{journal,rules,review});
+  const evidence=evidenceService({cpa,creativeReview,review,planning,knowledge,allocation,analysis,reports,studio});
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
     ON CONFLICT DO UPDATE SET name=excluded.name,cents=excluded.cents,impressions=excluded.impressions,
     clicks=excluded.clicks,conversions=excluded.conversions,leads=COALESCE(excluded.leads,facts.leads),
@@ -135,6 +173,7 @@ export function openStore(filename=defaultDB, demo=true) {
     }
     db.prepare('INSERT INTO batches(space,ts,source,records,updated,start,end) VALUES(?,?,?,?,?,?,?)')
       .run(space,now(),source,rows.length,updated,start,end);
+    reports.flush();
     return {records:rows.length,updated,created:rows.length-updated,start,end};
   }
   function records(query,start,end){
@@ -145,12 +184,17 @@ export function openStore(filename=defaultDB, demo=true) {
     }
     return db.prepare('SELECT '+fields+' FROM facts WHERE '+where.join(' AND ')+' ORDER BY day,platform,account,objectId').all(...args);
   }
-  function review(q={},includeInsights=false) {
+  function review(q={},includeInsights=false,showPending=false) {
     const space=spaceOf(q.space);
     const last=catalog(space).find(c=>c.level===(q.level??'plan') && (!q.platform||q.platform==='all'||q.platform===c.platform) && (!q.account||q.account===c.account));
     const query=resolveQuery(q,last?.end),{level,start,end}=query;
     const rows=records(query,shift(start,-span(start,end)),end);
     const view=summarize(query,rows);
+    if(space==='live'){
+      view.freshness=journal.freshness(query,view.prevStart);
+      const signature=journal.signature(query);
+      if(signature.length||view.freshness.issueCount)view.snapshot=digest([view.snapshot,signature,view.freshness]);
+    }
     if(level==='material'){
       const tags=new Map(db.prepare('SELECT * FROM material_labels WHERE space=? ORDER BY platform,account,objectId').all(space)
         .map(o=>[targetKey(o),{scene:o.scene,opening:o.opening}]));
@@ -167,9 +211,14 @@ export function openStore(filename=defaultDB, demo=true) {
       }
       if(creatives.length)view.snapshot=digest([view.snapshot,creatives]);
     }
+    view.comparisonStatus=comparisonStatus(view,rows);
     if(includeInsights){
+      if(showPending){
+        const cache=new Map();
+        view.pendingIdeas=pendingIdeas(db,query).map(it=>({...it,stale:evidence.inspect(idea(space,it.id),cache).stale}));
+      }
       const cleared=new Map(db.prepare('SELECT id,ts FROM resolved_alerts WHERE space=?').all(space).map(v=>[v.id,v.ts]));
-      view.insights=analyze(view,rows,rules(space),cleared);
+      view.insights=analyze(view,rows,rules(space),cleared,undefined,journal,q.focus==='ads');
     }
     return view;
   }
@@ -183,29 +232,14 @@ export function openStore(filename=defaultDB, demo=true) {
   }
   function withEffect(r){
     const idea=readIdea(r);
-    if(idea.observationQuery){
-      const q=idea.observationQuery;
-      const data=records(q,shift(q.start,-idea.days-1),q.end);
-      idea.effect=evaluate(idea,data);
-    }
+    if(idea.observationQuery)idea.effect=adjustments.assess(idea);
     return idea;
   }
   function idea(space,id){
     const row=db.prepare('SELECT id,ts,status,payload,history FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
     check(row,'建议不存在');return withEffect(row);
   }
-  function detailIdea(space,id){
-    const result=idea(space,id);
-    if(result.goalId){
-      const g=planning.list({space,id:result.goalId}).items[0];
-      if(g.archived||g.snapshot!==result.goalSnapshot)result.goalChanged=true;
-    }
-    if(result.strategyId){
-      const k=knowledge.list({space,id:result.strategyId},true).items[0];
-      if(k.archived||!k.share||k.stale||k.snapshot!==result.strategySnapshot)result.strategyChanged=true;
-    }
-    return result;
-  }
+  function detailIdea(space,id){return evidence.inspect(idea(space,id))}
   function propose(input) {
     const {query,snapshot,suggestions}=input;
     check(query && typeof query==='object' && query.space && query.start && query.end,'需原样传回复盘查询条件');
@@ -213,9 +247,19 @@ export function openStore(filename=defaultDB, demo=true) {
     check(Array.isArray(suggestions)&&suggestions.length>0&&suggestions.length<=10,'每次可提交 1 到 10 条建议');
     const view=review(query);
     check(view.totals.rowCount,'所选范围没有数据');
+    check(!view.freshness?.blocked,'日报同步未完成，请先在账户管理补跑或核对原始日报');
+    if(input.taskId!=null&&view.freshness?.stale.length){
+      const enabled=accounts.find(view.query.platform,view.query.account).dimensions;
+      check(!view.freshness.stale.some(a=>enabled.includes(a)),'复盘任务的明细同步未完成，请先补跑');
+    }
     check(snapshot===view.snapshot,'报表已更新或查询不一致，请重新读取后提交');
-    studio.validateExperiment(input,view);
+    const experimentGoal=studio.validateExperiment(input,view);
+    const creative=creativeReview.validate(input,view),costs=cpa.validate(input,view);
+    const report=reports.validate(input,view),slice=analysis.validate(input,view);
     const goal=planning.validate(input,view),strategy=knowledge.validate(input,view);
+    const budget=allocation.validate(input,view);
+    if(creative||costs)check([goal?.goal,strategy?.goal,budget?.goal,experimentGoal].every(v=>!v||v==='cpa'),'素材对照或转化成本拆解与关联指标不一致');
+    check(!budget||[goal,strategy].every(g=>!g||g.goal===budget.goal),'试算指标与目标或策略不一致');
     check(!goal||!strategy||goal.goal===strategy.goal,'投放目标与策略的考核指标不一致');
     const add=db.prepare('INSERT OR IGNORE INTO ideas(space,ts,hash,payload) VALUES(?,?,?,?)');
     return suggestions.map(s=>{
@@ -228,7 +272,7 @@ export function openStore(filename=defaultDB, demo=true) {
         verify:word(s.verify,800,'验证方法'),days:num(s.days??7,'复盘天数',90),
         baseline:t??view.totals};
       if(input.experimentId!=null)Object.assign(payload,{experimentId:input.experimentId,experimentSnapshot:input.experimentSnapshot});
-      Object.assign(payload,goal,strategy);
+      Object.assign(payload,goal,strategy,report,slice,budget,creative,costs);
       if(s.goal!=null)payload.goal=scoringGoal(s.goal,payload.baseline);
       check(payload.days>0,'复盘天数不能为 0');
       const h=digest(payload);
@@ -243,18 +287,29 @@ export function openStore(filename=defaultDB, demo=true) {
     const filter=' FROM ideas WHERE space=?'+(status?' AND status=?':'');
     const data=db.prepare('SELECT id,ts,status,payload,history'+filter+' ORDER BY id DESC LIMIT ? OFFSET ?')
       .all(...args,num(limit,'数量',200),num(offset,'偏移',1e7));
-    return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items:data.map(withEffect)};
+    const cache=new Map(),items=data.map(r=>evidence.inspect(withEffect(r),cache));
+    return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items};
   }
-  function decide({id,space,status,note,expected,goal}) {
+  function decide({id,space,status,note,expected,goal,change,staleSnapshot}) {
     const row=db.prepare('SELECT status,history,payload FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
     check(row,'找不到该建议');check(row.status===expected,'建议状态已变化，请刷新');
     pick(status,statuses,'状态');
     check({new:['accepted','dismissed'],accepted:['applied','new','dismissed'],dismissed:['new'],applied:['accepted']}[row.status].includes(status),'不支持此状态切换');
     const history=JSON.parse(row.history);
     const event={ts:now(),status,note:note?word(note,500,'操作记录'):''};
+    const item=JSON.parse(row.payload);
+    if((row.status==='new'&&status==='accepted')||status==='applied'){
+      const result=evidence.inspect({...item,id:Number(id)});
+      if(result.stale){
+        check(status==='applied','建议依据已变化，请重新分析后再采纳');
+        check(result.staleSnapshot===staleSnapshot&&event.note.trim(),'建议依据已变化，请刷新、核对并填写实际执行说明');
+        event.staleReasons=result.staleReasons;
+        event.staleSnapshot=result.staleSnapshot;
+      }
+    }
     if(status==='applied'){
-      const item=JSON.parse(row.payload);
-      event.goal=scoringGoal(goal??item.goal,item.baseline);
+      if(change)event.change={...adjustmentFields(change),share:false};
+      event.goal=scoringGoal(goal??item.goal??'cpa',item.baseline);
       event.minimum=event.goal==='projectCost'?rules(space).minProjects:rules(space).minConversions;
     }
     history.push(event);
@@ -311,19 +366,34 @@ export function openStore(filename=defaultDB, demo=true) {
       db.exec("INSERT INTO meta VALUES ('demo-planning','1')");
     });
   }
+  if(demo&&!db.prepare("SELECT 1 FROM meta WHERE k='demo-breakdowns'").get()){
+    within(db,()=>{
+      if(db.prepare("SELECT 1 FROM meta WHERE k='demo-breakdowns'").get())return;
+      analysis.seed();
+      db.exec("INSERT INTO meta VALUES ('demo-breakdowns','1')");
+    });
+  }
+  reports.update();
   return {
-    catalog,review,list,jobs,studio,planning,knowledge,saveRules,idea:detailIdea,
+    cpa,creativeReview,
+    sales:q=>salesReview({review,rules,journal},q),
+    catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
     readGrant:()=>db.prepare("SELECT v FROM meta WHERE k='oauth'").get()?.v,
     saveGrant:value=>value?db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('oauth',?)").run(value):db.prepare("DELETE FROM meta WHERE k='oauth'").run(),
-    importRows:(rows,source,crmOnly=false)=>within(db,()=>ingest(rows,source,'live',crmOnly)),
+    importRows:(rows,source,crmOnly=false)=>within(db,()=>{
+      const result=ingest(rows,source,'live',crmOnly);
+      if(!crmOnly)journal.confirmed(rows);
+      return result;
+    }),
     submit:input=>within(db,()=>{
       const receipts=propose(input);
       jobs.complete(input,receipts);
       return receipts;
     }),
-    decide:args=>within(db,()=>decide(args)),
+    decide:args=>changed(()=>decide(args)),
+    revision:()=>revision.get()?.v||'0',
     batches:space=>db.prepare('SELECT * FROM batches WHERE space=? ORDER BY id DESC LIMIT 30').all(spaceOf(space)),
     touch:(space,transport)=>db.prepare('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)').run('mcp:'+spaceOf(space),JSON.stringify({at:now(),transport})),
     last:space=>JSON.parse(db.prepare('SELECT v FROM meta WHERE k=?').get('mcp:'+spaceOf(space))?.v??'null'),
