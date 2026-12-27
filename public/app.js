@@ -79,6 +79,15 @@ async function start(){
   const selected=localStorage.adhubSpace;
   switchSpace(['live','demo'].includes(selected)?selected:info.live.length?'live':'demo');
   await refresh();
+  if(window.adhubDesktop?.claim){
+    try{
+      const item=await window.adhubDesktop.claim();
+      if(item){
+        const bytes=Uint8Array.fromBase64(item.data);
+        openSource('import',item.platform||'local',new File([bytes],item.name));
+      }
+    }catch{toast('未能接收桌面报表，请重新选择文件')}
+  }
   const outcome=new URLSearchParams(location.search).get('oauth');
   if(outcome){
     history.replaceState(null,'','/'+location.hash);
@@ -364,13 +373,14 @@ async function afterImport(s,result,feedback=false){
   history.replaceState(null,'','#'+state.route);await refresh();
   toast(feedback?'已回填 '+result.records+' 行，跳过 '+(result.counts.blocked+result.counts.unchanged)+' 行':'已新增 '+result.created+' 行，更新 '+result.updated+' 行'+(result.preservedCRM?'，保留 '+result.preservedCRM+' 行原回访':''));
 }
-function openSource(mode,initial){
+function openSource(mode,initial,initialFile){
   if(mode==='crm')return openFeedback({state,dialog,modal,field,selectField,api,afterImport});
   const sync=mode==='sync';
   const pl=initial|| (state.platform==='all'?'local':state.platform);
-  const account=state.space==='live'?state.account:'';
+  const account=state.space==='live'&&!initialFile?state.account:'';
   dialog(sync?'同步官方报表':'导入投放报表',
     `<div class="hint">${state.space==='demo'?'这里导入的是正式数据，成功后将切换至正式空间。':'写入正式空间。'} 同日、平台、账户、层级及对象 ID 相同的记录会更新。未填回访时保留已有回访。</div>
+    ${initialFile?'<div class="hint">来自桌面助手，请核对平台、账户和报表层级。</div>':''}
     <div class="formrow">${selectField('平台','input-platform',{local:'巨量本地推',ad:'巨量营销'},pl)}${selectField('报表层级','input-level',levels,state.level)}</div>
     ${field('账户 ID',`<input id="input-account" list="account-list" value="${e(account)}" placeholder="${sync?'填写已授权账户 ID':'文件中已有账户 ID 可留空'}">`)}
     ${manage().ids()}
@@ -389,9 +399,11 @@ function openSource(mode,initial){
     const settings=pickValue(),ticket=++generation;
     confirm.disabled=true;slot.hidden=true;prepared=null;
     if(sync){
-      const ready=info.apiEnabled[settings.platform];
+      const unsupported=settings.platform==='local'&&info.oceanMcp.local&&
+        !info.oceanMcp.supports[settings.level==='plan'?'localPlan':'localMaterial'];
+      const ready=info.apiEnabled[settings.platform]&&!unsupported;
       $('#auth-note').innerHTML=ready?'通过已配置的授权读取报表，单次最多 30 天。':
-        '此平台尚未连接。'+btn('manage-setup','查看接入指南','BookOpen','link')+'，也可以'+
+        (unsupported?'巨量 MCP 未开放这个报表层级。':'此平台尚未连接。')+btn('manage-setup','查看接入指南','BookOpen','link')+'，也可以'+
         btn('import','导入报表',null,'link','data-value="'+e(settings.platform)+'"')+'。';
       confirm.disabled=!ready||!settings.account;
       return;
@@ -431,6 +443,7 @@ function openSource(mode,initial){
     $('#drop').ondragover=ev=>{ev.preventDefault();$('#drop').classList.add('in')};
     $('#drop').ondragleave=()=>$('#drop').classList.remove('in');
     $('#drop').ondrop=ev=>{ev.preventDefault();$('#drop').classList.remove('in');load(ev.dataTransfer.files[0])};
+    if(initialFile)load(initialFile);
   }
   for(const f of ['#input-platform','#input-level','#input-account'])$(f).oninput=preview;
   preview();

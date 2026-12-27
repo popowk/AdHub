@@ -1,24 +1,26 @@
+import { connections } from './connect.js';
 import { $,e,btn,badge,icon,platform,levels,channels,empty,dateTime } from './view.js';
 
 export function management({info,state,jobs,api,heading,field,selectField,dialog,refresh,modal,copy,toast,switchSpace}){
   const oauth=info.oauth,u=info.updates;
+  const upstream=connections({info,dialog,modal,api,refresh,copy,toast});
   const ids=()=>`<datalist id="account-list">${[...new Set([...oauth.accounts,...info.live.map(x=>x.account)])]
     .map(id=>`<option value="${e(id)}"></option>`).join('')}</datalist>`;
   const configured=oauth.configured&&location.origin===new URL(oauth.redirect).origin;
   const connected=info.apiEnabled.local||info.apiEnabled.ad;
   const title=oauth.stored?'重新授权':'授权登录';
   function connection(){
-    return `<section class="panel pad stack">
-      <div class="between wrap"><h2 class="flex">${icon('Link2')}巨量开放平台</h2>
+    return `${upstream.cards()}<section class="panel pad stack">
+      <div class="between wrap"><h2 class="flex">${icon('Link2')}平台连接</h2>
         <div class="tools">${oauth.stored?btn('manage-unlink','解除本机绑定'):''}
         ${configured?btn('manage-setup','接入指南','BookOpen'):''}
         ${btn(configured?'manage-link':'manage-setup',configured?title:'配置授权','ArrowRight','btn primary')}</div></div>
       ${oauth.problem?`<div class="hint alert">${e(oauth.problem)}</div>`:''}
       ${['local','ad'].map(k=>`<div class="between wrap">${platform(k)}<div class="tools">
-        ${badge(info.apiEnabled[k]?'good':'',oauth.fixed[k]?'固定令牌':info.apiEnabled[k]?'已绑定 OAuth':'未连接')}
+        ${badge(info.apiEnabled[k]?'good':'',oauth.fixed[k]?'固定令牌':info.oceanMcp[k]?'官方 MCP':info.apiEnabled[k]?'已绑定 OAuth':'未连接')}
         ${info.apiEnabled[k]?btn('sync','同步报表','CloudDownload','btn','data-value="'+k+'"'):btn('import','导入报表','Upload','btn','data-value="'+k+'"')}</div></div>`).join('')}
       <div class="between wrap setting-line"><p class="note">${oauth.linked?'OAuth 登录仅绑定一个账号。两个平台的报表权限请分别核对。':
-          configured?'应用已配置，请在授权时一次勾选需要的账户。':'自动同步需要配置巨量开放平台应用。也可以直接导入 CSV 或 XLSX。'}
+          configured?'应用已配置，请在授权时一次勾选需要的账户。':'也可配置开放平台应用进行 OAuth 授权，或直接导入 CSV 和 XLSX。'}
         ${oauth.fixed.local||oauth.fixed.ad?'已设置固定令牌的平台优先使用固定令牌。':''}</p>
         ${connected?btn('manage-accounts','前往账户管理','ArrowRight','link'):''}</div>
       ${oauth.accounts.length?`<div class="note">授权返回的账户 ID · ${oauth.accounts.slice(0,10).map(e).join('、')}${oauth.accounts.length>10?' 等':''}。请用实际有报表权限的账户 ID。</div>`:''}
@@ -118,6 +120,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
   const verify=(title,body,name,label,id='')=>dialog(title,`<p>${e(body)}</p><div class="d-actions">${btn('close','取消')}${btn('manage-do-'+name,label,null,'btn primary','data-id="'+id+'"')}</div>`);
   async function act(b){
     const op=b.dataset.act.slice(7),id=Number(b.dataset.id)||undefined;
+    if(op.startsWith('ocean-'))return upstream.act(b);
     if(op==='live'){switchSpace('live');return refresh(true)}
     if(op==='setup')return setup();
     if(op==='accounts'){

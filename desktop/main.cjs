@@ -40,7 +40,7 @@ function restrict(wc,allowed){
   wc.on('will-attach-webview',e=>e.preventDefault());
   wc.setWindowOpenHandler(()=>({action:'deny'}));
 }
-async function launch(url,options,allowed,title){
+function launch(options,allowed,title){
   const w=new BrowserWindow({title,width:1280,height:850,autoHideMenuBar:true,
     webPreferences:{...prefs,...options}});
   windows.add(w);
@@ -56,7 +56,7 @@ async function work(origin,profile,item){
   const s=session.fromPartition('persist:hub-'+profileID(profile));
   protect(s);
   const allow=url=>{try{return new URL(url).origin===origin}catch{return false}};
-  const w=await launch(origin,{session:s,...(item?{preload:join(__dirname,'report.cjs')}:{})},allow,'AdHub · '+profile);
+  const w=launch({session:s,...(item?{preload:join(__dirname,'report.cjs')}:{})},allow,'AdHub · '+profile);
   if(item){
     const id=w.webContents.id;
     const timer=setTimeout(()=>preview.delete(id),10*60*1000);
@@ -64,13 +64,15 @@ async function work(origin,profile,item){
     w.on('closed',()=>{clearTimeout(timer);preview.delete(id)});
   }
   await w.loadURL(origin+'/#data').catch(()=>{});
+  return w;
 }
 // Never accept a filename, destination, or credential from a remote renderer.
 ipcMain.handle('report:claim',event=>{
   const wc=event.sender,entry=preview.get(wc.id);
   if(!entry||event.senderFrame!==wc.mainFrame||new URL(wc.getURL()).origin!==entry.origin)return null;
   preview.delete(wc.id);
-  return entry.item;
+  const {name,bytes,platform}=entry.item;
+  return {name,platform,data:bytes.toString('base64')};
 });
 async function offer(file,profile,platform,origin){
   if(!origin)return dialog.showMessageBox({message:'报表已保存到电脑',detail:'在助手填写工作台地址，再点击「选择已有报表」。'});
@@ -108,7 +110,7 @@ async function site(profile,platform,origin,url=sites[platform]){
       });
     });
   }
-  const w=await launch(url,{session:s},official,platformName(platform)+' · '+profile);
+  const w=launch({session:s},official,platformName(platform)+' · '+profile);
   w.webContents.adhubTarget=origin;
   w.webContents.setWindowOpenHandler(({url})=>{
     if(official(url))site(profile,platform,origin,url);
@@ -156,6 +158,15 @@ async function start(){
   await home.loadURL(local);
   if(smoke){
     const ready=await home.webContents.executeJavaScript("window.launcher.read().then(s=>s.version&&document.querySelectorAll('button').length===4)");
-    app.exit(ready&&tray&&!tray.isDestroyed()?0:1);
+    const profile='Smoke';
+    const s=session.fromPartition('persist:hub-'+profileID(profile));
+    s.protocol.handle('https',()=>new Response('<!doctype html><title>AdHub</title>',{headers:{'Content-Type':'text/html'}}));
+    const w=await work('https://preview.invalid',profile,{name:'test.csv',bytes:Buffer.from('ABC'),platform:'ad'});
+    const proof=await w.webContents.executeJavaScript(`(async()=>{
+      const file=await window.adhubDesktop.claim();
+      return file?.platform==='ad'&&file.name==='test.csv'&&atob(file.data)==='ABC'&&
+        await window.adhubDesktop.claim()===null&&typeof window.launcher==='undefined'&&typeof require==='undefined';
+    })()`);
+    app.exit(ready&&proof&&tray&&!tray.isDestroyed()?0:1);
   }
 }

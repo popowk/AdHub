@@ -44,6 +44,16 @@ function setup(t,{local=false}={}){
   return {initial,token,login,change,call,boot,dbPath,states,sessions,setPrevious:v=>previous=v,rollbacks:()=>rollbacks};
 }
 
+test('only a logged-in same-origin web session can manage upstream MCP credentials',async t=>{
+  const {initial,token,login,call}=setup(t);
+  const {cookie}=await login(initial);
+  const revoke={op:'disconnect'},url='/api/ocean-mcp';
+  assert.equal((await call(url,'',revoke,{authorization:'Bearer '+token})).status,401);
+  assert.equal((await call(url,cookie,revoke,{origin:undefined})).status,403);
+  assert.equal((await call(url,cookie,revoke,{origin:'https://other.example.test'})).status,403);
+  assert.equal((await call(url,cookie,revoke)).status,200);
+});
+
 test('changing a password requires the current session, matching Origin and current password',async t=>{
   const {initial,token,login,change,call}=setup(t);
   const cookie=(await login(initial)).cookie;

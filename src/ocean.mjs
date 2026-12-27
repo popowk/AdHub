@@ -9,6 +9,7 @@ const topic=q=>q.level==='material'?'MATERIAL_DATA':'BASIC_DATA';
 const idField=q=>q.level==='material'?'material_id':'cdp_promotion_id';
 
 async function call(endpoint,params,token,request){
+  if(typeof token?.read==='function')return token.read(endpoint,params);
   check(typeof token==='string'&&token.length>0&&!/\s/.test(token),'请配置对应平台的 Access Token');
   const oauth=endpoint==='oauth2/advertiser/get/';
   const url=new URL('https://api.oceanengine.com/open_api/'+(oauth?'':'v3.0/')+endpoint);

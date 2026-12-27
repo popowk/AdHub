@@ -106,9 +106,10 @@ export function automation(store,auth,{request=fetch,clock=Date.now}={}){
     check(!active.has(k),'该账户当前层级正在同步');
     const r=journal.start(query,options,clock());
     active.add(k);
+    let token;
     try{
       const daily=r.axes.includes('daily'),warnings=[],details=[];
-      let token,rows,result={records:0,created:0,updated:0,start,end};
+      let rows,result={records:0,created:0,updated:0,start,end};
       try{
         token=await auth.token(platform);
         if(daily){
@@ -140,7 +141,7 @@ export function automation(store,auth,{request=fetch,clock=Date.now}={}){
       const status=warnings.length?'partial':'success';
       journal.finish(r,status,message,clock());
       return {...result,runId:r.id,details,warnings,status,message};
-    }finally{active.delete(k)}
+    }finally{await token?.close?.();active.delete(k)}
   }
   function enqueue(query){
     const view=store.review(query);
@@ -176,7 +177,9 @@ export function automation(store,auth,{request=fetch,clock=Date.now}={}){
       if(v.op==='retry')return await retry(v.id);
       if(v.op==='discover'){
         pick(v.platform,platforms,'平台');
-        return await discoverAccounts(v.platform,await auth.token(v.platform),request);
+        const token=await auth.token(v.platform);
+        try{return await discoverAccounts(v.platform,token,request)}
+        finally{await token?.close?.()}
       }
       const targets=store.accounts.targets(v);
       if(v.op==='schedule'){

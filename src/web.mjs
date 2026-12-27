@@ -26,7 +26,7 @@ export function createWeb(shared,updates){
   let {local,password,token}=validateAccess(shared,env);
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   // Keep every icon available synchronously, even with no-store responses.
@@ -51,7 +51,7 @@ export function createWeb(shared,updates){
     return blocked?{...status,rollbackBlocked:true}:status;
   }
   function connect(){
-    auth=createAuth(store,{address,states});
+    auth=createAuth(store,{address,states,dbPath});
     jobs=automation(store,auth);
   }
   try{
@@ -139,7 +139,7 @@ export function createWeb(shared,updates){
         if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),demo:store.catalog('demo'),
           runtime:{node:process.versions.node,port,local},
           hasPassword:credentials.enabled,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
-          oauth:auth.status(),updates:updateStatus(),
+          oauth:auth.status(),oceanMcp:auth.source(),updates:updateStatus(),
           localSetup:local?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB||env.ADHUB_DATA_DIR?dbPath:null}:null});
         if(path==='/api/accounts')return ok(store.accounts.list());
         if(path==='/api/allocation')return ok(store.allocate(q));
@@ -229,6 +229,11 @@ export function createWeb(shared,updates){
       if(path==='/api/decision')return ok(store.decide(body));
       if(path==='/api/accounts')return ok(await jobs.accounts(body));
       if(path==='/api/sync')return ok(await jobs.sync(body));
+      if(path==='/api/ocean-mcp'){
+        if(!site||!allowed.includes(site)||!credentials.enabled||!loginOK(req))
+          return send(403,{error:'请从已登录的工作台管理巨量 MCP'});
+        return ok(await auth.changeSource(body,()=>!jobs.busy()&&loginOK(req)));
+      }
       if(path==='/api/oauth/begin'){
         const request=auth.begin();
         res.setHeader('Set-Cookie',auth.cookie(request.nonce));return ok({url:request.url});
