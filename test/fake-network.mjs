@@ -1,6 +1,7 @@
 // Only loaded by the isolated browser test process.
 import { fixture } from './channel.mjs';
 const github=fixture();
+let failFirstHourlyPage=true;
 globalThis.fetch=async(url,options)=>{
   const u=new URL(url);
   if(u.href==='https://api.oceanengine.com/open_api/oauth2/access_token/'){
@@ -21,6 +22,10 @@ globalThis.fetch=async(url,options)=>{
       dimensions:['cdp_promotion_id','stat_time_hour'].map(field=>({field})),
       metrics:['stat_cost','show_cnt','click_cnt','convert_cnt'].map(field=>({field}))}]}});
     const hour=JSON.parse(u.searchParams.get('dimensions')).includes('stat_time_hour');
+    if(hour&&failFirstHourlyPage){
+      failFirstHourlyPage=false;
+      return Response.json({code:44001,message:'private-credential'});
+    }
     const start=u.searchParams.get('start_time').slice(0,10),end=u.searchParams.get('end_time').slice(0,10),rows=[];
     const today=new Date(Date.now()+8*3600000).toISOString().slice(0,10);
     for(let t=Date.parse(start);t<=Date.parse(end);t+=86400000){

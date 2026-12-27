@@ -56,7 +56,7 @@ function signals(view,r,p,hasCRM,until){
     results.push({id,code,priority,title,evidence,action,metric,current:now,prior:before,
       target:r.key,name:r.name,platform:r.platform,account:r.account,objectId:r.objectId,cost:r.cost});
   }
-  const days=span(q.start,q.end),closed=q.end<until,whole=closed&&r.days===days&&b.days===days;
+  const days=span(q.start,q.end),closed=q.end<until,whole=!view.freshness?.previousBlocked&&closed&&r.days===days&&b.days===days;
   if(r.cost>=p.minSpend&&closed&&!r.conversions){
     add('unconverted','high','有消耗，无转化',`已记录 ${r.days} 天，消耗 ${yuan(r.cost)}，平台转化为 0。`,
       '先核对转化回传、表单链路和归因延迟，确认数据后再判断是否调整。','conversions',0);
@@ -149,14 +149,14 @@ export function analyze(view,rows,p,resolved,today=dayNow()){
   for(const items of Map.groupBy(objects,accountKey).values()){
     const hasCRM=items.some(r=>r.crmRows),all=pool(items,days);
     for(const o of items){
-      const flags=signals(view,o,p,hasCRM,today);
+      const flags=view.freshness?.blocked?[]:signals(view,o,p,hasCRM,today);
       for(const f of flags){
         f.resolvedAt=resolved.get(f.id)??null;
         alerts.push(f);
         if(['quality','cpa'].includes(f.code))drivers.push({...driversFor(o,f.metric,p),alertId:f.id});
       }
       if(query.level!=='material')continue;
-      const diagnosis=diagnose(o,flags,benchmark(o,all,days),p,o.days===days&&query.end<today);
+      const diagnosis=view.freshness?.blocked?{kind:'partial',title:'日报未更新',evidence:'当前报表有同步缺口',action:'请在账户管理中补跑。'}:diagnose(o,flags,benchmark(o,all,days),p,o.days===days&&query.end<today);
       materials.push({target:o.key,name:o.name,platform:o.platform,account:o.account,objectId:o.objectId,
         cost:o.cost,cpa:o.cpa,projectCost:o.projectCost,provisional:o.provisional,tags:o.tags??{},...diagnosis});
     }

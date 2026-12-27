@@ -1,3 +1,4 @@
+import { syncJournal } from './sync-log.mjs';
 import { allocationService } from './allocation.mjs';
 import { accountStore } from './accounts.mjs';
 import { analysisStore } from './analysis.mjs';
@@ -72,8 +73,6 @@ export function openStore(filename=defaultDB, demo=true) {
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT;`);
   const jobs=jobStore(db);
   const feedback=feedbackStore(db,{write:fn=>within(db,fn),ingest});
-  const quality=qualityStore(db,{catalog,records});
-  const reports=reportStore(db,{write:fn=>within(db,fn),review,quality,records});
   const studio=studioStore(db,{write:fn=>within(db,fn),rules});
   const planning=planningStore(db,{write:fn=>within(db,fn),records,catalog});
   const knowledge=knowledgeStore(db,{write:fn=>within(db,fn),studio,idea});
@@ -83,9 +82,12 @@ export function openStore(filename=defaultDB, demo=true) {
     db.exec("INSERT INTO meta VALUES('operations-revision','1') ON CONFLICT(k) DO UPDATE SET v=CAST(v AS INTEGER)+1");
     return result;
   });
-  const allocation=allocationService({review,rules,planning});
+  const allocation=allocationService({review,rules,planning,catalog});
   const accounts=accountStore(db,{write:changed,catalog,jobs});
-  const analysis=analysisStore(db,{write:changed,records,review,rules,catalog});
+  const journal=syncJournal(db,{write:changed,records,ingest,accounts});
+  const quality=qualityStore(db,{catalog,records,journal});
+  const reports=reportStore(db,{write:fn=>within(db,fn),review,quality,records});
+  const analysis=analysisStore(db,{write:changed,records,review,rules,catalog,journal});
   const adjustments=adjustmentStore(db,{write:changed,records,rules,readIdea,knowledge});
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
     ON CONFLICT DO UPDATE SET name=excluded.name,cents=excluded.cents,impressions=excluded.impressions,
@@ -172,6 +174,11 @@ export function openStore(filename=defaultDB, demo=true) {
     const query=resolveQuery(q,last?.end),{level,start,end}=query;
     const rows=records(query,shift(start,-span(start,end)),end);
     const view=summarize(query,rows);
+    if(space==='live'){
+      view.freshness=journal.freshness(query,view.prevStart);
+      const signature=journal.signature(query);
+      if(signature.length||view.freshness.issueCount)view.snapshot=digest([view.snapshot,signature,view.freshness]);
+    }
     if(level==='material'){
       const tags=new Map(db.prepare('SELECT * FROM material_labels WHERE space=? ORDER BY platform,account,objectId').all(space)
         .map(o=>[targetKey(o),{scene:o.scene,opening:o.opening}]));
@@ -211,14 +218,17 @@ export function openStore(filename=defaultDB, demo=true) {
     const row=db.prepare('SELECT id,ts,status,payload,history FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
     check(row,'建议不存在');return withEffect(row);
   }
-  function detailIdea(space,id){
-    const result=idea(space,id);
+  function checkAllocation(result){
     if(result.allocation){
       try{
         const trial=allocation.read({...result.query,...result.allocation});
         result.allocationChanged=trial.allocationSnapshot!==result.allocationSnapshot;
       }catch(err){if(!(err instanceof BadInput))throw err;result.allocationChanged=true}
     }
+    return result;
+  }
+  function detailIdea(space,id){
+    const result=checkAllocation(idea(space,id));
     if(result.goalId){
       const g=planning.list({space,id:result.goalId}).items[0];
       if(g.archived||g.snapshot!==result.goalSnapshot)result.goalChanged=true;
@@ -236,6 +246,11 @@ export function openStore(filename=defaultDB, demo=true) {
     check(Array.isArray(suggestions)&&suggestions.length>0&&suggestions.length<=10,'每次可提交 1 到 10 条建议');
     const view=review(query);
     check(view.totals.rowCount,'所选范围没有数据');
+    check(!view.freshness?.blocked,'日报同步未完成，请先在账户管理补跑或核对原始日报');
+    if(input.taskId!=null&&view.freshness?.stale.length){
+      const enabled=accounts.find(view.query.platform,view.query.account).dimensions;
+      check(!view.freshness.stale.some(a=>enabled.includes(a)),'复盘任务的明细同步未完成，请先补跑');
+    }
     check(snapshot===view.snapshot,'报表已更新或查询不一致，请重新读取后提交');
     studio.validateExperiment(input,view);
     const report=reports.validate(input,view),slice=analysis.validate(input,view);
@@ -269,7 +284,14 @@ export function openStore(filename=defaultDB, demo=true) {
     const filter=' FROM ideas WHERE space=?'+(status?' AND status=?':'');
     const data=db.prepare('SELECT id,ts,status,payload,history'+filter+' ORDER BY id DESC LIMIT ? OFFSET ?')
       .all(...args,num(limit,'数量',200),num(offset,'偏移',1e7));
-    return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items:data.map(withEffect)};
+    const checked=new Map();
+    const items=data.map(withEffect);
+    for(const item of items)if(item.allocation){
+      const key=item.allocationSnapshot;
+      if(!checked.has(key))checked.set(key,checkAllocation(item).allocationChanged);
+      item.allocationChanged=checked.get(key);
+    }
+    return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items};
   }
   function decide({id,space,status,note,expected,goal,change}) {
     const row=db.prepare('SELECT status,history,payload FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
@@ -347,12 +369,16 @@ export function openStore(filename=defaultDB, demo=true) {
   }
   reports.update();
   return {
-    catalog,review,list,jobs,accounts,allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
+    catalog,review,list,jobs,journal,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
     readGrant:()=>db.prepare("SELECT v FROM meta WHERE k='oauth'").get()?.v,
     saveGrant:value=>value?db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('oauth',?)").run(value):db.prepare("DELETE FROM meta WHERE k='oauth'").run(),
-    importRows:(rows,source,crmOnly=false)=>within(db,()=>ingest(rows,source,'live',crmOnly)),
+    importRows:(rows,source,crmOnly=false)=>within(db,()=>{
+      const result=ingest(rows,source,'live',crmOnly);
+      if(!crmOnly)journal.confirmed(rows);
+      return result;
+    }),
     submit:input=>within(db,()=>{
       const receipts=propose(input);
       jobs.complete(input,receipts);

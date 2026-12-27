@@ -4,6 +4,7 @@ import {openStore} from '../src/store.mjs';
 import {rpc} from '../src/protocol.mjs';
 import {dayNow,shift} from '../src/domain.mjs';
 import {defaults} from '../src/insights.mjs';
+import {allocationService} from '../src/allocation.mjs';
 
 const today=dayNow(),day=shift(today,-1),prior=shift(day,-1);
 const q={space:'live',platform:'local',account:'888',level:'plan',start:day,end:day};
@@ -98,4 +99,74 @@ test('allocation snapshot binds scope, parameters, thresholds and active goals t
   assert(call(db,'submit_suggestions',{...advice,allocationSnapshot:next.allocationSnapshot}).isError);
   assert(db.idea('live',ack.id).allocationChanged);
   assert.equal(db.list().total,1);
+});
+test('default MCP range uses only completed days and supports recent accounts without skipping internal gaps',t=>{
+  const db=setup(t,[row,second]);
+  const args={account:q.account,platform:q.platform};
+  const trial=()=>call(db,'get_allocation',args).structuredContent;
+  const old=trial();
+  assert.deepEqual(old.query,q);
+  assert.equal(old.todaySpend,null);assert.equal(old.additional,600);
+  db.importRows([{...row,day:today,cost:0}]);
+  const zero=trial();
+  assert.deepEqual(zero.query,q);assert.equal(zero.todaySpend,0);
+  assert.notEqual(zero.allocationSnapshot,old.allocationSnapshot);
+  db.importRows([{...row,day:shift(day,-8)}]);
+  assert(call(db,'get_allocation',args).isError);
+  db.importRows(Array.from({length:6},(_,i)=>({...row,day:shift(day,-i-1)})));
+  assert.deepEqual(trial().query,{...q,start:shift(day,-6)});
+  assert(call(db,'get_allocation',{...args,end:today}).isError);
+  assert(call(db,'get_allocation',{...args,end:'bad'}).isError);
+});
+test('today spend reduces only the amount still available and invalidates historical MCP advice',t=>{
+  const db=setup(t,[row,second]);
+  const {allocation,allocationSnapshot,snapshot}=db.allocate(q);
+  const advice={query:q,source:'Test',snapshot,allocation,allocationSnapshot,suggestions:[
+    {priority:'low',title:'复核金额',action:'查看余量',evidence:'试算',verify:'次日复查'}
+  ]};
+  db.importRows([{...row,day:today,cost:590},{...row,day:today,level:'material',cost:590},
+    {...row,day:today,account:'123',cost:700},{...row,day:today,platform:'ad',cost:400}]);
+  const trial=db.allocate(q);
+  assert.equal(trial.snapshot,snapshot);
+  assert.notEqual(trial.allocationSnapshot,allocationSnapshot);
+  assert(call(db,'submit_suggestions',advice).isError);
+  assert.deepEqual([trial.todaySpend,trial.additional,trial.assigned,trial.overBudget],[590,10,600,0]);
+  assert.deepEqual(trial.items.map(o=>[o.todaySpend,o.additional,o.suggested]),[[590,6.34,596.34],[null,3.66,3.66]]);
+  db.planning.change({...q,start:today,end:today,op:'save',metric:'projectCost',target:1,title:'账户',budget:600});
+  assert.equal(db.allocate(q).additional,10);
+  db.planning.change({...q,objectId:'1',start:today,end:today,op:'save',metric:'projectCost',target:1,title:'计划',budget:592});
+  const capped=db.allocate(q);
+  assert.equal(capped.items[0].additional,2);
+  assert.equal(capped.items[0].suggested,592);
+  assert.equal(capped.reserved,4.67);
+  assert.equal(capped.assigned,595.33);
+});
+test('today-only plans retain their actual spend, and exceeding the daily budget stops every addition',t=>{
+  const db=setup(t,[row,second,{...row,day:today,cost:300},{...row,day:today,objectId:'9',cost:100.01}]);
+  const r=db.allocate(q);
+  assert.equal(r.total,3);assert.equal(r.assigned,600);assert.equal(r.additional,199.99);
+  const fresh=r.items.find(o=>o.todayOnly);
+  assert.equal(fresh.objectId,'9');assert.equal(fresh.unitCost,null);
+  assert.equal(fresh.suggested,100.01);assert(!fresh.eligible);assert.equal(fresh.additional,0);
+  for(const budgetCents of [40000,40001,40002,53299,79548]){
+    const trial=db.allocate({...q,budgetCents});
+    const sum=key=>trial.items.reduce((a,r)=>a+Math.round(r[key]*100),0);
+    assert.equal(sum('suggested'),Math.max(40001,budgetCents));
+    assert.equal(sum('additional'),Math.max(0,budgetCents-40001));
+    assert.equal(trial.overBudget,Math.max(0,40001-budgetCents)/100);
+    assert.equal(trial.reserved,0);
+    assert(trial.items.every(o=>o.suggested>=(o.todaySpend??0)));
+  }
+});
+test('unsafe historical or same-day synchronization blocks trial and linked receipt',t=>{
+  const db=setup(t,[row,second]);
+  let unavailable;
+  const service=allocationService({catalog:db.catalog,planning:db.planning,rules:()=>defaults,
+    review:scope=>({...db.review(scope),freshness:{blocked:scope.end===unavailable}})});
+  const initial=service.read(q);
+  unavailable=day;
+  assert.throws(()=>service.read(q),/历史日报同步/);
+  unavailable=today;
+  assert.throws(()=>service.read(q),/今日消耗同步/);
+  assert.throws(()=>service.validate({...initial,suggestions:[]},db.review(q)),/今日消耗同步/);
 });

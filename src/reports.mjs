@@ -82,10 +82,12 @@ export function reportStore(db,{write,review,quality,records}){
     const current=sets(rows),prior=sets(before);
     const whole=(arr,accounts)=>accounts.size>0&&new Set(arr.map(o=>accountKey(o)+'/'+o.day)).size===days*accounts.size;
     const same=current.size===prior.size&&[...current].every(k=>prior.has(k));
-    const complete=whole(rows,current)&&!checkup.summary.counts.missing;
-    const comparable=complete&&same&&whole(before,prior);
+    const complete=!v.freshness?.blocked&&whole(rows,current)&&!checkup.summary.counts.missing;
+    const comparable=complete&&!v.freshness?.previousBlocked&&same&&whole(before,prior);
     const deltas=Object.fromEntries(changeFields.map(k=>[k,comparable&&(!projectFields.has(k)||!t.provisional&&!b.provisional)?change(t[k],b[k]):null]));
     const notes=[],counts=checkup.summary.counts;
+    if(v.freshness?.blocked||v.freshness?.previousBlocked)notes.push('本期或对比期日报同步失败，展示的是已保存记录，补跑前暂停跨期比较。');
+    if(v.freshness?.stale.length)notes.push('部分地域或时段数据未更新，请在账户管理核对。');
     if(!t.rowCount)notes.push('此周期没有投放记录，请检查日期或同步状态。');
     else{
       notes.push(`已记录 ${t.days}/${days} 天，消耗 ${t.cost.toFixed(2)} 元，平台转化 ${t.conversions} 次。`);

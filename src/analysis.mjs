@@ -28,7 +28,7 @@ function compare(r,list){
   return {stats,crm};
 }
 
-export function analysisStore(db,{write,records,review,rules,catalog}){
+export function analysisStore(db,{write,records,review,rules,catalog,journal}){
   db.exec(`CREATE TABLE IF NOT EXISTS breakdowns(
     space TEXT NOT NULL,dimension TEXT NOT NULL,level TEXT NOT NULL,day TEXT NOT NULL,platform TEXT NOT NULL,
     account TEXT NOT NULL,objectId TEXT NOT NULL,bucket TEXT NOT NULL,cents INTEGER NOT NULL,
@@ -96,20 +96,30 @@ export function analysisStore(db,{write,records,review,rules,catalog}){
         remove.run(...ids);
         for(const row of after)add.run(...ids,...row);
       }
+      if(!c.different&&!c.crmIssue)journal.confirmed(v.rows,v.dimension);
       const dates=v.rows.map(r=>r.day).sort(),r=v.rows[0];
       return {updated:changes.length,dimension:v.dimension,level:r.level,platform:r.platform,start:dates[0],end:dates.at(-1)};
     });
   }
-  function sync(dimension,rows){
+  function sync(dimension,rows,guard){
     return write(()=>{
+      guard?.();
       const {changes,result}=prepare({dimension,rows},'live');
       check(!result.counts.different,'明细与日报不符，已保留原明细');
+      let updated=0;
       for(const {ids,after} of changes){
-        check(!existing.all(...ids).some(r=>r.leads!=null),'已有回访数据，请手动预览核对，已保留原明细');
+        const previous=existing.all(...ids);
+        if(previous.some(r=>r.leads!=null)){
+          const buckets=new Map(previous.map(row=>[row.bucket,row]));
+          check(after.length===previous.length&&after.every(([bucket,...v])=>metrics.every((k,i)=>buckets.get(bucket)?.[k]===v[i])),
+            '已有回访数据，请手动预览核对，已保留原明细');
+          continue;
+        }
+        updated++;
         remove.run(...ids);
         for(const row of after)add.run(...ids,...row);
       }
-      return {updated:changes.length,rows:rows.length};
+      return {updated,rows:rows.length};
     });
   }
   function segments(query,rows,axis,policy,today){
@@ -141,7 +151,9 @@ export function analysisStore(db,{write,records,review,rules,catalog}){
       if(!stats||problem)issues.push({day:r.day,key:targetKey(r),name:r.name,level,platform:r.platform,account:r.account,objectId:r.objectId,
         status:!list.length?'missing':!stats?'different':'crm',crm,baseCost:r.cents/100,cost:list.length?aggregate(list).cost:null});
     }
-    coverage.comparable=!!rows.length&&coverage.closed&&!coverage.missing&&!coverage.different&&
+    const problems=journal.problems(query).filter(p=>p.axis==='daily'||p.axis===axis);
+    if(problems.length)coverage.syncIssues=problems.length;
+    coverage.comparable=!problems.length&&!!rows.length&&coverage.closed&&!coverage.missing&&!coverage.different&&
       !coverage.mixedPlatforms&&!coverage.missingTargetDays&&coverage.accountDays===coverage.expected;
     const totals=aggregate(raw);
     coverage.projectReady=coverage.comparable&&!coverage.crmIssues&&!totals.provisional&&!aggregate(rows).provisional;
@@ -179,6 +191,7 @@ export function analysisStore(db,{write,records,review,rules,catalog}){
   function validate(v,view){
     if(v.analysisDimension==null){check(v.analysisSnapshot==null,'缺少分析维度');return null}
     const result=calculate({dimension:v.analysisDimension},view);
+    check(!result.coverage?.syncIssues,'所选明细未完成同步，请先补跑');
     check(result.items.some(o=>o.rowCount!==0),'所选维度没有可用数据');
     check(result.analysisSnapshot===v.analysisSnapshot,'维度明细、规则或素材历史已变化，请重新分析');
     return {analysisDimension:result.dimension,analysisSnapshot:result.analysisSnapshot};

@@ -1,15 +1,92 @@
 import {$,e,btn,badge,channels,platform,levels,shift,dateTime,empty,icon} from './view.js';
 const axes={hour:'小时',province:'省份',city:'城市'};
 const choices={local:channels.local,ad:channels.ad};
-const status={success:['good','同步成功'],partial:['medium','部分更新'],error:['high','同步失败']};
+const status={success:['good','同步成功'],partial:['medium','部分更新'],error:['high','同步失败'],
+  running:['active','同步中'],interrupted:['medium','同步中断']};
+const origin={manual:'手动同步',schedule:'自动复盘',retry:'补跑'};
+const dimension={daily:'日报',...axes};
+const statusChip=k=>badge(...(status[k]||['','状态未知']));
+const range=r=>e(r.start)+(r.start===r.end?'':' 至 '+e(r.end));
 const checked=selector=>Array.from(document.querySelectorAll(selector+':checked'),el=>el.value);
 const box=(name,k,label,on=false)=>`<label class="ac-option"><input type="checkbox" name="${name}" value="${e(k)}" ${on?'checked':''}>${e(label)}</label>`;
-const ref=i=>'data-id="'+i+'"';
+const ref=i=>'data-id="'+e(i)+'"';
 const signature=r=>r.platform+'/'+r.account;
 export function accountCenter({data,info,state,api,dialog,modal,heading,field,selectField,dateFields,selectedDates,refresh,toast}){
-  const list=data?.items||[];
+  const list=data?.items||[],runs=data?.runs||[],issues=data?.issues||[];
+  const profiles=new Map(list.map(r=>[signature(r),r]));
+  const openIssues=new Map();
+  for(const item of issues){
+    const key=signature(item);
+    openIssues.set(key,(openIssues.get(key)||0)+1);
+  }
   const input=(key,title,val,max)=>field(title,`<input id="ac-${key}" maxlength="${max}" value="${e(val)}">`);
   const identity=r=>`<div class="flex wrap">${platform(r.platform)}<strong>${e(r.alias||r.account)}</strong>${r.alias?`<small>${e(r.account)}</small>`:''}</div>`;
+  const who=r=>identity(profiles.get(signature(r))||r);
+  const runById=id=>runs.find(r=>String(r.id)===String(id));
+  const logAttrs=(scope,tab,offset)=>`data-scope="${e(scope)}" data-tab="${e(tab)}" data-offset="${e(offset)}"`;
+  function history({scope='',tab='recent',offset=0}={}){
+    const matches=r=>!scope||signature(r)===scope;
+    const recent=runs.slice(0,50).filter(matches),pending=issues.filter(matches);
+    const failures=tab==='issues',rows=failures?pending:recent;
+    const limit=10,last=Math.max(0,Math.ceil(rows.length/limit)-1);
+    const page=Math.min(last,Math.floor(Number(offset)/limit)),start=page*limit;
+    const attrs=logAttrs(scope,tab,start);
+    const control=(k,label)=>btn('ac-log',label,null,k===tab?'on':'',logAttrs(scope,k,0)+' aria-pressed="'+(k===tab)+'"');
+    const entries=rows.slice(start,start+limit).map(r=>{
+      const run=failures?runById(r.runId):r;
+      const title=failures?badge('medium',dimension[r.axis]+'待补齐'):statusChip(r.status);
+      const sub=failures?e(r.days)+' 天':`#${e(r.id)} · ${origin[r.origin]} · ${dateTime(r.createdAt)}`;
+      return `<article class="ac-log-entry">
+        <div class="ac-meta">
+          <div class="flex wrap">${title}<small>${sub}</small></div>
+          ${scope?'':who(r)}
+          <p>${levels[r.level]} · ${range(r)}</p>
+          ${failures?`<p class="note">${e(r.message)}</p>`:''}
+        </div>
+        ${run?btn('ac-detail',run.retryable?'查看并补跑':'查看详情','ChevronRight','link',
+          ref(run.id)+' '+attrs+' aria-label="查看同步记录 #'+e(run.id)+' 的详情"'):'<small>请按日期手动同步</small>'}
+      </article>`;
+    }).join('');
+    const nav=(n,label)=>btn('ac-log',label,null,'btn',logAttrs(scope,tab,n*limit)+(n<0||n>last?' disabled':''));
+    dialog('同步记录',`${scope&&profiles.has(scope)?`<div class="between wrap">${identity(profiles.get(scope))}${btn('ac-log','全部账户',null,'link',logAttrs('',tab,0))}</div>`:''}
+      <div class="between wrap"><div class="seg">${control('recent','最近记录')}${control('issues','待补齐 '+pending.length)}</div>
+        <small>${failures?'按账户、层级与维度汇总':'显示最近 50 条 · 北京时间'}</small></div>
+      <section class="panel">${entries||empty(failures?'CircleCheck':'History',failures?'当前没有待补齐的数据':'暂无同步记录')}</section>
+      ${last?`<div class="between">${nav(page-1,'上一页')}<small>${page+1} / ${last+1}</small>${nav(page+1,'下一页')}</div>`:''}`,'wide ac-log');
+  }
+  function detail({id,scope,tab,offset}){
+    const r=runById(id);
+    if(!r)throw Error('记录已变化，请重新打开同步记录');
+    const pending=issues.some(item=>String(item.runId)===id);
+    const parts=(r.parts||[]).map(p=>`<div class="ac-log-part">
+        <div class="flex wrap">${badge(p.status==='success'?'good':'high',dimension[p.axis]+' · '+(p.status==='success'?'成功':'失败'))}
+          ${p.rows!=null?`<small>${e(p.rows)} 行</small>`:''}</div>
+        ${p.message?`<p class="note">${e(p.message)}</p>`:''}</div>`).join('');
+    const links=[origin[r.origin],r.jobId&&'任务 #'+r.jobId,r.parentId&&'原记录 #'+r.parentId].filter(Boolean).join(' · ');
+    dialog('同步详情 #'+r.id,`<div class="ac-meta">${who(r)}<p>${levels[r.level]} · ${range(r)}</p>
+        <div class="flex wrap">${statusChip(r.status)}<small>${e(links)}</small></div>
+        <small>北京时间 ${dateTime(r.createdAt)}${r.finished?' 至 '+dateTime(r.finished):''}</small></div>
+      ${r.message?`<p class="hint">${e(r.message)}</p>`:''}
+      ${parts?`<section class="panel">${parts}</section>`:''}
+      ${r.retryable?'<p class="note">按这条记录的账户、层级和日期补跑失败项。结果会生成新的同步记录。</p>':
+        pending?'<p class="hint alert">这条记录还有未补齐的数据。请确认没有其他同步任务正在执行，再核对缺失日期和人工修改，按需手动同步。</p>':''}
+      <div class="d-actions">${btn('ac-log','返回记录','ArrowLeft','btn',logAttrs(scope,tab,offset))}
+        ${r.retryable?btn('ac-retry','补跑失败项','RefreshCw','btn primary',ref(id)):''}</div>`,'ac-log');
+  }
+  async function retry(b,id){
+    const r=runById(id);
+    if(!r?.retryable)throw Error('此记录已不可补跑，请刷新后核对');
+    b.textContent='正在补跑…';
+    const result=await api('accounts',{op:'retry',id:Number(id)});
+    if(modal.open&&b.isConnected)dialog('补跑结果',`<div class="ac-meta">${who(r)}
+        <p>${levels[r.level]} · ${range(r)}</p></div>
+      <div class="ac-meta" role="status">${statusChip(result.status)}<p>${e(result.message)}</p></div>
+      <div class="d-actions">${btn('ac-history','查看同步记录','History','btn','disabled')}${btn('close','完成',null,'btn primary')}</div>`,'ac-log');
+    else toast('补跑完成，请查看同步记录');
+    await refresh(true);
+    const back=modal.querySelector('[data-act=ac-history]');
+    if(back)back.disabled=false;
+  }
   function card(r,i){
     const labels=r.dimensions.map(k=>axes[k]);
     const tasks=r.tasks.filter(t=>t.enabled);
@@ -20,8 +97,9 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
         <p class="note">${e(r.team||'未分组')} · ${available?(info.apiEnabled[r.platform]?'已配置授权':'待授权'):'文件导入'} · ${['日报',...labels].join(' / ')}</p>
         <div class="flex wrap">${r.data.map(s=>btn('ac-open',levels[s.level]+' 至 '+e(s.end),'ArrowUpRight','link',ref(i)+' data-value="'+s.level+'"')).join('')||'<small>暂无报表</small>'}</div>
       </div><div class="ac-history">
-        ${r.latest.map(t=>`<div>${badge(...status[t.status])} <small>${levels[t.level]} · ${dateTime(t.finished)}</small>
+        ${r.latest.map(t=>`<div>${statusChip(t.status)} <small>${levels[t.level]}${t.finished?' · '+dateTime(t.finished):''}</small>
           <p class="note">${e(t.start)} 至 ${e(t.end)} · ${e(t.message)}</p></div>`).join('')||'<small>暂无同步记录</small>'}
+        ${openIssues.has(signature(r))?btn('ac-issues',openIssues.get(signature(r))+' 项待补齐','ChevronRight','link',logAttrs(signature(r),'issues',0)):''}
         ${r.tasks.length?`<a class="link" href="#jobs">已启用 ${tasks.length} / ${r.tasks.length} 项自动复盘</a>`:''}
       </div><div class="tools">${btn('ac-edit','编辑',null,'btn',ref(i))}${available?btn('ac-sync','同步','RefreshCw','btn',ref(i)):''}</div>
     </article>`;
@@ -29,9 +107,9 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
   function page(){
     if(state.space!=='live')return heading('正式空间可添加多个广告账户，统一管理报表同步。')+
       empty('Building2','切换到正式空间管理账户','演示空间不会读取授权账户。',btn('manage-live','切换到正式空间','ArrowRight','btn primary'));
-    const count=list.filter(r=>r.latest.some(t=>t.status!=='success')).length;
+    const count=openIssues.size;
     return heading('按平台和广告账户分别存放报表。账户别名与分组仅在工作台显示。',
-      `<div class="tools">${btn('ac-discover','读取授权账户','CloudDownload')}${btn('ac-add','添加账户','Plus','btn primary')}</div>`)+
+      `<div class="tools">${btn('ac-history','同步记录','History')}${btn('ac-discover','读取授权账户','CloudDownload')}${btn('ac-add','添加账户','Plus','btn primary')}</div>`)+
       `<div class="stack"><div class="between wrap"><div class="flex wrap">
         <label class="search">${icon('Search')}<input type="search" placeholder="名称、分组或账户 ID" aria-label="筛选账户" id="ac-search"></label>
         <span class="note" id="ac-count">共 ${list.length} 个账户</span>${count?badge('medium',count+' 个需核对'):''}</div>
@@ -90,6 +168,9 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
     if(b.disabled)return;
     b.disabled=true;
     try{
+      if(act==='ac-history'||act==='ac-issues'||act==='ac-log')return history(b.dataset);
+      if(act==='ac-detail')return detail(b.dataset);
+      if(act==='ac-retry')return await retry(b,id);
       if(act==='ac-add'||act==='ac-edit')return edit(list[id]);
       if(act==='ac-save'){
         const r=list[id],platform=r?.platform||$('#ac-platform').value,account=r?.account||$('#ac-account').value.trim();
@@ -113,7 +194,8 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
       const dates=selectedDates(30);
       b.textContent='正在同步…';
       const {items}=await api('accounts',{op:'sync',...selection,...dates});
-      if(modal.open&&b.isConnected)dialog('账户同步结果',`<div class="stack">${items.map(r=>`<div>${badge(...status[r.status])} ${channels[r.platform]} · ${e(r.account)} · ${levels[r.level]}<p class="note">${e(r.message)}</p></div>`).join('')}</div>
+      if(modal.open&&b.isConnected)dialog('账户同步结果',`<div class="stack">${items.map(r=>`<div>${statusChip(r.status)} ${channels[r.platform]} · ${e(r.account)} · ${levels[r.level]}<p class="note">${e(r.message)}</p></div>`).join('')}</div>
+        ${items.some(r=>r.status!=='success')?'<p class="note">在「同步记录」中查看未更新的日期和维度，按需补跑失败项。</p>':''}
         <div class="d-actions">${btn('close','完成',null,'btn primary')}</div>`);
       await refresh(true);
     }finally{b.disabled=false;b.innerHTML=original}

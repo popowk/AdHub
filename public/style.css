@@ -546,6 +546,20 @@ dialog.drawer{margin:0 0 0 auto;border-radius:0;max-height:100dvh;height:100dvh;
 .ac-history .link,.ac-meta .link{font-size:12px;align-self:flex-start}
 .ac-row:has(input:checked){background:var(--accent-bg)}
 .ac-found{max-height:40vh;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:14px;gap:15px}
+.ac-log .d-body{overflow-wrap:anywhere}
+.ac-log-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px}
+.ac-log-entry,.ac-log-part{padding:13px 16px}
+.ac-log-entry+.ac-log-entry,.ac-log-part+.ac-log-part{border-top:1px solid var(--rule)}
+.ac-log-entry .ac-meta{gap:4px}
+.ac-log-entry .ac-meta>p:not(.note){color:var(--label);font-size:12px}
+.ac-log-entry .link{min-height:34px;font-size:12px;gap:4px;flex-direction:row-reverse}
+.ac-log-part p{margin-top:5px}
+@media(max-width:520px){
+  .ac-log-entry{grid-template-columns:minmax(0,1fr);gap:3px}
+  .ac-log-entry,.ac-log-part{padding:12px}
+  .ac-log-entry .link{justify-self:start}
+  .ac-log .flex.wrap{gap:5px 8px}
+}
 dialog.al-dialog{width:min(880px,95vw)}
 .al-dialog .scroll{border:1px solid var(--line);border-radius:8px}
 .al-totals{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:16px;background:var(--tint);border-radius:9px}

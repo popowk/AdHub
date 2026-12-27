@@ -2,14 +2,14 @@ import { quickFeedback } from './feedback.js';
 import { $,e,icon,btn,channels,levels,metrics,states,badge,platform,number,fmt,shift,short,seg,empty,options } from './view.js';
 import { download,feedbackTemplate } from './import.js';
 
-const kinds={all:'全部',missing:'账户缺报',feedback:'未回填',pending:'待核实',difference:'层级差额',traffic:'流量异常',future:'未来日期'};
+const kinds={all:'全部',sync:'同步缺口',missing:'账户缺报',feedback:'未回填',pending:'待核实',difference:'层级差额',traffic:'流量异常',future:'未来日期'};
 const periods={day:'日报',week:'周报'};
 const limit=20;
 const args=q=>new URLSearchParams(q).toString();
 const count=(n,d)=>d?number(n*100/d,0,1)+'%':'—';
 const dateRange=q=>q.start===q.end?q.start:q.start+' 至 '+q.end;
 const change=n=>n==null?'暂无可比数据':(n>0?'+':'')+number(n,0,1)+'%';
-const badgeTone=k=>['missing','traffic','future'].includes(k)?'high':'medium';
+const badgeTone=k=>['missing','traffic','future','sync'].includes(k)?'high':'medium';
 const value=(r,k)=>r.rowCount?fmt(k,r[k])+(k==='projectCost'&&r[k]!=null&&r.provisional?' *':''):'—';
 const keys=['cost','conversions','cpa','qualified','projectCost','won'];
 const indicator=(title,n,caption,tone='')=>`<div class="panel rp-stat"><small>${title}</small><strong>${n}</strong><small class="${tone}">${caption}</small></div>`;
@@ -58,12 +58,13 @@ export function reportCenter({state,data,api,heading,filters,pager,copy,refresh,
   const action=(k,name,symbol,css='btn',more='')=>btn('rp-'+k,name,symbol,css,more);
   function quality(){
     const s=data.summary,c=s.counts;
-    const tabs=Object.fromEntries(Object.keys(kinds).map(k=>[k,kinds[k]+' '+(k==='all'?Object.values(c).reduce((a,b)=>a+b,0):c[k])]));
+    const tabs=Object.fromEntries(Object.keys(kinds).map(k=>[k,kinds[k]+' '+(k==='all'?Object.values(c).reduce((a,b)=>a+b,0):(c[k]||0))]));
     const tools=`<div class="tools">${action('export','导出问题','Download')}${action('excel','回访清单 · Excel','FileSpreadsheet')}${action('follow','回访 CSV','Download')}
       ${btn('crm','导入销售回访','Upload','btn primary')}</div>`;
     const lines=data.items.map((r,i)=>`<tr><td>${r.day}<small>${platform(r.platform)}</small></td>
        <td>${badge(badgeTone(r.kind),kinds[r.kind])}</td><td>${e(r.name||'账户汇总')}<small>${e(r.account)}${r.objectId?' / '+e(r.objectId):''}</small></td>
        <td>${e(r.reason)}<small>${e(r.action)}</small>
+       ${r.kind==='sync'?'<a class="link" href="#accounts">核对同步</a>':''}
        ${state.space==='live'&&['feedback','pending'].includes(r.kind)?action('fill','回填结果',null,'link','data-value="'+i+'"'):''}</td></tr>`).join('');
     return heading('按已结束的账户日核对缺报。回访缺口按投放记录统计，同一行可能有多项问题。',filters())+
       `<div class="stack"><div class="cards">

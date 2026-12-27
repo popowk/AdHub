@@ -49,7 +49,7 @@ export function inspectQuality(query,rows,accounts,other,today=dayNow()){
   return {query,summary,items};
 }
 
-export function qualityStore(db,{catalog,records}){
+export function qualityStore(db,{catalog,records,journal}){
   function inspect(q={},today=dayNow()){
     const accounts=catalog(q.space);
     const latest=accounts.find(a=>a.level===(q.level||'plan')&&(!q.platform||q.platform==='all'||q.platform===a.platform)&&(!q.account||q.account===a.account));
@@ -61,19 +61,24 @@ export function qualityStore(db,{catalog,records}){
     const other=query.objectId?[]:db.prepare(`SELECT day,platform,account,SUM(cents) cents,SUM(conversions) conversions
       FROM facts WHERE ${where.join(' AND ')} GROUP BY day,platform,account ORDER BY day,platform,account`).all(...args);
     const result=inspectQuality(query,rows,accounts,other,today);
+    const issues=journal.problems(query);
+    if(issues.length){
+      result.summary.counts.sync=issues.length;
+      result.items.unshift(...issues.map(r=>({...r,kind:'sync',action:'在账户管理中核对失败记录并补跑'})));
+    }
     result.snapshot=digest([query,result.summary,result.items]);
     return {result,rows};
   }
   function list(q={}){
     const {result}=inspect(q);
-    const kind=pick(q.kind??'all',['all',...kinds],'检查项');
+    const kind=pick(q.kind??'all',['all','sync',...kinds],'检查项');
     const all=kind==='all'?result.items:result.items.filter(r=>r.kind===kind);
     const offset=num(q.offset??0,'偏移',1e7),limit=Math.max(1,num(q.limit??20,'行数',100));
     return {...result,total:all.length,offset,items:all.slice(offset,offset+limit)};
   }
   function exportRows(q={}){
     const {result,rows}=inspect(q);
-    const kind=pick(q.kind??'all',['all',...kinds],'检查项');
+    const kind=pick(q.kind??'all',['all','sync',...kinds],'检查项');
     const mode=pick(q.mode,['feedback','issues'],'导出内容');
     if(mode==='issues')return result.items.filter(r=>kind==='all'||kind===r.kind);
     const today=dayNow();
