@@ -6,8 +6,6 @@ export async function checkPlanning({page,tool,click,byAction,heading,width}){
   const screen=async name=>{
     await page.waitForSelector('#notice',{state:'hidden'});
     await page.screenshot({path:name+'.png',fullPage:true});
-    const preview=await page.screenshot({type:'jpeg',quality:79});
-    for(const line of preview.toString('base64').match(/.{1,4000}/g))console.log('IMAGE '+name+' '+line);
   };
   await click('.side a[href="#goals"]');await heading('目标与预算');await width();
   await page.locator('.pl-goal').filter({hasText:'站房改造'}).waitFor();
