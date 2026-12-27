@@ -6,6 +6,47 @@ AdHub 不内置模型，不需要模型密钥，不提供调价、建计划或�
 
 ![AdHub 投放总览，图中均为演示数据](docs/overview.jpg)
 
+## Docker 部署
+
+支持 Linux AMD64 和 ARM64。镜像自带 Node.js 26，宿主机只需安装 Docker 和带 `--wait` 的 Compose v2。宝塔可在终端运行以下命令，已有 Node 项目请先阅读[迁移说明](#迁移与备份)。
+
+### 首次启动
+
+```sh
+git clone https://github.com/popowk/AdHub.git
+cd AdHub
+sh docker.sh --mcp
+```
+
+默认从当前代码构建并启动。打开 [本机工作台](http://127.0.0.1:8787)。脚本在目录下生成仅当前用户可读写的 `.env`，登录密码在 `ADHUB_PASSWORD`，远程 MCP 令牌在 `ADHUB_MCP_TOKEN`。两者独立生成，登录后在「MCP 连接」复制客户端配置。只用网页时，首次命令去掉 `--mcp`。没有指定域名时，`.env` 中的 `ADHUB_ORIGIN` 留空，Compose 按宿主机端口生成本机地址。
+
+- **宝塔域名**　首次可用 `sh docker.sh --mcp https://ads.example.com`，请换成实际域名。通过已有 HTTPS 站点反代至 `http://127.0.0.1:8787`，保留 Host 和 Authorization。巨量 OAuth 回调为 `https://ads.example.com/oauth/ocean/callback`。容器自行管理进程，不需要另启宝塔 Node 项目。
+- **自定义配置**　手工部署可先将 [docker.env.example](docker.env.example) 复制为 `.env`，填入访问地址和至少 12 位的独立密码。已有 `.env` 时脚本保留原配置，修改后执行 `sh docker.sh --local` 重新加载已有镜像。首次配置参数只在生成文件时使用。
+- **端口和绑定**　默认只发布 `127.0.0.1:8787`。改宿主机端口时设置 `ADHUB_PORT`，容器内固定为 8787。局域网直连可将 `ADHUB_BIND` 填为宿主机的内网 IP，同时将 `ADHUB_ORIGIN` 改为浏览器实际访问的协议、地址和端口。公网请用 HTTPS。
+- **就绪检测**　`docker compose ps` 查看健康状态，`docker compose logs --tail 80 adhub` 查看启动日志。脚本先运行配置、SQLite 和目录检查，再启动服务。可单独运行 `docker compose run --rm --no-deps adhub node app.js --check`。
+- **本机 MCP**　在同一台机器可用 `docker compose exec -T adhub node mcp.mjs` 连接 STDIO。客户端工作目录要指向 Compose 项目，或通过 `docker compose -f /绝对路径/compose.yaml exec -T adhub node mcp.mjs` 指定项目。
+
+### 镜像与更新
+
+[自动构建](https://github.com/popowk/AdHub/actions/workflows/check.yml)在两个架构上分别启动和重建容器。主分支通过测试后将同一批镜像发布至 `ghcr.io/popowk/adhub`，以 `latest` 和 `sha-<完整提交号>` 标识。发布镜像不会自动更换正在运行的容器。
+
+| 使用方式 | 项目目录中执行 |
+| --- | --- |
+| 从仓库更新 | `git pull --ff-only && sh docker.sh --build` |
+| 拉取预构建镜像 | `sh docker.sh --pull`。首次也可加 `--mcp` 和访问地址 |
+| 固定某次构建 | 在 `.env` 中指定 `ADHUB_IMAGE=ghcr.io/popowk/adhub:sha-<完整提交号>`，执行 `sh docker.sh --pull` |
+| 离线加载 | 从主分支成功运行的 Artifacts 下载对应架构的 `adhub-linux-amd64` 或 `adhub-linux-arm64`，解压外层 ZIP。用 `docker load -i 文件名.tar.gz` 加载，再用 `ADHUB_IMAGE=加载时显示的完整镜像名 sh docker.sh --local` 部署，并将该镜像名写入 `.env` 以供后续使用 |
+
+拉取镜像需要注册表可达且有读取权限。如遇 `denied`，可直接从仓库构建。工作台的「系统更新」显示镜像架构和构建提交。兼容的新版仍可热更新。镜像更新与热更新分开管理，同版本号的基础程序变化需要更新镜像。
+
+### 迁移与备份
+
+容器默认以非 root 用户运行，应用目录只读。SQLite 数据库、原片、授权数据和热更新文件都位于 `/app/data`。默认使用原有 Compose 项目的 `adhub-data` 具名卷。保持同一项目名和卷，避免另建空库。更新不要执行 `docker compose down -v`。
+
+1. 从宝塔 Node 项目迁移时，先停止旧 Web 和 STDIO 进程，备份完整数据目录以及单独的 `.env`。如使用自定义数据库路径，确认数据库及其同名 WAL、SHM 文件、`media` 和 `updates` 一并备份。
+2. 用备份副本准备宿主机目录，如 `/www/adhub-data`。数据库应为 `adhub.sqlite`，相关文件采用相同前缀。将 `ADHUB_MOUNT=/www/adhub-data` 写入 Docker 的 `.env`，将 `ADHUB_DOCKER_USER` 设为该目录有读写权限的数字 UID:GID。可用 `stat -c '%u:%g' /www/adhub-data` 核对。按原配置补齐密码、域名、MCP 和巨量授权变量。
+3. 启动单个容器并切换至正式空间，核对账户、建议与原片。回退前先停止新实例，按备份恢复对应配置和数据。始终避免两个 Web 实例同时运行定时任务。
+
 ## 本机启动
 
 仅支持 Node.js 26.x 正式版。运行时没有第三方 npm 依赖，也没有前端构建步骤。
@@ -50,7 +91,7 @@ macOS 也可双击项目中的 `start.command`。它会尝试加载本目录的 
 
 ## 热更新
 
-**首次从 0.1.0 升级**需先完整安装新版并重启一次。使用 Git 的本地副本可以在项目中执行 `git pull --ff-only` 后重新运行启动命令。Docker 使用 `docker compose up -d --build` 并保留原数据卷。请保留旧目录中的 `data`、`.env` 和自定义数据库。
+**首次从 0.1.0 升级**需先完整安装新版并重启一次。使用 Git 的本地副本可以在项目中执行 `git pull --ff-only` 后重新运行启动命令。Docker 参见[镜像与更新](#镜像与更新)，请保留原数据卷。请保留旧目录中的 `data`、`.env` 和自定义数据库。
 
 打开「系统更新 → 检查更新」。检查只连接公开仓库 `popowk/AdHub`，筛选主分支通过 `check.yml` 的推送记录。版本号更高且启动器兼容时，可以确认安装。更新不会执行 npm 脚本或改写 Git 目录。更新通道需要能访问 api.github.com 和 raw.githubusercontent.com。
 
@@ -390,12 +431,7 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 | ADHUB_DISABLE_UPDATES | 设置为 1 禁止在线检查和安装 |
 | ADHUB_LOCAL_TOKEN / ADHUB_AD_TOKEN | 本地推与巨量营销的独立 Access Token |
 
-```sh
-# 密码和令牌由部署环境提供。也可在本地忽略的 .env 中设置。
-docker compose up -d --build
-```
-
-Compose 默认映射到宿主机 127.0.0.1:8787，使用具名卷 adhub-data 保存数据。Web 和本机 MCP 均自动读取项目根目录的 `.env`，仅读取 `ADHUB_*` 和 `PORT`。进程已设置的同名变量优先。修改后重启对应进程。旧版若从不同工作目录启动并使用相对数据库路径，请改用原数据库的绝对路径。数据库开启 WAL，备份时请使用 SQLite 在线备份，或停止 Web 和 MCP 后连同 WAL 文件一起备份。不要上传数据库、回访原件或 .env。
+[Docker 部署](#docker-部署)由 Compose 传递配置。直接用 Node 运行时，Web 和本机 MCP 均自动读取项目根目录的 `.env`，仅读取 `ADHUB_*` 和 `PORT`。进程已设置的同名变量优先。修改后重启对应进程。旧版若从不同工作目录启动并使用相对数据库路径，请改用原数据库的绝对路径。数据库开启 WAL，备份时请使用 SQLite 在线备份，或停止 Web 和 MCP 后连同 WAL 文件一起备份。不要上传数据库、回访原件或 .env。
 
 ## 测试与参考
 

@@ -24,9 +24,11 @@ if [ -e .env ] || [ -L .env ]; then
     exit 1
   fi
 else
-  origin=${origin:-http://127.0.0.1:8787}
-  case "$origin" in *[!a-zA-Z0-9.:/-]*) usage ;; esac
-  case "${origin#*://}" in ''|*/*) usage ;; esac
+  # A blank address lets Compose derive the loopback URL from ADHUB_PORT.
+  if [ -n "$origin" ]; then
+    case "$origin" in *[!a-zA-Z0-9.:/-]*) usage ;; esac
+    case "${origin#*://}" in ''|*/*) usage ;; esac
+  fi
   random_hex() {
     value=$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')
     [ "${#value}" = 48 ] || exit 1

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {cpSync,mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {cpSync,existsSync,mkdtempSync,readFileSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {request} from 'node:http';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -111,9 +111,19 @@ try{
     {input:JSON.stringify(rpc('list_suggestions',{space:'live'}))+'\n'});
   assert.equal(JSON.parse(output).result.structuredContent.items[0].id,result.receipts[0].id);
   console.log('Passed: Docker '+arch+' recreated with retained config, SQLite, original media and HTTP / STDIO MCP advice');
+
+  // Test the default standalone deployment using the already built image.
+  compose('down');
+  rmSync(config);
+  exec('sh',['docker.sh','--local'],{stdio:'inherit'});
+  const standalone=parseEnv(readFileSync(config,'utf8'));
+  assert(standalone.ADHUB_PASSWORD.length>=12&&!standalone.ADHUB_MCP_TOKEN);
+  const loopback={host:'127.0.0.1:'+port,origin:'http://127.0.0.1:'+port};
+  await call('/api/login',loopback,{password:standalone.ADHUB_PASSWORD});
+  await call('/mcp',loopback,rpc('get_catalog',{}),404);
+  console.log('Passed: Docker '+arch+' local access on custom host port, optional remote MCP disabled');
 }finally{
-  try{if(statSafe())compose('down','--volumes','--remove-orphans')}finally{rmSync(dir,{recursive:true,force:true})}
-}
-function statSafe(){
-  return !!statSync(config,{throwIfNoEntry:false})&&!!statSync(join(dir,'compose.yaml'),{throwIfNoEntry:false});
+  try{
+    if(existsSync(config)&&existsSync(join(dir,'compose.yaml')))compose('down','--volumes','--remove-orphans');
+  }finally{rmSync(dir,{recursive:true,force:true})}
 }
