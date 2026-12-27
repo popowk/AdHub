@@ -83,7 +83,7 @@ async function start(){
     try{
       const item=await window.adhubDesktop.claim();
       if(item){
-        const bytes=Uint8Array.fromBase64(item.data);
+        const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(item.data):Uint8Array.from(atob(item.data),c=>c.charCodeAt(0));
         openSource('import',item.platform||'local',new File([bytes],item.name));
       }
     }catch{toast('未能接收桌面报表，请重新选择文件')}

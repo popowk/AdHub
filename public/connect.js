@@ -83,9 +83,10 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
     b.disabled=true;b.dataset.pending='true';b.textContent='处理中…';
     try{
       const result=await api('ocean-mcp',payload);
-      if(b.isConnected&&modal.open)modal.close();
+      const showNext=b.isConnected&&modal.open;
+      if(showNext)modal.close();
       await refresh(true);
-      if(op!=='save'||modal.open||!info)return toast(op==='disconnect'?'已断开巨量 MCP':'已验证报表工具');
+      if(op!=='save'||!showNext||modal.open)return toast(op==='disconnect'?'已断开巨量 MCP':'已验证报表工具');
       dialog('巨量 MCP 已连接',`<div class="stack"><p>已识别 ${result.platforms.map(k=>channels[k]).join('、')} 的报表工具。请先同步一天，核对消耗和转化。</p>
         <p class="note">${result.supports.accounts?'在「账户管理」点击「读取授权账户」，选择投放账户。':'未开放账户列表工具，请在账户管理手动添加投放账户 ID。'}</p>
         <div class="d-actions">${btn('close','稍后')}${btn('manage-accounts','前往账户管理','ArrowRight','btn primary')}</div></div>`);

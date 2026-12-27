@@ -1,5 +1,5 @@
 'use strict';
-const {app,BrowserWindow,Menu,Tray,ipcMain,session,dialog,nativeImage}=require('electron');
+const {app,BrowserWindow,Menu,Tray,ipcMain,session,dialog,nativeImage,shell}=require('electron');
 const {readFileSync,writeFileSync,mkdtempSync}=require('node:fs');
 const {open}=require('node:fs/promises');
 const {join,basename}=require('node:path');
@@ -34,8 +34,8 @@ function protect(s){
   s.setDevicePermissionHandler(()=>false);
 }
 function restrict(wc,allowed){
-  for(const event of ['will-navigate','will-redirect'])wc.on(event,(e,url,_inPlace,main)=>{
-    if(main!==false&&!allowed(url))e.preventDefault();
+  for(const event of ['will-navigate','will-redirect'])wc.on(event,e=>{
+    if(e.isMainFrame&&!allowed(e.url))e.preventDefault();
   });
   wc.on('will-attach-webview',e=>e.preventDefault());
   wc.setWindowOpenHandler(()=>({action:'deny'}));
@@ -57,9 +57,17 @@ async function work(origin,profile,item){
   protect(s);
   const allow=url=>{try{return new URL(url).origin===origin}catch{return false}};
   const w=launch({session:s,...(item?{preload:join(__dirname,'report.cjs')}:{})},allow,'AdHub · '+profile);
+  // The official consent page must open in a real browser outside the preview bridge.
+  w.webContents.setWindowOpenHandler(({url})=>{
+    const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
+    if(url===grant)shell.openExternal(grant).catch(()=>dialog.showErrorBox('无法打开浏览器','请在浏览器中登录工作台，打开官方授权页面。'));
+    return {action:'deny'};
+  });
   if(item){
     const id=w.webContents.id;
-    const timer=setTimeout(()=>preview.delete(id),10*60*1000);
+    const timer=setTimeout(()=>{
+      if(preview.delete(id)&&!w.isDestroyed())dialog.showMessageBox(w,{message:'预览已过期',detail:'请回到桌面助手，点击「选择已有报表」。'});
+    },10*60*1000);
     preview.set(id,{origin,item});
     w.on('closed',()=>{clearTimeout(timer);preview.delete(id)});
   }
@@ -90,8 +98,13 @@ async function offer(file,profile,platform,origin){
     const stat=await fd.stat();
     if(stat.ino!==info.ino||stat.dev!==info.dev||!stat.isFile()||!report(name,stat.size))throw Error();
     const bytes=Buffer.alloc(stat.size);
-    const {bytesRead}=await fd.read(bytes,0,bytes.length,0);
-    if(bytesRead!==bytes.length)throw Error();
+    let offset=0;
+    while(offset<bytes.length){
+      const {bytesRead}=await fd.read(bytes,offset,bytes.length-offset,offset);
+      if(!bytesRead)throw Error();
+      offset+=bytesRead;
+    }
+    await fd.close();fd=null;
     await work(origin,profile,{name,bytes,platform});
   }catch{dialog.showErrorBox('无法预览','请检查文件是否完整。仅支持不超过 12 MB 的 CSV、TSV 或 XLSX 文件。')}
   finally{await fd?.close()}

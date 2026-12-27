@@ -40,7 +40,8 @@ try{
   assert.equal((await fetch(origin+'/mcp')).status,401);
   assert.equal((await fetch(origin+'/api/info',{headers:{Origin:'http://other.invalid'}})).status,403);
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome'});
-  const page=await browser.newPage({viewport:{width:1440,height:920}});
+  const context=await browser.newContext({viewport:{width:1440,height:920}});
+  const page=await context.newPage();
   page.setDefaultTimeout(9000);
   const errors=[];page.on('pageerror',err=>{console.error(err);errors.push(String(err))});
   page.on('dialog',dlg=>{errors.push(dlg.message());dlg.dismiss()});
@@ -119,12 +120,15 @@ try{
   await byAction('manage-ocean-remove').click();
   await byAction('manage-ocean-disconnect').click();
   await page.getByText('已断开巨量 MCP',{exact:true}).waitFor();
-  const desktopPage=await page.context().newPage();
+  const desktopPage=await context.newPage();
   desktopPage.setDefaultTimeout(9000);
   const desktopData=Buffer.from('日期,账户ID,计划ID,名称,消耗(元),展示,点击,转化数\n2026-11-03,345,789,计划,8,500,11,2\n').toString('base64');
   await desktopPage.addInitScript(data=>{window.adhubDesktop={claim:async()=>({name:'daily.csv',platform:'ad',data})}},desktopData);
   await desktopPage.goto(origin+'/#data');
-  await desktopPage.locator('#preview').getByText(/已读取 1 行/).waitFor();
+  await desktopPage.locator('#file-name').filter({hasText:'daily.csv'}).waitFor();
+  if(await desktopPage.inputValue('#input-level')!=='plan')await desktopPage.selectOption('#input-level','plan');
+  await desktopPage.waitForFunction(()=>!document.querySelector('#commit')?.disabled||document.querySelector('dialog .error:not([hidden])'));
+  assert.match(await desktopPage.locator('#preview').textContent(),/已读取 1 行/,await desktopPage.locator('dialog .error').textContent());
   assert.equal(await desktopPage.inputValue('#input-platform'),'ad');
   assert.equal(await desktopPage.inputValue('#input-account'),'');
   assert.equal(await desktopPage.locator('#file-name').textContent(),'daily.csv');

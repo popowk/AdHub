@@ -14,7 +14,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
       <div class="between wrap"><h2 class="flex">${icon('Link2')}平台连接</h2>
         <div class="tools">${oauth.stored?btn('manage-unlink','解除本机绑定'):''}
         ${configured?btn('manage-setup','接入指南','BookOpen'):''}
-        ${btn(configured?'manage-link':'manage-setup',configured?title:'配置授权','ArrowRight','btn primary')}</div></div>
+        ${btn(configured?'manage-link':'manage-setup',configured?title:'配置授权','ArrowRight','btn')}</div></div>
       ${oauth.problem?`<div class="hint alert">${e(oauth.problem)}</div>`:''}
       ${['local','ad'].map(k=>`<div class="between wrap">${platform(k)}<div class="tools">
         ${badge(info.apiEnabled[k]?'good':'',oauth.fixed[k]?'固定令牌':info.oceanMcp[k]?'官方 MCP':info.apiEnabled[k]?'已绑定 OAuth':'未连接')}
