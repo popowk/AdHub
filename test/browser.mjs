@@ -1,3 +1,4 @@
+import { createInterface } from 'node:readline';
 import { checkClients } from './client.mjs';
 import ExcelJS from 'exceljs';
 import { chromium } from 'playwright-core';
@@ -19,7 +20,7 @@ const srv=spawn(process.execPath,['--import',resolve('test/fake-network.mjs'),'s
   PATH:process.env.PATH,ADHUB_DB:join(dir,'test.sqlite'),ADHUB_PORT:'18787',
   ADHUB_PASSWORD:password,ADHUB_MCP_TOKEN:token
 },stdio:['ignore','pipe','inherit']});
-let browser;
+let browser,stdio;
 async function tool(name,args){
   const res=await fetch(origin+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',
     Accept:'application/json, text/event-stream','MCP-Protocol-Version':'2025-11-25'},
@@ -137,18 +138,32 @@ try{
   await click('[data-act=manage-pause]');
   await page.waitForSelector('[data-act=manage-enable]');
   await click('a[href="#updates"]');await heading('系统更新');
+  // Keep one independent MCP process alive across the two version changes.
+  stdio=spawn(process.execPath,['mcp.mjs'],{cwd:dir,env:{ADHUB_DB:join(dir,'test.sqlite')},stdio:['pipe','pipe','inherit']});
+  const reader=createInterface({input:stdio.stdout,crlfDelay:Infinity});
+  let rpcId=0;
+  async function liveVersion(){
+    const response=once(reader,'line',{signal:AbortSignal.timeout(5000)});
+    stdio.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'server/discover',id:++rpcId})+'\n');
+    const [line]=await response;
+    return JSON.parse(line).result._meta['io.modelcontextprotocol/serverInfo'].version;
+  }
+  assert.equal(await liveVersion(),info.version);
   await click('[data-act=manage-check]');
   await click('[data-act=manage-install]');
   await click('[data-act=manage-do-install]');
   await page.waitForSelector('[data-act=manage-rollback]');
   const current=()=>page.evaluate(async()=>await (await fetch('/api/info')).json());
   assert.notEqual((await current()).version,info.version);
+  assert.equal(await liveVersion(),(await current()).version);
   assert((await current()).oauth.linked);
   assert.equal((await tool('get_review',task.query)).totals.cost,78.5);
   await click('[data-act=manage-rollback]');
   await click('[data-act=manage-do-rollback]');
   await page.waitForSelector('[data-act=manage-install]');
   assert.equal((await current()).version,info.version);
+  assert.equal(await liveVersion(),info.version);
+  console.log('Passed: open MCP process observed both the hot update and rollback without reconnecting');
   assert.equal((await tool('list_suggestions',{})).items[0].title,'复核自动任务');
   await click('a[href="#jobs"]');await heading('自动复盘');
   await page.getByText('已回传',{exact:true}).waitFor();
@@ -162,5 +177,6 @@ try{
   console.log('Passed: login, isolation, responsive navigation, CSV import, XLSX feedback, HTTP MCP, review decisions, setup, theme');
 }finally{
   if(browser)await browser.close();
+  if(stdio)stdio.kill();
   srv.kill();rmSync(dir,{recursive:true,force:true});
 }

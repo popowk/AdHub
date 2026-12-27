@@ -422,7 +422,7 @@ document.addEventListener('keydown',ev=>{if(ev.key==='Escape')document.documentE
 setInterval(async()=>{
   if(document.hidden||!info||modal.open)return;
   if(state.route==='jobs'&&state.space==='live'){
-    if(!app.querySelector('[data-act="manage-run"]:disabled'))await refresh(true).catch(()=>{});
+    if(!app.querySelector('[data-pending]'))await refresh(true).catch(()=>{});
     return;
   }
   if(!['home','mcp','ideas'].includes(state.route))return;

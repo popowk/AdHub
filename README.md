@@ -82,7 +82,8 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 
 | 工具 | 作用 |
 | --- | --- |
-| `list_review_tasks` | 分页读取正式空间待复盘任务，包括任务 id 和 query |\n| `get_catalog` | 列出空间内各平台、账户、层级的日期范围和报表覆盖 |
+| `list_review_tasks` | 分页读取正式空间待复盘任务，包括任务 id 和 query |
+| `get_catalog` | 列出空间内各平台、账户、层级的日期范围和报表覆盖 |
 | `get_review` | 查询当前及上一等长周期、分平台汇总 `byPlatform`、按消耗排序的对象、按日趋势和快照。默认 20 条对象，最多 100 条，使用 offset 翻页 |
 | `list_suggestions` | 查看建议和处理状态，可选 new、accepted、dismissed、applied。已执行建议会附带基准值和可直接传入 `get_review` 的 `observationQuery` |
 | `submit_suggestions` | 仅新增建议，单次 1–10 条。快照变化会拒绝提交，原样重试按内容去重 |
