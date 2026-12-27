@@ -81,7 +81,7 @@ async function stopNpm(){
 try{
   mkdirSync(project,{recursive:true});
   for(const file of ['package.json','app.js','bt.mjs','server.mjs','mcp.mjs','runtime.mjs','ecosystem.config.cjs','src','public'])
-    cpSync(file,join(project,file),{recursive:true});
+    cpSync(join(process.env.ADHUB_TEST_ROOT||'.',file),join(project,file),{recursive:true});
   writeFileSync(join(tmp,'.env'),'ADHUB_PORT=invalid\n');
   const setup=(...args)=>exec(process.execPath,[join(project,'bt.mjs'),...args],{stdio:'pipe'});
   const settings=join(project,'.env'),inside=join(project,'data');

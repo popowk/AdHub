@@ -3,8 +3,31 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+      - run: bash -n install.sh && bash -n start.sh && node scripts/build.mjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: lite
+          path: dist/AdHub-Lite-*
+          if-no-files-found: error
+          retention-days: 7
+
   verify:
-    runs-on: ubuntu-latest
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v6
@@ -13,8 +36,21 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '26'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: lite
+          path: dist
       - run: node --test test/*.test.mjs
+      - name: Start the release archive and activate the matching hot package
+        run: |
+          bash install.sh --check dist/*-linux.tar.gz
+          node test/lite.mjs
+          tar -xzf dist/*-linux.tar.gz -C "$RUNNER_TEMP"
+          echo "ADHUB_TEST_ROOT=$RUNNER_TEMP/AdHub" >> "$GITHUB_ENV"
+      - name: Check the systemd installer using local release responses
+        run: bash test/installer.sh
       - name: Test web and MCP with isolated fixtures
+        if: matrix.runner == 'ubuntu-24.04'
         run: |
           npm install --no-save --no-package-lock --ignore-scripts playwright-core@1.56.1 @modelcontextprotocol/sdk@1 exceljs@4.4.0 pm2@6
           node test/baota.mjs
@@ -24,7 +60,7 @@ jobs:
           fi
           node test/browser.mjs
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: always() && matrix.runner == 'ubuntu-24.04'
         with:
           name: browser-preview
           path: |
@@ -45,96 +81,63 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-  docker:
-    name: Container / ${{ matrix.arch }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    env:
-      TEST_IMAGE: ghcr.io/popowk/adhub:sha-${{ github.sha }}-${{ matrix.arch }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '26'
-      - name: Build, start and recreate the Compose service
-        run: |
-          set -euo pipefail
-          docker compose version
-          node test/docker.mjs
-          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$TEST_IMAGE")" = "linux/${{ matrix.arch }}"
-      - name: Archive the exact image that passed the test
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        run: |
-          set -euo pipefail
-          docker save "$TEST_IMAGE" | gzip -1 > adhub-linux-${{ matrix.arch }}.tar.gz
-      - uses: actions/upload-artifact@v6
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        with:
-          name: adhub-linux-${{ matrix.arch }}
-          path: adhub-linux-${{ matrix.arch }}.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-
-  publish:
-    name: Publish Docker image
-    needs: [verify, docker]
+  release:
+    needs: verify
     if: github.repository == 'popowk/AdHub' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 6
     permissions:
-      contents: read
+      contents: write
       actions: read
-      packages: write
-    concurrency:
-      group: adhub-container-publish
-      cancel-in-progress: false
-    env:
-      IMAGE: ghcr.io/popowk/adhub
+    concurrency: adhub-stable-release
     steps:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: adhub-linux-*
-          merge-multiple: true
-      - name: Publish tested architectures and verify the manifest before promoting latest
+          name: lite
+          path: dist
+      - name: Publish only the two tested files for a new main version
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
         run: |
           set -euo pipefail
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          trap 'docker logout ghcr.io' EXIT
-          tag="$IMAGE:sha-$GITHUB_SHA"
-          for arch in amd64 arm64; do
-            docker load -i "adhub-linux-$arch.tar.gz"
-            test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag-$arch")" = "linux/$arch"
-            test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag-$arch")" = "$GITHUB_SHA"
-            docker push "$tag-$arch"
-          done
-          docker buildx imagetools create --tag "$tag" "$tag-amd64" "$tag-arm64"
-          docker buildx imagetools inspect "$tag" --raw | jq -e \
-            '[.manifests[].platform | select(.os=="linux") | .architecture] | sort == ["amd64","arm64"]'
-          echo "Published $tag for linux/amd64 and linux/arm64" >> "$GITHUB_STEP_SUMMARY"
-          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [ "$current" = "$GITHUB_SHA" ]; then
-            docker buildx imagetools create --tag "$IMAGE:latest" "$tag"
-            docker buildx imagetools inspect "$IMAGE:latest"
-            echo "Promoted $IMAGE:latest" >> "$GITHUB_STEP_SUMMARY"
+          cd dist
+          archive=(AdHub-Lite-*-linux.tar.gz)
+          [[ ${#archive[@]} == 1 && $archive =~ ^AdHub-Lite-([0-9]+\.[0-9]+\.[0-9]+)-linux\.tar\.gz$ ]]
+          version=${BASH_REMATCH[1]}
+          tag=v$version
+          hot="AdHub-Lite-$version-hot.json"
+          test -s "$hot"
+          api=repos/$GH_REPO
+          if [[ $(gh api "$api/commits/main" --jq .sha) != "$GITHUB_SHA" ]]; then
+            echo "Main moved ahead, skipping superseded build."
+            exit 0
           fi
-      - name: Check anonymous registry access for a new installation
-        run: |
-          export DOCKER_CONFIG="$(mktemp -d)"
-          if docker pull "$IMAGE:sha-$GITHUB_SHA"; then
-            echo "Anonymous image pull is available." | tee -a "$GITHUB_STEP_SUMMARY"
+          if gh release view "$tag" --json isDraft > release.json; then
+            if jq -e '.isDraft == false' release.json; then
+              echo "$tag is already published, keeping its assets unchanged."
+              exit 0
+            fi
           else
-            echo "::warning::Anonymous image access unavailable. Check package visibility or use source build / offline archives."
+            cat > notes.md <<'NOTES'
+          **宝塔一键安装**（Linux ARM64 和 x64 共用）
+
+          `curl -fsSL https://raw.githubusercontent.com/popowk/AdHub/main/install.sh | bash`
+
+          也可下载 `linux.tar.gz` 成品，解压到 `/www/wwwroot/`。在宝塔选 Node 26 和入口 `app.js`，或进入 AdHub 运行 `./start.sh`。无需安装 npm 依赖。默认监听 `127.0.0.1:8787`。首次登录密码在项目目录 `.env` 中。
+
+          `hot.json` 供「系统更新」自动读取。旧版首次迁入 Lite 请提前停服并备份 `.env` 和完整 `data`，再使用完整包。详见[安装说明](https://github.com/popowk/AdHub#readme)。
+          NOTES
+            gh release create "$tag" "$archive" "$hot" --draft --target "$GITHUB_SHA" --title "AdHub Lite $version" --notes-file notes.md
           fi
+          gh api "$api/releases?per_page=100" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" \
+            '.[] | select(.tag_name==$tag and .draft and .target_commitish==$sha)' > draft.json
+          jq -e '.assets | length==2' draft.json
+          for f in "$archive" "$hot"; do
+            hash=$(sha256sum "$f" | cut -d' ' -f1)
+            jq -e --arg file "$f" --arg digest "sha256:$hash" \
+              'any(.assets[]; .name==$file and .state=="uploaded" and .digest==$digest)' draft.json
+          done
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh release edit "$tag" --draft=false --latest

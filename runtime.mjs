@@ -1,6 +1,6 @@
 // This bootstrap remains part of the base installation. Updated code is
 // installed side by side with the previous runtime, never over local sources.
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, lstatSync, readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
@@ -44,17 +44,49 @@ export function webSettings(env=process.env){
   const address=origin||'http://'+(host==='::1'?'[::1]':host)+':'+port;
   return {host,port,origin,address};
 }
+// Only unpacked Lite builds provision a password. Existing explicit access
+// settings always take precedence, including on a hot restart.
+export function prepareBundle(){
+  if(!meta.adhubLite)return null;
+  const env=process.env,file=join(root,'.env');
+  if(!existsSync(file)&&!env.ADHUB_PASSWORD){
+    const {origin}=webSettings();
+    const values={ADHUB_PASSWORD:randomBytes(24).toString('hex'),
+      ...(!env.ADHUB_MCP_TOKEN?{ADHUB_MCP_TOKEN:randomBytes(32).toString('hex')}:{}),
+      ADHUB_ORIGIN:origin,...(!origin?{ADHUB_FIRST_LOGIN:'1'}:{})};
+    const body=Object.entries(values).map(([k,v])=>k+'='+v+'\n').join('');
+    try{writeFileSync(file,body,{flag:'wx',mode:0o600,flush:true})}
+    catch{throw Error('无法创建 .env，请将项目目录的写入权限授予运行用户后重试。')}
+    Object.assign(env,values);
+    console.log('首次启动，已将网页登录密码和 MCP 配置写入项目目录的 .env。');
+  }
+  if(!env.ADHUB_PASSWORD||env.ADHUB_PASSWORD.length<12)throw Error('请在 .env 中设置至少 12 位的 ADHUB_PASSWORD。');
+  if(env.ADHUB_ORIGIN||env.ADHUB_FIRST_LOGIN!=='1')return null;
+  const initial=readFileSync(file,'utf8');
+  return site=>{
+    if(!site||webSettings({ADHUB_ORIGIN:site}).origin!==site||readFileSync(file,'utf8')!==initial)
+      throw Error('配置已发生变化，请重启后再登录。');
+    const next=initial.replace(/^ADHUB_FIRST_LOGIN=1\r?\n/m,'').replace(/^ADHUB_ORIGIN=\r?$/m,()=> 'ADHUB_ORIGIN='+site);
+    if(parseEnv(next).ADHUB_ORIGIN!==site)throw Error('请在 .env 中手动设置 ADHUB_ORIGIN。');
+    const tmp=file+'.'+randomUUID();
+    try{
+      writeFileSync(tmp,next,{flag:'wx',mode:0o600,flush:true});
+      renameSync(tmp,file);
+    }finally{rmSync(tmp,{force:true})}
+    env.ADHUB_ORIGIN=site;
+    delete env.ADHUB_FIRST_LOGIN;
+  };
+}
 const updateDir=join(root,'data/updates');
 const repo='popowk/AdHub',api='https://api.github.com/repos/'+repo;
-const raw='https://raw.githubusercontent.com/'+repo+'/';
 const base={version:meta.version,id:'base',sha:null};
-const valid=h=>typeof h==='string'&&/^[a-f0-9]{40}$/.test(h);
+const valid=h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h);
 const sem=v=>typeof v==='string'&&/^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){2}$/.test(v);
+export const hotName=version=>'AdHub-Lite-'+version+'-hot.json';
 const slot=id=>typeof id==='string'&&/^v[a-f0-9]{32}$/.test(id);
-const allowed=p=>p==='package.json'||/^(src\/[a-z0-9_-]+\.mjs|public\/[a-z0-9_-]+\.(js|css|html|svg))$/.test(p);
+export const allowed=p=>p==='package.json'||/^(src\/[a-z0-9_-]+\.mjs|public\/[a-z0-9_-]+\.(js|css|html|svg))$/.test(p);
 const required=['package.json','src/web.mjs','src/store.mjs','src/protocol.mjs','src/domain.mjs','public/index.html','public/app.js','public/style.css'];
 const bootstrap=['runtime.mjs','server.mjs','mcp.mjs','app.js'];
-const hash=bytes=>createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
 const sum=bytes=>createHash('sha256').update(bytes).digest('hex');
 const stateFile=d=>join(d,'active.json');
 const fail=message=>{throw new UpdateError(message)};
@@ -106,8 +138,41 @@ function persist(d,next){
     renameSync(tmp,stateFile(d));
   }finally{rmSync(tmp,{force:true})}
 }
-async function download(request,url,max=1024*1024){
-  const res=await request(url,{redirect:'error',signal:AbortSignal.timeout(20000),headers:{'User-Agent':'AdHub/'+base.version}});
+// The four launch files are never overwritten by a live update.
+export function launcherId(){
+  return sum(JSON.stringify([meta.adhubRuntime,meta.engines.node,...bootstrap.map(p=>sum(readFileSync(join(root,p))))]));
+}
+const maxPackage=8*1024*1024;
+export function verifyHotPackage(bytes,version,sha){
+  if(!valid(sha)||bytes.length>maxPackage||sum(bytes)!==sha)fail('热更新包 SHA-256 校验失败');
+  const doc=JSON.parse(bytes);
+  if(!sem(version)||doc.format!==1||doc.name!=='adhub'||doc.channel!=='stable'||doc.version!==version||
+     !valid(doc.launcher)||!Array.isArray(doc.files)||doc.files.length>100)fail('热更新包信息无效');
+  const files=new Map();
+  for(const {path,data} of doc.files){
+    if(typeof path!=='string'||!allowed(path)||files.has(path)||typeof data!=='string')fail('热更新包包含不支持的文件');
+    const body=Buffer.from(data,'base64');
+    if(!body.length||body.length>1_000_000||body.toString('base64')!==data)fail('更新文件异常');
+    files.set(path,body);
+  }
+  if(!required.every(p=>files.has(p)))fail('更新文件不足');
+  const pkg=JSON.parse(files.get('package.json'));
+  if(pkg.name!==meta.name||pkg.version!==version||!pkg.adhubLite||pkg.type!=='module')fail('热更新包与发布版本不一致');
+  const compatible=doc.launcher===launcherId()&&pkg.adhubRuntime===meta.adhubRuntime&&pkg.engines?.node===meta.engines.node;
+  return {version,sha,compatible,files};
+}
+async function download(request,url,max,asset=false){
+  const signal=AbortSignal.timeout(35000);
+  const opts={redirect:asset?'manual':'error',signal,headers:{'User-Agent':'AdHub/'+base.version}};
+  let res=await request(url,opts);
+  if(asset&&[301,302,303,307,308].includes(res.status)){
+    const next=URL.parse(res.headers.get('location')||'');
+    await res.body?.cancel();
+    if(!next||next.protocol!=='https:'||next.username||next.password||next.port||
+       !['release-assets.githubusercontent.com','objects.githubusercontent.com'].includes(next.hostname))
+      fail('热更新下载地址异常');
+    res=await request(next.href,{...opts,redirect:'error'});
+  }
   if(!res.ok)fail('GitHub 返回 HTTP '+res.status+'，请稍后重试');
   const chunks=[];let n=0;
   for await(const chunk of res.body){
@@ -116,46 +181,31 @@ async function download(request,url,max=1024*1024){
   }
   return Buffer.concat(chunks);
 }
-async function latest(request){
-  const get=async suffix=>JSON.parse(await download(request,api+suffix));
-  const {workflow_runs:runs}=await get('/actions/runs?branch=main&event=push&status=success&per_page=30');
-  const run=runs?.find(r=>r.path==='.github/workflows/check.yml'),sha=run?.head_sha;
-  if(!valid(sha)||run.head_branch!=='main'||run.event!=='push'||run.conclusion!=='success'||run.head_repository?.full_name!==repo)
-    fail('暂无通过测试的主分支版本');
-  const {tree,truncated}=await get('/git/trees/'+sha+'?recursive=1');
-  if(truncated||!Array.isArray(tree))fail('无法读取完整版本清单');
-  const files=tree.filter(x=>allowed(x.path)||bootstrap.includes(x.path));
-  if(files.length>100||files.reduce((n,f)=>n+f.size,0)>5_000_000||
-     !required.every(p=>files.some(f=>f.path===p))||
-     files.some(f=>f.type!=='blob'||f.mode!=='100644'||!valid(f.sha)||!Number.isSafeInteger(f.size)||f.size<0||f.size>1_000_000))
-    fail('新版本包含不支持的文件，请完整安装');
-  async function fetchFile(f){
-    const data=await download(request,raw+sha+'/'+f.path,f.size);
-    if(data.length!==f.size||hash(data)!==f.sha)fail('下载内容与 GitHub 提交不一致，已取消更新');
-    return data;
-  }
-  const info=JSON.parse(await fetchFile(files.find(f=>f.path==='package.json')));
-  if(info.name!=='adhub'||!sem(info.version))fail('不是有效的 AdHub 版本');
-  const compatible=info.adhubRuntime===meta.adhubRuntime&&info.engines?.node===meta.engines.node&&
-    bootstrap.every(p=>hash(readFileSync(join(root,p)))===files.find(f=>f.path===p)?.sha);
-  return {version:info.version,sha,compatible,fetchFile,files:files.filter(f=>allowed(f.path))};
+async function latest(request,current){
+  const release=JSON.parse(await download(request,api+'/releases/latest',1024*1024));
+  const tag=release.tag_name,version=tag?.slice(1);
+  if(!sem(version)||tag!=='v'+version||release.draft!==false||release.prerelease!==false)fail('没有可用的稳定版本');
+  const name=hotName(version),url='https://github.com/'+repo+'/releases/download/'+tag+'/'+name;
+  const asset=release.assets?.find(a=>a.name===name&&a.state==='uploaded');
+  const sha=asset?.digest?.slice(7);
+  if(!asset||asset.browser_download_url!==url||!valid(sha)||asset.digest!=='sha256:'+sha||
+     !Number.isSafeInteger(asset.size)||asset.size<=0||asset.size>maxPackage)fail('发布包或校验信息不完整');
+  if(!newer(version,current))return {version,sha,compatible:true};
+  const bytes=await download(request,url,asset.size,true);
+  return verifyHotPackage(bytes,version,sha);
 }
-async function stage(d,candidate){
+function stage(d,candidate){
   const id='v'+randomUUID().replaceAll('-',''),dir=join(d,id);
   mkdirSync(dir,{mode:0o700,recursive:true});
   try{
     for(const p of ['public','src'])mkdirSync(join(dir,p),{mode:0o700});
     const list=[];
-    for(let i=0;i<candidate.files.length;i+=5){
-      const group=candidate.files.slice(i,i+5);
-      const bytes=await Promise.all(group.map(candidate.fetchFile));
-      for(const [j,{path}] of group.entries()){
-        writeFileSync(join(dir,path),bytes[j],{flag:'wx',mode:0o600});
-        list.push({path,digest:sum(bytes[j])});
-      }
+    for(const [path,bytes] of candidate.files){
+      writeFileSync(join(dir,path),bytes,{flag:'wx',mode:0o600});
+      list.push({path,digest:sum(bytes)});
     }
     const manifest=JSON.stringify(list);
-    writeFileSync(join(dir,'manifest.json'),manifest,{mode:0o600});
+    writeFileSync(join(dir,'manifest.json'),manifest,{flag:'wx',mode:0o600});
     return verifySlot(d,{version:candidate.version,sha:candidate.sha,id,integrity:sum(manifest)});
   }catch(e){rmSync(dir,{recursive:true,force:true});throw e}
 }
@@ -199,16 +249,18 @@ export function createUpdater({dir=updateDir,request=fetch,prepare,busy=()=>fals
     try{
       if(op==='check'){
         candidate=null;
-        candidate=await latest(request);checkedAt=new Date().toISOString();
+        candidate=await latest(request,state.active.version);checkedAt=new Date().toISOString();
       }else{
         if(op==='install'){
-          if(!candidate||!candidate.compatible||!newer(candidate.version,state.active.version)||expected!==candidate.sha)fail('请重新检查版本后再确认更新');
-          staged=await stage(dir,candidate);
+          if(!candidate?.files||!candidate.compatible||!newer(candidate.version,state.active.version)||expected!==candidate.sha)fail('请重新检查版本后再确认更新');
+          staged=stage(dir,candidate);
         }else if(op!=='rollback'||!state.previous||expected!==state.previous.version)fail('无可回退版本');
         if(busy())fail('同步或授权正在进行，请完成后重试');
         const target=staged??verifySlot(dir,state.previous);
         await replace({active:target,previous:state.active},true);
         staged=null;
+        // A check on an already installed version skips downloading the asset.
+        if(candidate&&!candidate.files&&newer(candidate.version,state.active.version))candidate=null;
         try{
           for(const id of readdirSync(dir)){
             if(slot(id)&&id!==state.active.id&&id!==state.previous.id)rmSync(join(dir,id),{recursive:true,force:true});

@@ -21,10 +21,9 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
     </section>`;
   }
   function updatePage(){
-    const {container}=info;
     const latest=u.latest,available=latest?.newer&&latest.compatible;
     const hint=u.disabled?'已停用在线更新':u.running?'处理中…':!latest?'尚未检查':latest.newer?
-      (available?'可更新至 v'+latest.version:'新版本需完整安装'):container?'暂无更高版本的热更新':'已是最新版本';
+      (available?'可更新至 v'+latest.version:'新版本需完整安装'):'已是最新版本';
     return heading('工作台和 MCP 共用同一版本。安装前由你确认。')+`<div class="stack setup">
       <section class="panel pad stack">
         <div class="between wrap"><div class="release"><img src="/mark.svg" alt=""><div><h2>AdHub v${e(u.current)}</h2>
@@ -32,16 +31,13 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
         <div class="tools">${btn('manage-check','检查更新','RefreshCw',available?'btn':'btn primary',u.disabled||u.running?'disabled':'')}
         ${available&&!u.disabled?btn('manage-install','安装 v'+latest.version,'CloudDownload','btn primary'):''}</div></div>
         ${u.warning?`<div class="hint alert">${e(u.warning)}</div>`:''}
-        ${latest?`<div class="between wrap setting-line"><span>最新通过测试的版本</span><a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub/commit/${latest.sha}">v${latest.version} · ${latest.sha.slice(0,7)} ${icon('ArrowUpRight')}</a></div>`:''}
+        ${latest?`<div class="between wrap setting-line"><span>最新稳定版</span><a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub/releases/tag/v${latest.version}">v${latest.version} · SHA-256 ${latest.sha.slice(0,10)} ${icon('ArrowUpRight')}</a></div>`:''}
         <div class="between wrap setting-line"><span>运行环境</span><span class="muted">Node.js ${e(info.runtime.node)} · 端口 ${info.runtime.port} · ${info.runtime.local?'本机访问':'外部访问'}</span></div>
-        ${container?`<div class="between wrap setting-line"><span>Docker 镜像</span>
-          <span class="muted">Linux / ${container.arch==='x64'?'amd64':e(container.arch)} · ${container.revision?'构建提交 '+e(container.revision.slice(0,12)):'本地构建'}</span></div>`:''}
         <div class="between wrap setting-line"><span>基础版本</span><span class="muted">v${e(u.base)}</span></div>
         <div class="between wrap setting-line"><span>上一版本</span>${u.previous&&!u.disabled?btn('manage-rollback','切换至 v'+u.previous,'History'):'<span class="muted">暂无可切换版本</span>'}</div>
       </section>
       <section class="panel pad stack"><h2 class="flex">${icon('ShieldCheck')}更新与恢复</h2>
-        <p>只从 <a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub">popowk/AdHub</a> 的 main 分支读取通过测试的版本。下载后逐文件校验，试加载通过才切换。</p>
-        ${container?'<p>镜像内的基础程序与在线热更新分开管理。更换镜像时，请保留 .env 和挂载至 /app/data 的数据卷。相同版本号下的镜像改动请核对构建提交。</p>':''}
+        <p>只从 <a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub">popowk/AdHub</a> 的正式发布页获取热更新包。先核对 SHA-256 和启动器兼容性，试运行通过后再切换。</p>
         <p>更新只切换运行代码。数据库、回访记录、授权信息和本地配置保持原样。其他浏览器标签页请刷新，MCP 客户端如有工具列表缓存可重新连接。</p>
       </section></div>`;
   }

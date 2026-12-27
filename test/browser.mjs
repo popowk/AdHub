@@ -19,7 +19,7 @@ const dir=mkdtempSync(join(tmpdir(),'adhub-e2e-'));
 const token=randomBytes(24).toString('hex'), password=randomBytes(15).toString('hex');
 const origin='http://127.0.0.1:18787';
 for(const name of ['app.js','server.mjs','mcp.mjs','package.json','runtime.mjs','src','public'])
-  cpSync(name,join(dir,name),{recursive:true});
+  cpSync(join(process.env.ADHUB_TEST_ROOT||'.',name),join(dir,name),{recursive:true});
 const srv=spawn(process.execPath,['--import',resolve('test/fake-network.mjs'),'app.js'],{cwd:dir,env:{
   ADHUB_OCEAN_APP_ID:'1234',ADHUB_OCEAN_SECRET:'local-test-app-only',
   PATH:process.env.PATH,ADHUB_DB:join(dir,'test.sqlite'),ADHUB_DATA_DIR:join(dir,'persist'),ADHUB_PORT:'18787',
