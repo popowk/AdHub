@@ -250,3 +250,57 @@ export function parseFeedback(matrix,defaults={}){
   if(!rows.length)fail('没有可回填的数据。未回访请填待核实数量，已确认无留资请填五个 0');
   return {detail,sourceCount,duplicates,empty,rows,lines};
 }
+
+const splitLabels={province:['省份','省','省级地区','province','province_name'],city:['城市','城市名称','地市','city','city_name'],
+  hour:['小时','投放小时','小时段','时段','hour','stat_time_hour']};
+export function breakdownTemplate(level,dimension){
+  return [['日期','账户ID',level==='material'?'素材ID':'计划ID',splitLabels[dimension][0],
+    '消耗(元)','展示量','点击量','平台转化','去重留资','有效项目','待核实','已报价','已成交']];
+}
+
+export function parseBreakdown(matrix,{platform,level,dimension,account=''}){
+  if(!Object.hasOwn(splitLabels,dimension))fail('请指定省份、城市或小时');
+  const defs={day:headers.day,account:headers.account,objectId:ids[level].objectId,
+    platform:crmAliases.platform,space:crmAliases.space,level:crmAliases.level,...splitLabels,
+    ...Object.fromEntries(['cost','impressions','clicks','conversions',...resultFields].map(k=>[k,headers[k]]))};
+  const hit=(k,n)=>defs[k].some(alias=>canonical(alias)===canonical(n));
+  const start=matrix.slice(0,15).findIndex(r=>r.some(v=>hit(dimension,v))&&r.some(v=>hit('objectId',v)));
+  if(start<0)fail('未找到'+splitLabels[dimension][0]+'和投放 ID，请核对层级和拆分维度');
+  const cols={};
+  matrix[start].forEach((name,i)=>{
+    for(const k of Object.keys(defs))if(hit(k,name)){
+      if(cols[k]!=null)fail('存在重复列 '+defs[k][0]+'，请先核对');
+      cols[k]=i;
+    }
+  });
+  const required=['cost','impressions','clicks','conversions',...(account?[]:['account'])];
+  for(const k of required)if(cols[k]==null)fail('缺少列 '+defs[k][0]);
+  for(const k of Object.keys(splitLabels))if(k!==dimension&&cols[k]!=null&&!(dimension==='city'&&k==='province'))
+    fail('请导出单一维度的报表，地区与小时需要分开导入');
+  const rows=[];
+  for(let i=start+1;i<matrix.length;i++){
+    const line=matrix[i],read=k=>trim(line[cols[k]]),error=s=>fail('第 '+(i+1)+' 行'+s);
+    if(!line.some(v=>trim(v))||[read('day'),read('objectId'),read(dimension)].some(v=>/^(合计|总计|汇总|总计行)$/.test(v)))continue;
+    if(read('space')&&read('space')!=='live')error('不是正式数据');
+    if(read('platform')&&mapped(read('platform').toLowerCase(),crmPlatform)!==platform)error('平台与选择不一致');
+    if(read('level')&&mapped(read('level').toLowerCase(),crmLevel)!==level)error('投放层级不一致');
+    if(read('account')&&account&&read('account')!==account)error('与限定账户不一致');
+    let day=dateCell(read('day')),bucket=read(dimension);
+    if(dimension==='hour'){
+      const m=bucket.match(/^(?:(20\d\d[-/.]\d{1,2}[-/.]\d{1,2})[ T])?(\d{1,2})(?::00(?::00)?|时)?$/);
+      if(!m||Number(m[2])>23)error('小时请填 0 至 23 的整点');
+      if(m[1]&&day&&dateCell(m[1])!==day)error('日期与时段不一致');
+      day=day||dateCell(m[1]||'');bucket=m[2].padStart(2,'0');
+    }
+    if(!day||!bucket)error('缺少日期或维度值');
+    const r={day,platform,level,bucket,objectId:read('objectId'),account:read('account')||account};
+    for(const k of ['cost','impressions','clicks','conversions'])r[k]=read(k).replace(/[,，¥￥\s]/g,'');
+    if(resultFields.some(k=>read(k)))for(const k of resultFields){
+      if(!read(k))error('回访五项需一起填写，或一起留空');
+      r[k]=read(k).replace(/[,，]/g,'');
+    }
+    rows.push(r);
+  }
+  if(!rows.length||rows.length>30000)fail('请导入 1 到 30000 行拆分明细');
+  return rows;
+}

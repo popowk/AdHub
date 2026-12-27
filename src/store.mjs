@@ -1,10 +1,12 @@
+import { analysisStore } from './analysis.mjs';
+import { adjustmentStore,adjustmentFields } from './adjustments.mjs';
 import { feedbackStore } from './feedback.mjs';
 import { qualityStore } from './quality.mjs';
 import { reportStore } from './reports.mjs';
 import { planningStore } from './planning.mjs';
 import { knowledgeStore } from './knowledge.mjs';
 import { studioStore } from './studio.mjs';
-import { analyze, defaults, policy, evaluate, scoringGoal } from './insights.mjs';
+import { analyze, defaults, policy, scoringGoal } from './insights.mjs';
 import { jobStore } from './automation.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, resolve } from 'node:path';
@@ -73,6 +75,8 @@ export function openStore(filename=defaultDB, demo=true) {
   const studio=studioStore(db,{write:fn=>within(db,fn),rules});
   const planning=planningStore(db,{write:fn=>within(db,fn),records,catalog});
   const knowledge=knowledgeStore(db,{write:fn=>within(db,fn),studio,idea});
+  const analysis=analysisStore(db,{write:fn=>within(db,fn),records,review,rules,catalog});
+  const adjustments=adjustmentStore(db,{write:fn=>within(db,fn),records,rules,readIdea,knowledge});
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
     ON CONFLICT DO UPDATE SET name=excluded.name,cents=excluded.cents,impressions=excluded.impressions,
     clicks=excluded.clicks,conversions=excluded.conversions,leads=COALESCE(excluded.leads,facts.leads),
@@ -190,11 +194,7 @@ export function openStore(filename=defaultDB, demo=true) {
   }
   function withEffect(r){
     const idea=readIdea(r);
-    if(idea.observationQuery){
-      const q=idea.observationQuery;
-      const data=records(q,shift(q.start,-idea.days-1),q.end);
-      idea.effect=evaluate(idea,data);
-    }
+    if(idea.observationQuery)idea.effect=adjustments.assess(idea);
     return idea;
   }
   function idea(space,id){
@@ -222,7 +222,7 @@ export function openStore(filename=defaultDB, demo=true) {
     check(view.totals.rowCount,'所选范围没有数据');
     check(snapshot===view.snapshot,'报表已更新或查询不一致，请重新读取后提交');
     studio.validateExperiment(input,view);
-    const report=reports.validate(input,view);
+    const report=reports.validate(input,view),slice=analysis.validate(input,view);
     const goal=planning.validate(input,view),strategy=knowledge.validate(input,view);
     check(!goal||!strategy||goal.goal===strategy.goal,'投放目标与策略的考核指标不一致');
     const add=db.prepare('INSERT OR IGNORE INTO ideas(space,ts,hash,payload) VALUES(?,?,?,?)');
@@ -236,7 +236,7 @@ export function openStore(filename=defaultDB, demo=true) {
         verify:word(s.verify,800,'验证方法'),days:num(s.days??7,'复盘天数',90),
         baseline:t??view.totals};
       if(input.experimentId!=null)Object.assign(payload,{experimentId:input.experimentId,experimentSnapshot:input.experimentSnapshot});
-      Object.assign(payload,goal,strategy,report);
+      Object.assign(payload,goal,strategy,report,slice);
       if(s.goal!=null)payload.goal=scoringGoal(s.goal,payload.baseline);
       check(payload.days>0,'复盘天数不能为 0');
       const h=digest(payload);
@@ -253,7 +253,7 @@ export function openStore(filename=defaultDB, demo=true) {
       .all(...args,num(limit,'数量',200),num(offset,'偏移',1e7));
     return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items:data.map(withEffect)};
   }
-  function decide({id,space,status,note,expected,goal}) {
+  function decide({id,space,status,note,expected,goal,change}) {
     const row=db.prepare('SELECT status,history,payload FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
     check(row,'找不到该建议');check(row.status===expected,'建议状态已变化，请刷新');
     pick(status,statuses,'状态');
@@ -262,6 +262,7 @@ export function openStore(filename=defaultDB, demo=true) {
     const event={ts:now(),status,note:note?word(note,500,'操作记录'):''};
     if(status==='applied'){
       const item=JSON.parse(row.payload);
+      if(change)event.change=adjustmentFields(change);
       event.goal=scoringGoal(goal??item.goal,item.baseline);
       event.minimum=event.goal==='projectCost'?rules(space).minProjects:rules(space).minConversions;
     }
@@ -319,9 +320,16 @@ export function openStore(filename=defaultDB, demo=true) {
       db.exec("INSERT INTO meta VALUES ('demo-planning','1')");
     });
   }
+  if(demo&&!db.prepare("SELECT 1 FROM meta WHERE k='demo-breakdowns'").get()){
+    within(db,()=>{
+      if(db.prepare("SELECT 1 FROM meta WHERE k='demo-breakdowns'").get())return;
+      analysis.seed();
+      db.exec("INSERT INTO meta VALUES ('demo-breakdowns','1')");
+    });
+  }
   reports.update();
   return {
-    catalog,review,list,jobs,studio,planning,knowledge,feedback,quality,reports,saveRules,idea:detailIdea,
+    catalog,review,list,jobs,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
     readGrant:()=>db.prepare("SELECT v FROM meta WHERE k='oauth'").get()?.v,

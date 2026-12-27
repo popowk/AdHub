@@ -4,7 +4,7 @@ export const icon=n=>`<svg aria-hidden="true" class="icon"><use href="/icons.svg
 export const btn=(act,text,symbol,css='btn',extra='')=>`<button type="button" class="${css}" data-act="${act}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 export const ghost=(action,label,symbol)=>btn(action,'',symbol,'ghost',`aria-label="${label}" title="${label}"`);
 export const options=(map,value)=>Object.entries(map).map(([k,v])=>`<option value="${e(k)}" ${k===value?'selected':''}>${e(v)}</option>`).join('');
-export const names={home:'投放总览',reports:'日报与周报',quality:'数据质量',goals:'目标与预算',strategies:'策略知识库',plan:'计划复盘',material:'素材复盘',library:'素材库',experiments:'投放实验',ideas:'AI 建议',compare:'平台对比',alerts:'异常预警',data:'数据来源',mcp:'MCP 连接',jobs:'自动复盘',updates:'系统更新'};
+export const names={home:'投放总览',audience:'地域与时段',changes:'调整与效果',reports:'日报与周报',quality:'数据质量',goals:'目标与预算',strategies:'策略知识库',plan:'计划复盘',material:'素材复盘',library:'素材库',experiments:'投放实验',ideas:'AI 建议',compare:'平台对比',alerts:'异常预警',data:'数据来源',mcp:'MCP 连接',jobs:'自动复盘',updates:'系统更新'};
 export const channels={all:'全部平台',local:'巨量本地推',ad:'巨量营销'};
 export const states={new:'待处理',accepted:'已采纳',applied:'已执行',dismissed:'已忽略'};
 export const levels={plan:'投放计划',material:'视频素材'};

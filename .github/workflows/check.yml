@@ -42,5 +42,8 @@ jobs:
             reports.png
             quality.png
             feedback.png
+            lifecycle.png
+            audience.png
+            effects.png
           if-no-files-found: ignore
           retention-days: 3

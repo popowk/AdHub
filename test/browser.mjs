@@ -1,3 +1,4 @@
+import { checkAnalysis,checkBreakdown } from './analysis-browser.mjs';
 import { checkReports,checkFeedback } from './reports-browser.mjs';
 import { checkPlanning } from './planning-browser.mjs';
 import { checkStudio } from './studio-browser.mjs';
@@ -89,6 +90,7 @@ try{
   await checkStudio({page,origin,tool,click,byAction,heading,width});
   await checkPlanning({page,tool,click,byAction,heading,width});
   await checkReports({page,click,byAction,heading,width,tool});
+  await checkAnalysis({page,click,byAction,heading,width,tool});
   await click('.side a[href="#home"]');await heading('投放总览');
   console.log('Passed: common dates, CSV comparison, alerts, rules, score, tags, grouped creatives, HTML escaping');
   await page.setViewportSize({width:390,height:844});
@@ -122,6 +124,8 @@ try{
   await page.waitForSelector('.reco .accepted');
   assert.equal((await tool('list_suggestions',{})).items[0].status,'accepted');
   await click('.reco');await page.fill('#comment','未更改任何实际投放');
+  await page.click('dialog .adj-extra summary');
+  await page.fill('#adj-from','原设置');await page.fill('#adj-to','实际调整值');
   await click('[data-value=applied][data-act=decision]');
   await page.waitForSelector('.reco .applied');
   await page.locator('.effect-line').filter({hasText:'观察中'}).waitFor();
@@ -147,6 +151,7 @@ try{
   await checkClients(join(dir,'test.sqlite'),origin,token);
   await click('a[href="#data"]');await heading('数据来源');
   await checkFeedback({page,click,byAction,heading,tool});
+  await checkBreakdown({page,click,byAction,heading,tool});
   const callback=await page.evaluate(async()=>{
     const result=await fetch('/api/oauth/begin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     const auth=new URL((await result.json()).url);

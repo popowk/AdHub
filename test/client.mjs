@@ -16,7 +16,7 @@ export async function checkClients(db,origin,token){
     }));
     for(const c of [local,remote]){
       const {tools}=await c.listTools();
-      assert.deepEqual(tools.map(x=>x.name).sort(),['get_assets','get_catalog','get_data_quality','get_experiments','get_goals','get_insights','get_report','get_review','get_strategies','list_review_tasks','list_suggestions','submit_suggestions']);
+      assert.deepEqual(tools.map(x=>x.name).sort(),['get_adjustments','get_analysis','get_assets','get_catalog','get_data_quality','get_experiments','get_goals','get_insights','get_report','get_review','get_strategies','get_strategy_effects','list_review_tasks','list_suggestions','submit_suggestions']);
     }
     const read=async(c,name,args={})=>{
       const response=await c.callTool({name,arguments:args});
@@ -55,6 +55,23 @@ export async function checkClients(db,origin,token){
     const receipt=(await read(local,'submit_suggestions',paramsReport)).receipts[0];
     assert((await read(remote,'get_report',scope)).suggestions.some(o=>o.id===receipt.id&&!o.stale));
     console.log('Passed: weekly report, quality checks and linked suggestions across both MCP transports');
+    const analysis=await read(remote,'get_analysis',{space:'demo',dimension:'hour',level:'material',platform:'local'});
+    const {dimension,analysisSnapshot}=analysis;
+    assert.equal(analysis.items.length,24);
+    assert(analysis.coverage.comparable);
+    const opinion={source:'SDK',query:analysis.query,snapshot:analysis.snapshot,analysisDimension:dimension,analysisSnapshot,
+      suggestions:[{title:'确认时段拆分',priority:'medium',evidence:'时段占比示例',action:'核对转化数据',verify:'对照日报'}]};
+    const feedback=await read(local,'submit_suggestions',opinion);
+    assert(feedback.receipts[0].id);
+    assert((await read(remote,'submit_suggestions',opinion)).receipts[0].duplicate);
+    const timeline=await read(local,'get_analysis',{space:'demo',dimension:'lifecycle'});
+    assert(timeline.items[0].firstSpend);
+    const effects=await read(local,'get_strategy_effects',{space:'demo'});
+    assert(effects.summary.scored);
+    const log=await read(remote,'get_adjustments',{space:'demo',group:effects.items[0].group});
+    assert.equal(log.total,effects.items[0].count);
+    assert(!log.items.some(r=>Object.hasOwn(r,'note')));
+    console.log('Passed: hourly analysis and lifecycle via SDK, suggestion deduplication and applied strategy effects');
     const catalog=await read(remote,'get_catalog');
     assert.equal(catalog.accounts.length,1);
     const {query,snapshot,objects}=await read(local,'get_review',{level:'material'});

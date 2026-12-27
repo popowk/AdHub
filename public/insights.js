@@ -4,10 +4,10 @@ import { download } from './import.js';
 const criteria={minSpend:'最低消耗（元）',minImpressions:'最低展示量',minConversions:'最低转化数',minLeads:'最低留资数',
   minProjects:'最低有效项目数',changePct:'变化幅度（%）',pendingPct:'待核实占比（%）'};
 const label={scene:'应用场景',opening:'开场形式'};
-const scoreLabels={lower:'成本降低',higher:'成本升高',flat:'成本平稳',observing:'观察中',incomplete:'报表不全',feedback:'回访未齐',sample:'样本不足',mix:'对象有变化'};
+const scoreLabels={lower:'成本降低',higher:'成本升高',flat:'成本平稳',observing:'观察中',incomplete:'报表不全',feedback:'回访未齐',sample:'样本不足',mix:'对象有变化',overlap:'同期有其他调整'};
 const compareKeys=['cost','impressions','clicks','ctr','cpc','conversions','cpa','leads','pending','qualified','qualifiedRate','projectCost','quoted','won'];
 const cls=kind=>['unconverted','quality','cpa','higher'].includes(kind)?'high':
-  ['lower','reference'].includes(kind)?'good':['ctr','spend','missing','pending','above','noProjects'].includes(kind)?'medium':'';
+  ['lower','reference'].includes(kind)?'good':['ctr','spend','overlap','missing','pending','above','noProjects'].includes(kind)?'medium':'';
 const signed=n=>(n>0?'+':'')+number(n)+'%';
 const keyValue=(key,v)=>'data-'+key+'="'+e(v)+'"';
 const id=v=>keyValue('id',v);

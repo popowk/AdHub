@@ -169,6 +169,8 @@ export function evaluate(idea,rows,today=dayNow()){
   if(before.days!==idea.days||after.days!==idea.days)return wait('incomplete','执行前后有缺失日期，请补齐日报。');
   const keys=new Set(prior.map(targetKey)),later=new Set(next.map(targetKey));
   if(keys.size!==later.size||[...keys].some(k=>!later.has(k)))return wait('mix','前后投放对象发生变化，请拆分到同一对象核对。');
+  if(prior.length!==keys.size*idea.days||next.length!==later.size*idea.days)
+    return wait('incomplete','前后期有投放对象缺少单日记录，请补齐明细。');
   if(goal==='projectCost'&&(!present(before)||!present(after)))return wait('feedback','回访未齐或有待核实线索。');
   if(before[count]<minimum||after[count]<minimum||before.cost<=0||after.cost<=0)
     return wait('sample','两期均需有消耗，且各至少 '+minimum+(count==='qualified'?' 个有效项目。':' 次平台转化。'));
