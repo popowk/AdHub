@@ -1,9 +1,9 @@
 // Smoke-test the published bytes with no dependency on a source checkout at run time.
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {cpSync,mkdtempSync,readFileSync,readdirSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {chmodSync,cpSync,mkdtempSync,readFileSync,readdirSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {request} from 'node:http';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -116,11 +116,24 @@ async function run(){
   assert.equal((await call('/',{host:'other.example.test'})).status,403);
   const response=await call('/mcp',{authorization:'Bearer '+token},rpc);
   assert(JSON.parse(response.text).result.tools.length>4);
+  const next=randomBytes(26).toString('hex');
+  chmodSync(file('.env'),0o400);
+  const before=cookie.split(';')[0];
+  const change=await call('/api/password',{cookie:before,origin:site},
+    {currentPassword:password,newPassword:next,confirmPassword:next});
+  assert.equal(change.status,200);
+  assert.equal((await call('/api/info',{cookie:before})).status,401);
+  assert.equal((await login()).status,401);
+  assert.equal((await login(site,next)).status,200);
   await stop();
   await boot(process.execPath);
   assert(read('.env')===saved);
-  assert.equal((await login()).status,200);
-  assert(!log.includes(password)&&!log.includes(token));
+  assert.equal(statSync(file('.env')).mode&0o777,0o400);
+  assert.equal((await login()).status,401);
+  assert.equal((await login(site,next)).status,200);
+  assert.equal((await call('/mcp',{authorization:'Bearer '+token},rpc)).status,200);
+  assert(!log.includes(password)&&!log.includes(token)&&!log.includes(next));
+  console.log('OK: web password change with read-only .env survives app.js restart without rotating MCP');
   assert(statSync(file('data/adhub.sqlite')).isFile());
   console.log('OK: Lite on '+process.platform+' '+process.arch+' Node '+process.versions.node+' | start.sh, password, origin, HTTP MCP and app.js restart');
 }

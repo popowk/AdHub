@@ -380,6 +380,12 @@ export function openStore(filename=defaultDB, demo=true) {
     catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
+    readWebPassword:()=>db.prepare("SELECT v FROM meta WHERE k='web-password'").get()?.v,
+    replaceWebPassword:(expected,value)=>{
+      if(expected===undefined)return db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES('web-password',?)").run(value).changes===1;
+      if(value===undefined)return db.prepare("DELETE FROM meta WHERE k='web-password' AND v=?").run(expected).changes===1;
+      return db.prepare("UPDATE meta SET v=? WHERE k='web-password' AND v=?").run(value,expected).changes===1;
+    },
     readGrant:()=>db.prepare("SELECT v FROM meta WHERE k='oauth'").get()?.v,
     saveGrant:value=>value?db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('oauth',?)").run(value):db.prepare("DELETE FROM meta WHERE k='oauth'").run(),
     importRows:(rows,source,crmOnly=false)=>within(db,()=>{
