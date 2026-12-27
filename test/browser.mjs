@@ -1,3 +1,4 @@
+import {checkAllocation,checkAccounts} from './account-browser.mjs';
 import { checkAnalysis,checkBreakdown } from './analysis-browser.mjs';
 import { checkReports,checkFeedback } from './reports-browser.mjs';
 import { checkPlanning } from './planning-browser.mjs';
@@ -88,6 +89,7 @@ try{
   await page.waitForSelector('.ix-filter');await click('[data-act=ix-reset]');
   await click('[data-act=columns][data-value=base]');
   await checkStudio({page,origin,tool,click,byAction,heading,width});
+  await checkAllocation({page,click,byAction,heading,width});
   await checkPlanning({page,tool,click,byAction,heading,width});
   await checkReports({page,click,byAction,heading,width,tool});
   await checkAnalysis({page,click,byAction,heading,width,tool});
@@ -220,6 +222,7 @@ try{
   await byAction('menu').click();await click('a[href="#data"]');await heading('数据来源');
   await page.setViewportSize({width:1280,height:800});
   console.log('Passed: OAuth callback, scheduled reporting, task completion, UI hot update and rollback with retained data and login');
+  await checkAccounts({page,click,byAction,heading,width,tool});
   await click('[data-act=theme]');
   await page.setViewportSize({width:360,height:780});await width();
   assert.deepEqual(errors,[]);
