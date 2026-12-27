@@ -334,16 +334,16 @@ export function studioStore(db,{write,rules,journal}){
     const localA=targets.find(t=>t.objectId==='8000'),localB=targets.find(t=>t.objectId==='8001');
     if(localA&&localB){
       const local=writeStudy({space:'demo',op:'save',title:'站房改造 · 问题与现场实拍',variable:'开场形式',
-        hypothesis:'保持投放地域一致，观察采样口实拍能否带来更多明确的改造需求。',a:localA.key,b:localB.key,
-        start:shift(localA.lastDay,-6),end:localA.lastDay,goal:'projectCost',margin:10});
+        hypothesis:'保持投放地域一致，观察采样口实拍能否降低平台转化成本。',a:localA.key,b:localB.key,
+        start:shift(localA.lastDay,-6),end:localA.lastDay,goal:'cpa',margin:10});
       writeStudy({...local,space:'demo',op:'start'});
     }
     const a=targets.find(t=>t.objectId==='8010'),b=targets.find(t=>t.objectId==='8011');
     if(!a||!b)return;
     const end=shift(a.lastDay,-4);
     const v=writeStudy({space:'demo',op:'save',title:'工程商获客 · 开场对比',variable:'开场形式',
-      hypothesis:'对比问题切入和安装现场实拍，观察哪一版带来的有效项目成本更低。',a:a.key,b:b.key,
-      start:shift(end,-6),end,goal:'projectCost',margin:10});
+      hypothesis:'对比问题切入和安装现场实拍，观察哪一版的平台转化成本更低。',a:a.key,b:b.key,
+      start:shift(end,-6),end,goal:'cpa',margin:10});
     writeStudy({...v,space:'demo',op:'start'});
   }
   return {listTargets,library,assetRefs,studies,readAsset,media,validateExperiment,seed,

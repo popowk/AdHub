@@ -97,12 +97,13 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
   await click('.side a[href="#experiments"]');await heading('投放实验');await width();
   await page.waitForSelector('.st-study');
   await page.locator('.st-study').filter({hasText:'A 组成本较低'}).waitFor();
-  await page.locator('.st-study').filter({hasText:'待回访'}).waitFor();
+  await page.locator('.st-study').filter({hasText:'差异较小'}).waitFor();
+  assert.equal(await page.locator('.st-study').filter({hasText:'平台转化成本'}).count(),2);
   await screen('experiments');
   await act('new-study');
   assert.equal(await page.inputValue('#st-goal'),'cpa');
   await page.fill('#st-title','测试对照组');await page.fill('#st-variable','前 3 秒');
-  await page.fill('#st-hypothesis','测试其他条件不变时的有效项目成本');
+  await page.fill('#st-hypothesis','测试其他条件不变时的平台转化成本');
   await page.selectOption('#st-a','ad/8002/8010');await page.selectOption('#st-b','ad/8002/8011');
   await act('save-study');await act('start');
   await page.waitForSelector('dialog [data-act=st-finish]');
