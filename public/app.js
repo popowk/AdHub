@@ -35,14 +35,15 @@ async function api(path,body) {
   const response=await fetch('/api/'+path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const data=await response.json();
   if(!response.ok){
-    if(response.status===401 && path!=='login'){login();throw Error('请先登录')}
+    if(response.status===401 && path!=='login'){login(data.setup);throw Error('请先登录')}
     throw Error(data.error||'请求失败');
   }
   return data;
 }
-function login(){
+function login(setup=false){
   modal.close();info=null;
   app.innerHTML=`<div class="login"><form class="panel" id="login"><div class="brand"><img src="/mark.svg" alt="">AdHub</div><h2>登录投放工作台</h2>
+  ${setup?'<p class="note">首次登录请使用项目目录 .env 中的 ADHUB_PASSWORD。登录成功后，工作台将绑定当前访问地址。</p>':''}
   <input name="username" value="AdHub" autocomplete="username" hidden>
   <input type="password" placeholder="访问密码" aria-label="访问密码" required autocomplete="current-password" name="password"><div role="alert" class="error"></div><button class="btn primary">登录</button></form></div>`;
   $('#login').onsubmit=async ev=>{

@@ -19,9 +19,10 @@ export function validateAccess({host,origin},env=process.env){
 }
 
 export function createWeb(shared,updates){
-  const {host,port,origin,address,dbPath,mcpPath,sessions,attempts,states}=shared;
+  const {host,port,dbPath,mcpPath,sessions,attempts,states}=shared;
+  let {origin,address,bindOrigin}=shared;
   const env=process.env;
-  const {local,password,token}=validateAccess(shared,env);
+  let {local,password,token}=validateAccess(shared,env);
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
   const assets=new Map(['index.html','app.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
@@ -35,9 +36,12 @@ export function createWeb(shared,updates){
   }
   const store=openStore(dbPath);
   let auth,jobs;
-  try{
+  function connect(){
     auth=createAuth(store,{address,states});
     jobs=automation(store,auth);
+  }
+  try{
+    connect();
     store.review({space:'demo'});
     check(rpc(store,{jsonrpc:'2.0',id:1,method:'tools/list'}).result.tools.length>=5,'MCP 自检失败');
   }catch(e){store.close();throw e}
@@ -56,9 +60,20 @@ export function createWeb(shared,updates){
       // This route discloses readiness only, even when accessed through the proxy.
       if((req.method==='GET'||req.method==='HEAD')&&path==='/healthz')return ok({ok:true});
       const allowed=origin?[origin]:['http://127.0.0.1:'+port,'http://localhost:'+port,'http://[::1]:'+port];
-      if(!allowed.some(s=>new URL(s).host===req.headers.host) || (req.headers.origin&& !allowed.includes(req.headers.origin)))
+      // Before activation, serve only the sign-in screen and require a matching
+      // browser Origin plus the generated password before binding an HTTPS host.
+      const site=req.headers.origin;
+      const onboarding=!!bindOrigin;
+      if(onboarding){
+        const external=req.headers.host&&URL.parse('https://'+req.headers.host);
+        if(external&&external.host===req.headers.host&&external.origin==='https://'+req.headers.host)
+          allowed.push(external.origin);
+      }
+      if(!allowed.some(s=>new URL(s).host===req.headers.host) || (site&&(!allowed.includes(site)||new URL(site).host!==req.headers.host)))
         return send(403,{error:'来源未获准，请使用配置的访问地址'});
       const get=req.method==='GET',post=req.method==='POST',mcp=path==='/mcp';
+      if(onboarding&&!(get&&assets.has(path))&&!(post&&path==='/api/login'))
+        return send(401,{error:'请先完成首次登录',setup:true});
       if(get&&path==='/oauth/ocean/callback'){
         const nonce=req.headers.cookie?.match(/(?:^|; *)adhub_oauth=([a-f0-9]{64})(?:;|$)/)?.[1];
         let outcome='ok';
@@ -108,8 +123,6 @@ export function createWeb(shared,updates){
         if(path==='/api/idea')return ok(store.idea(space,q.id));
         if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),demo:store.catalog('demo'),
           runtime:{node:process.versions.node,port,local},
-          ...(env.ADHUB_CONTAINER==='1'?{container:{arch:process.arch,
-            revision:/^[a-f0-9]{40}$/.test(env.ADHUB_REVISION||'')?env.ADHUB_REVISION:null}}:{}),
           hasPassword:!!password,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
           oauth:auth.status(),updates:updates.status(),
           localSetup:local?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB||env.ADHUB_DATA_DIR?dbPath:null}:null});
@@ -145,11 +158,20 @@ export function createWeb(shared,updates){
       }
       check(body&&typeof body==='object'&&!Array.isArray(body),'需要 JSON 对象');
       if(path==='/api/login'){
+        if(onboarding&&(!bindOrigin||!site||!allowed.includes(site)))return send(403,{error:'请从本机或 HTTPS 域名首次登录'});
         const addr=req.socket.remoteAddress,ts=Date.now();
         const hits=(attempts.get(addr)||[]).filter(t=>t>ts-60000);
         if(hits.length>=10)return send(429,{error:'尝试过于频繁，请稍候'});
         if(typeof body.password!=='string'||!password||!same(body.password,password)){
           attempts.set(addr,[...hits,ts]);return send(401,{error:'密码错误'});
+        }
+        if(onboarding){
+          bindOrigin(site);
+          bindOrigin=null;
+          origin=address=site;
+          Object.assign(shared,{origin,address,bindOrigin:null});
+          local=validateAccess(shared,env).local;
+          jobs.close();connect();jobs.start();
         }
         for(const [k,v] of sessions)if(v<=ts)sessions.delete(k);
         const s=randomBytes(32).toString('hex');
@@ -197,5 +219,5 @@ export function createWeb(shared,updates){
       send(500,{error:'服务暂不可用，请检查数据库或服务配置'});
     }
   }
-  return {version,handle,start:jobs.start,busy:()=>jobs.busy()||auth.busy(),close(){jobs.close();store.close()}};
+  return {version,handle,start(){if(!bindOrigin)jobs.start()},busy:()=>jobs.busy()||auth.busy(),close(){jobs.close();store.close()}};
 }

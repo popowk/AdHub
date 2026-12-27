@@ -1,6 +1,6 @@
 {
   "name": "adhub",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "巨量本地推与巨量营销复盘，向外部 AI 提供 MCP 查询与建议回传",
   "type": "module",
@@ -11,7 +11,8 @@
     "start": "node app.js",
     "check:bt": "node app.js --check",
     "mcp": "node mcp.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "build": "node scripts/build.mjs"
   },
-  "adhubRuntime": 1
+  "adhubRuntime": 2
 }

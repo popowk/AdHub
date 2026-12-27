@@ -24,3 +24,5 @@ feedback.png
 lifecycle.png
 audience.png
 effects.png
+dist/
+.node/

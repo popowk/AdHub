@@ -6,24 +6,31 @@ AdHub 不内置模型，不需要模型密钥，不提供调价、建计划或�
 
 ![AdHub 投放总览，图中均为演示数据](docs/overview.jpg)
 
+## AdHub Lite 一键安装
+
+在宝塔 **root 终端**执行，按提示输入准备用于 AdHub 的 HTTPS 域名。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/popowk/AdHub/main/install.sh | bash
+```
+
+支持使用 systemd 的 Linux ARM64 和 x64。脚本从 [GitHub Releases](https://github.com/popowk/AdHub/releases/latest) 下载正式运行包并校验 SHA-256。优先复用宝塔或系统的 Node.js 26，找不到时从 nodejs.org 下载对应架构的 26.x，校验后放在项目内的 `.node`。不会更改系统 Node 版本。服务使用 `www` 或 `www-data` 运行，开机自动启动。已有项目或同名服务时会停止安装。
+
+1. 在宝塔中把该域名反向代理到 `http://127.0.0.1:8787`，启用 HTTPS，保留原始 `Host` 和 `Authorization`。脚本不会改动网站配置。**不要再添加 Node 项目。**
+2. 打开宝塔文件管理器，显示隐藏文件，从 `/www/wwwroot/AdHub/.env` 取 `ADHUB_PASSWORD` 登录。远程 MCP 令牌为 `ADHUB_MCP_TOKEN`，两者请分别保管。
+3. 用 `systemctl status adhub` 查看服务，修改配置后执行 `systemctl restart adhub`。排查启动问题可用 `journalctl -u adhub -n 50`。后续兼容版本可从工作台更新。
+
 ## 宝塔 Node 项目
+
+希望用面板管理进程时用下方的解压方式，和上面的一键安装二选一。
 
 只需管理一个目录 `/www/wwwroot/AdHub`。配置在项目根目录的 `.env`，数据库、视频原片和热更新文件都在项目内的 `data`。备份时请包含隐藏文件，项目目录不可作为静态网站对外开放。
 
-### 首次安装
+### 解压直接运行
 
-1. 在[宝塔 Node 项目](https://docs.bt.cn/user-guide/site/nodejs)的版本管理器中安装 Node.js 26.x，命令行版本也选 26.x。
-2. 在宝塔终端以 root 运行以下命令，换成自己的 HTTPS 访问地址。
-
-```sh
-git clone --depth 1 https://github.com/popowk/AdHub.git /www/wwwroot/AdHub
-cd /www/wwwroot/AdHub
-node bt.mjs https://ads.example.com
-```
-
-脚本会创建 `data`，让 `www` 可以读写数据，生成独立的网页登录密码和远程 MCP 令牌，再按运行用户检查 SQLite 和目录权限。通过宝塔文件管理器查看 `.env` 中的 `ADHUB_PASSWORD` 和 `ADHUB_MCP_TOKEN`。再次运行会保留原配置。无需远程 MCP 时可清空令牌。手工安装也可以从 `.env.example` 复制配置。
-
-3. 在「网站 → Node 项目 → 添加项目」填写下表。已有反代时沿用现有入口，避免同时启动多个实例。无需运行 `npm install` 或前端构建。
+1. 从[最新正式版](https://github.com/popowk/AdHub/releases/latest)下载名称以 `-linux.tar.gz` 结尾的文件。解压到 `/www/wwwroot/`，包内已经包含 `AdHub/` 目录。请不要下载 GitHub 自动附带的 Source code。
+2. 在[宝塔 Node 项目](https://docs.bt.cn/user-guide/site/nodejs)中选择 Node.js 26.x。允许 `www` 在项目内创建 `.env` 和 `data`。如需预先固定访问地址，也可先在该目录用 Node 26 执行 `node bt.mjs https://ads.example.com`，替换示例域名。
+3. 按下表启动，或在项目目录执行 `./start.sh`。无需运行 `npm install` 或编译。首次启动自动生成配置，在项目内的 `.env` 查看 `ADHUB_PASSWORD`。没有预设地址时，首次成功登录会保存当前访问地址，已绑定域名请直接从该 HTTPS 域名登录。错误密码不会绑定地址。
 
 | 宝塔设置 | 填写内容 |
 | --- | --- |
@@ -54,48 +61,7 @@ node bt.mjs --merge-data /www/adhub-data
 
 脚本核对原路径，整体移动数据并自检，成功后移除 `.env` 中的旧目录设置。检查失败时会把数据移回原位。项目内已有 `data`、自定义了 `ADHUB_DB`、路径不匹配或跨磁盘时不会覆盖原库。若曾在面板中额外设置数据路径，启动前也要清除对应变量。重启后核对正式空间报表、建议与视频。已使用项目内 `data` 的部署无需迁移。
 
-## Docker 部署
-
-支持 Linux AMD64 和 ARM64。镜像自带 Node.js 26，宿主机只需安装 Docker 和带 `--wait` 的 Compose v2。宝塔可在终端运行以下命令，已有 Node 项目请先阅读[迁移说明](#迁移与备份)。
-
-### 首次启动
-
-```sh
-git clone https://github.com/popowk/AdHub.git
-cd AdHub
-sh docker.sh --mcp
-```
-
-默认从当前代码构建并启动。打开 [本机工作台](http://127.0.0.1:8787)。脚本在目录下生成仅当前用户可读写的 `.env`，登录密码在 `ADHUB_PASSWORD`，远程 MCP 令牌在 `ADHUB_MCP_TOKEN`。两者独立生成，登录后在「MCP 连接」复制客户端配置。只用网页时，首次命令去掉 `--mcp`。没有指定域名时，`.env` 中的 `ADHUB_ORIGIN` 留空，Compose 按宿主机端口生成本机地址。
-
-- **宝塔域名**　首次可用 `sh docker.sh --mcp https://ads.example.com`，请换成实际域名。通过已有 HTTPS 站点反代至 `http://127.0.0.1:8787`，保留 Host 和 Authorization。巨量 OAuth 回调为 `https://ads.example.com/oauth/ocean/callback`。容器自行管理进程，不需要另启宝塔 Node 项目。
-- **自定义配置**　手工部署可先将 [docker.env.example](docker.env.example) 复制为 `.env`，填入访问地址和至少 12 位的独立密码。已有 `.env` 时脚本保留原配置，修改后执行 `sh docker.sh --local` 重新加载已有镜像。首次配置参数只在生成文件时使用。
-- **端口和绑定**　默认只发布 `127.0.0.1:8787`。改宿主机端口时设置 `ADHUB_PORT`，容器内固定为 8787。局域网直连可将 `ADHUB_BIND` 填为宿主机的内网 IP，同时将 `ADHUB_ORIGIN` 改为浏览器实际访问的协议、地址和端口。公网请用 HTTPS。
-- **就绪检测**　`docker compose ps` 查看健康状态，`docker compose logs --tail 80 adhub` 查看启动日志。脚本先运行配置、SQLite 和目录检查，再启动服务。可单独运行 `docker compose run --rm --no-deps adhub node app.js --check`。
-- **本机 MCP**　在同一台机器可用 `docker compose exec -T adhub node mcp.mjs` 连接 STDIO。客户端工作目录要指向 Compose 项目，或通过 `docker compose -f /绝对路径/compose.yaml exec -T adhub node mcp.mjs` 指定项目。
-
-### 镜像与更新
-
-[自动构建](https://github.com/popowk/AdHub/actions/workflows/check.yml)在两个架构上分别启动和重建容器。主分支通过测试后将同一批镜像发布至 `ghcr.io/popowk/adhub`，以 `latest` 和 `sha-<完整提交号>` 标识。发布镜像不会自动更换正在运行的容器。
-
-| 使用方式 | 项目目录中执行 |
-| --- | --- |
-| 从仓库更新 | `git pull --ff-only && sh docker.sh --build` |
-| 拉取预构建镜像 | `sh docker.sh --pull`。首次也可加 `--mcp` 和访问地址 |
-| 固定某次构建 | 在 `.env` 中指定 `ADHUB_IMAGE=ghcr.io/popowk/adhub:sha-<完整提交号>`，执行 `sh docker.sh --pull` |
-| 离线加载 | 从主分支成功运行的 Artifacts 下载对应架构的 `adhub-linux-amd64` 或 `adhub-linux-arm64`，解压外层 ZIP。用 `docker load -i 文件名.tar.gz` 加载，再用 `ADHUB_IMAGE=加载时显示的完整镜像名 sh docker.sh --local` 部署，并将该镜像名写入 `.env` 以供后续使用 |
-
-拉取镜像需要注册表可达且有读取权限。如遇 `denied`，可直接从仓库构建。工作台的「系统更新」显示镜像架构和构建提交。兼容的新版仍可热更新。镜像更新与热更新分开管理，同版本号的基础程序变化需要更新镜像。
-
-### 迁移与备份
-
-容器默认以非 root 用户运行，应用目录只读。SQLite 数据库、原片、授权数据和热更新文件都位于 `/app/data`。默认使用原有 Compose 项目的 `adhub-data` 具名卷。保持同一项目名和卷，避免另建空库。更新不要执行 `docker compose down -v`。
-
-1. 从宝塔 Node 项目迁移时，先停止旧 Web 和 STDIO 进程，备份完整数据目录以及单独的 `.env`。如使用自定义数据库路径，确认数据库及其同名 WAL、SHM 文件、`media` 和 `updates` 一并备份。
-2. 用备份副本准备宿主机目录，如 `/www/adhub-data`。数据库应为 `adhub.sqlite`，相关文件采用相同前缀。将 `ADHUB_MOUNT=/www/adhub-data` 写入 Docker 的 `.env`，将 `ADHUB_DOCKER_USER` 设为该目录有读写权限的数字 UID:GID。可用 `stat -c '%u:%g' /www/adhub-data` 核对。按原配置补齐密码、域名、MCP 和巨量授权变量。
-3. 启动单个容器并切换至正式空间，核对账户、建议与原片。回退前先停止新实例，按备份恢复对应配置和数据。始终避免两个 Web 实例同时运行定时任务。
-
-## 本机启动
+## 源码本机启动
 
 仅支持 Node.js 26.x 正式版。运行时没有第三方 npm 依赖，也没有前端构建步骤。
 
@@ -105,19 +71,17 @@ cd AdHub
 npm start
 ```
 
-macOS 也可双击项目中的 `start.command`。它会尝试加载本目录的 `.env`，使用本机监听地址时自动打开浏览器。关闭服务时在终端按 Control+C。
-
 打开 [本机工作台](http://127.0.0.1:8787)。默认仅监听本机，适合单人使用。共享电脑请设置 `ADHUB_PASSWORD`。默认数据库在项目下的 `data/adhub.sqlite`。Web 服务与本机 MCP 必须指向同一个数据库。
 
 首次打开会看到演示空间。使用左上角的选择器切换至正式空间。导入与平台同步始终写入正式空间。演示建议为模拟内容，正式空间中所有建议来自实际 MCP 调用。
 
 ## 热更新
 
-**首次从 0.1.0 升级**需先完整安装新版并重启一次。使用 Git 的本地副本可以在项目中执行 `git pull --ff-only` 后重新运行启动命令。Docker 参见[镜像与更新](#镜像与更新)，请保留原数据卷。请保留旧目录中的 `data`、`.env` 和自定义数据库。
+**从 0.5.0 或更早版本迁入 Lite** 时，因基础启动器和更新通道变化，需要完整更换一次程序。请先停止 Web 和本机 MCP，备份 `.env`、整个 `data`（带原片和数据库相关文件）及自定义数据目录。将原安装目录改名留作备份，再将完整运行包解压到原路径。把备份中的 `.env` 与 `data` 复制回新目录，核对访问地址、密码、运行用户权限及自定义数据库位置后，按原有宝塔 Node 配置重启。不要先启动一个空库。若使用自定义外部目录，保留对应路径。确认报表、建议及原片正常后再处理备份。已由面板托管的项目无需另装 systemd 服务。
 
-打开「系统更新 → 检查更新」。检查只连接公开仓库 `popowk/AdHub`，筛选主分支通过 `check.yml` 的推送记录。版本号更高且启动器兼容时，可以确认安装。更新不会执行 npm 脚本或改写 Git 目录。更新通道需要能访问 api.github.com 和 raw.githubusercontent.com。
+进入「系统更新 → 检查更新」，有兼容新版时确认安装。更新器只使用 `popowk/AdHub` 的 GitHub Releases 正式版，需要服务器能够连接 api.github.com、github.com 和 GitHub 的发布文件下载域名。
 
-- 按不可变的提交 ID 下载运行文件，对照 GitHub 文件清单校验内容。试加载 Web 和 MCP 成功后切换。保留上一版本，可在同一页面切回，报表、建议和授权记录保持原样。切换代码不撤销业务操作。失败时保留原服务。
+- 自动获取对应的 `AdHub-Lite-版本号-hot.json`，校验文件大小、SHA-256、启动器版本和文件范围。通过 Web 和 MCP 试加载后再切换，失败时保留原服务。可在同一页面切回上一版本，报表、建议和授权记录保留。切换代码不撤销业务操作。
 - 页面自动刷新，其他标签页请手动刷新。本机 MCP 在下一次请求时读取版本指针。如果客户端缓存工具列表，请重连。更新目录默认位于 `data/updates`，仅授予工作台进程写入权限。更换基础版本会以新的基础包为准。
 - 启动器改动或不兼容的数据迁移需要完整安装。热更新只面向兼容的增量版本，使用单个 Web 实例。`ADHUB_DISABLE_UPDATES=1` 可禁用检查和在线切换。
 
@@ -186,7 +150,7 @@ macOS 也可双击项目中的 `start.command`。它会尝试加载本目录的 
 
 ![同一工作台中的两份独立预算，均为演示数据](docs/goals.jpg)
 
-0.5.0 可从 0.2.x、0.3.x 和 0.4.x 在线更新。已有数据库自动增加目标表和策略表，演示空间与正式空间分开。正式空间没有预设预算。
+已有数据库自动增加目标表和策略表，演示空间与正式空间分开。正式空间没有预设预算。
 
 从「目标与预算 → 新建目标」或单条计划、素材详情开始，填写账户和对象 ID、起止日期、周期预算、目标数量与考核指标。可选填单位成本上限。对象 ID 留空时按所选账户的单个层级汇总。保存后锁定投放范围，仍可修改周期、额度和指标。相同范围的未归档目标不得重叠。账户、计划和素材可能覆盖相同的消耗，工作台分别展示，不做跨范围合计。
 
@@ -326,7 +290,7 @@ codex mcp add adhub -- node "$PWD/mcp.mjs"
 
 ### 远程 MCP
 
-设置 `ADHUB_MCP_TOKEN` 后才启用 `/mcp`，令牌至少 24 个字符，须与网页密码不同。使用单一 POST 端点的无状态 Streamable HTTP，返回 JSON。客户端发送 `Authorization: Bearer <token>`。请通过 HTTPS 使用远程服务。
+Lite 首次生成配置时会写入独立的 `ADHUB_MCP_TOKEN`。直接解压后，须先成功登录一次以绑定地址，再使用 `/mcp`。一键安装时已绑定地址。清空令牌并重启可关闭远程接入。手动设置的令牌至少 24 个字符，须与网页密码不同。使用单一 POST 端点的无状态 Streamable HTTP，返回 JSON。客户端发送 `Authorization: Bearer <token>`。请通过 HTTPS 使用远程服务。
 
 ```toml
 [mcp_servers.adhub]
@@ -444,8 +408,8 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 | --- | --- |
 | ADHUB_HOST / ADHUB_PORT | 默认监听 127.0.0.1。端口依次取 ADHUB_PORT、PORT、8787 |
 | ADHUB_ORIGIN | 反向代理外部访问源，包含协议与非默认端口，不包含路径。代理需保留客户端 Host |
-| ADHUB_PASSWORD | Web 登录密码。监听或代理到非本机地址时需设置至少 12 位密码及外部访问源 |
-| ADHUB_MCP_TOKEN | 默认不启用远程 MCP |
+| ADHUB_PASSWORD | Lite 自动生成网页登录密码。自定义时至少 12 位。外部访问需要配置访问源 |
+| ADHUB_MCP_TOKEN | Lite 和宝塔初始化工具自动生成。未设置令牌时停用远程 MCP |
 | ADHUB_DATA_DIR | 持久化目录，默认项目下的 data。数据库默认为此目录中的 adhub.sqlite，更新保存在 updates 子目录 |
 | ADHUB_DB | 可单独指定数据库路径，原片保存在数据库同级的 media 目录。相对路径从项目根目录解析 |
 | ADHUB_OCEAN_APP_ID / ADHUB_OCEAN_SECRET | 巨量 OAuth 应用配置 |
@@ -453,13 +417,15 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 | ADHUB_DISABLE_UPDATES | 设置为 1 禁止在线检查和安装 |
 | ADHUB_LOCAL_TOKEN / ADHUB_AD_TOKEN | 本地推与巨量营销的独立 Access Token |
 
-[Docker 部署](#docker-部署)由 Compose 传递配置。直接用 Node 运行时，Web 和本机 MCP 均自动读取项目根目录的 `.env`，仅读取 `ADHUB_*` 和 `PORT`。进程已设置的同名变量优先。修改后重启对应进程。旧版若从不同工作目录启动并使用相对数据库路径，请改用原数据库的绝对路径。数据库开启 WAL，备份时请使用 SQLite 在线备份，或停止 Web 和 MCP 后连同 WAL 文件一起备份。不要上传数据库、回访原件或 .env。
+Web 和本机 MCP 均自动读取项目根目录的 `.env`，仅读取 `ADHUB_*` 和 `PORT`。进程已设置的同名变量优先。修改后重启对应进程。旧版若从不同工作目录启动并使用相对数据库路径，请改用原数据库的绝对路径。数据库开启 WAL，备份时请使用 SQLite 在线备份，或停止 Web 和 MCP 后连同 WAL 文件一起备份。不要上传数据库、回访原件或 .env。
 
 ## 测试与参考
 
 ```sh
 node --test test/*.test.mjs
 ```
+
+开发者在仓库内执行 `npm run build` 生成 `dist/` 中的成品和热更新包。CI 用同一份安装包在 Linux x64 和 ARM64 上验证首次运行、服务重启、自动生成配置及更新回退，主分支检查通过后发布新版本。已发布的版本不会被同版本构建替换。
 
 CI 使用 Node.js 26 验证 npm 启动、PM2 单实例重启、HTTPS 反代请求、配置和数据持久化，并测试汇总、导入、模拟接口、建议校验和独立 STDIO 进程。浏览器测试使用临时数据库及模拟数据，覆盖多账户同步、试算与成本分解、手机与桌面布局、CSV 导入、Excel 回访、逐条线索去重、回访异常导出、数据质量、日报周报与打印、标签分组、双平台对比、预警处理、建议评分、素材管理、视频上传与播放、实验结案、目标管理、策略共享与撤回、生命周期、维度明细、调整记录、执行效果及版本切换。官方 MCP TypeScript SDK 作为测试客户端验证两种传输方式和重试去重。测试不访问真实广告账户。
 
