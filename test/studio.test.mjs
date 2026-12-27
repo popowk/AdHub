@@ -1,0 +1,174 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { mkdtempSync,rmSync,readdirSync,readFileSync } from 'node:fs';
+import { Readable,Writable } from 'node:stream';
+import { openStore } from '../src/store.mjs';
+import { rpc } from '../src/protocol.mjs';
+import { assess } from '../src/studio.mjs';
+import { upload,serve,remove,byteRange,videoLimit } from '../src/media.mjs';
+
+const day='2026-01-10',next='2026-01-11';
+const a='local/7/10',b='local/7/11',c='local/7/12';
+const row=(props={})=>({day,platform:'local',account:'7',objectId:'10',level:'material',name:'开场',cost:300,impressions:5000,
+  clicks:100,conversions:10,leads:8,qualified:4,pending:0,quoted:2,won:1,...props});
+const base=[row(),row({objectId:'11',cost:240}),row({objectId:'12'}),row({platform:'ad'}),row({account:'8'})];
+const form={space:'live',op:'save',title:'开场测试',a,b,hypothesis:'保持受众和预算，实拍版项目成本更低',variable:'开场',
+  goal:'projectCost',minimum:3,margin:10,start:day,end:day};
+const asset={op:'save',title:'问题开场',script:'保密文案',share:false,targets:[a,'ad/7/10']};
+const suggestion={target:a,title:'保留问题开场',priority:'low',action:'延长测试',evidence:'项目单价',verify:'核对回访覆盖'};
+const tool=(db,name,args)=>rpc(db,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}).result;
+const read=(db,name,args={})=>{
+  const result=tool(db,name,args);
+  assert(!result.isError,result.content[0].text);return result.structuredContent;
+};
+function create(t,path=':memory:'){
+  const db=openStore(path,false);
+  t.after(()=>db.close());
+  db.importRows(base);
+  return db;
+}
+
+test('creative links span platforms without counting other accounts or plans; sharing is opt-in and invalidates stale advice',t=>{
+  const db=create(t),s=db.studio;
+  db.importRows([row({level:'plan'})]);
+  const before=db.review({level:'material'});
+  const v=s.assetAction(asset);
+  assert.equal(s.library({status:'unfiled'}).total,3);
+  assert.equal(s.library({status:'unfiled',search:'local/7/10'}).total,0);
+  assert.equal(s.library({id:v.id},true).items[0].script,asset.script);
+  const item=read(db,'get_assets',{id:v.id}).items[0];
+  assert.equal(item.totals.cost,600);assert.equal(item.totals.qualified,8);
+  assert(!('script' in item));
+  assert(!('media' in item));
+  assert.throws(()=>s.assetAction({...asset,targets:[b,a]}),/已绑定/);
+  assert.throws(()=>s.assetAction({...asset,targets:[b,b]}),/重复/);
+  assert.throws(()=>s.assetAction({...asset,...v,space:'demo'}),/不存在/);
+  assert.throws(()=>db.submit({...before,source:'AI',suggestions:[suggestion]}),/报表已更新/);
+  const current=db.review({level:'material'});
+  assert(!JSON.stringify(current).includes(asset.script));
+  assert.equal(current.objects.find(r=>r.key===a).creative.id,v.id);
+  const [{id}]=db.submit({...current,source:'AI',suggestions:[suggestion]});
+  assert.equal(s.library({id:v.id}).items[0].suggestions[0].id,id);
+  const rev=s.assetAction({...asset,...v,share:true});
+  assert.equal(read(db,'get_assets',{id:v.id}).items[0].script,asset.script);
+  assert(!JSON.stringify(read(db,'get_assets')).includes(asset.script));
+  assert.equal(tool(db,'get_assets',{web:true}).isError,true);
+  assert.throws(()=>s.assetAction({...v,op:'archive'}),/记录已更新/);
+  const archived=s.assetAction({...rev,op:'archive'});
+  assert.equal(s.library({}).total,0);
+  assert.equal(s.library({status:'archived'}).total,1);
+  assert.equal(s.library({status:'unfiled'}).total,3);
+  s.assetAction({...archived,op:'restore'});
+  assert.equal(s.library({}).total,1);
+});
+
+test('matched dates exclude today and missing days; waiting, samples and thresholds gate direction',()=>{
+  const spec={...form,a:{key:a},b:{key:b}};
+  const rows=base.map(r=>({...r,cents:r.cost*100}));
+  const evaluate=(diff={},list=rows)=>assess({...spec,...diff},list,'2026-01-14');
+  assert.equal(evaluate().leader,'b');
+  assert.equal(evaluate().improvement,20);
+  assert.equal(evaluate({minimum:5}).status,'sample');
+  assert.equal(evaluate({margin:21}).status,'close');
+  assert.equal(evaluate({margin:20}).status,'direction');
+  assert.equal(evaluate({},[{...rows[0],pending:1},rows[1]]).status,'feedback');
+  assert.equal(evaluate({},[{...rows[0],leads:null},rows[1]]).status,'feedback');
+  assert.equal(evaluate({goal:'cpa'},[{...rows[0],leads:null},rows[1]]).status,'direction');
+  const more=[...rows,{...rows[0],day:next,cents:400000}];
+  const incomplete=evaluate({end:next},more);
+  assert.equal(incomplete.status,'missing');assert.equal(incomplete.a.cost,300);
+  assert.deepEqual(incomplete.coverage,{a:2,b:1});
+  const pending=assess({...spec,end:next},[...more,{...rows[1],day:next}],next);
+  assert.deepEqual(pending.common,[day]);assert.equal(pending.status,'observing');
+  assert.equal(pending.leader,null);
+  const reverse=evaluate({},[{...rows[0],cents:10000},rows[1]]);
+  assert.equal(reverse.leader,'a');assert.equal(reverse.improvement,-140);
+});
+
+test('draft, experiment, advice, decision and recalculation keep immutable evidence with private operator notes',t=>{
+  const db=create(t),s=db.studio;
+  const write=s.studyAction;
+  for(const changed of [{b:a},{b:'ad/7/10'},{b:'local/8/10'},{end:'2026-05-11'},{minimum:0},{margin:101},{ideaId:42}]){
+    assert.throws(()=>write({...form,...changed}));
+  }
+  const unlinked=write(form);
+  write({...unlinked,op:'discard'});
+  const stored=s.assetAction({...asset,targets:[a,b]});
+  assert.throws(()=>write(form),/同一份/);
+  s.assetAction({...asset,...stored,targets:[a]});
+  const draft=write(form),{id}=draft;
+  const status=()=>s.studies({id},true).items[0];
+  const mcp=()=>read(db,'get_experiments',{id}).items[0];
+  const args=()=>{const exp=mcp(),{query,snapshot}=db.review(exp.query);
+    return {source:'Codex',query,snapshot,experimentId:id,experimentSnapshot:exp.snapshot,suggestions:[suggestion]}};
+  assert.throws(()=>db.submit(args()),/草稿/);
+  assert.throws(()=>write({...draft,space:'demo',op:'start'}),/不存在/);
+  const active=write({...draft,op:'start'});
+  assert.throws(()=>write({...draft,op:'start'}),/已更新/);
+  assert.throws(()=>write({...active,...form}),/无法修改/);
+  assert.throws(()=>write({...active,op:'discard'}),/只能删除/);
+  const input=args();
+  const other=db.review({...input.query,objectId:'10'});
+  assert.throws(()=>db.submit({...input,query:other.query,snapshot:other.snapshot}),/范围/);
+  assert.throws(()=>db.submit({...input,experimentSnapshot:'x'}),/实验快照/);
+  assert.throws(()=>db.submit({...input,suggestions:[suggestion,{...suggestion,target:c}]}),/指向/);
+  assert.equal(db.list().total,0);
+  const receipt=read(db,'submit_suggestions',input).receipts[0];
+  assert.equal(read(db,'submit_suggestions',input).receipts[0].duplicate,true);
+  assert.equal(mcp().suggestions[0].id,receipt.id);
+  assert.equal(db.idea('live',receipt.id).experimentId,id);
+  assert.equal(s.library({id:stored.id},true).items[0].experiments[0].id,id);
+  const linked=write({...form,ideaId:receipt.id});
+  assert.equal(s.studies({id:linked.id}).items[0].spec.origin.id,receipt.id);
+  const close={...active,op:'close',snapshot:status().snapshot,note:'内部结论',decision:'b'};
+  db.importRows([row({cost:400})]);
+  assert.throws(()=>write(close),/数据已变化/);
+  const closed=write({...close,snapshot:status().snapshot});
+  assert.equal(mcp().lastDecision.changed,false);
+  db.importRows([row({cost:100,pending:1})]);
+  assert.equal(status().history[0].note,close.note);
+  assert(!JSON.stringify(mcp()).includes(close.note));
+  assert.equal(mcp().lastDecision.changed,true);
+  assert.equal(mcp().lastDecision.result.a.cost,400);
+  assert.equal(mcp().result.a.cost,100);
+  const again=write({...closed,op:'reopen'});
+  assert.throws(()=>write({...close,...again,snapshot:status().snapshot}),/不足/);
+  write({...close,...again,decision:'inconclusive',snapshot:status().snapshot});
+  assert.equal(status().history.length,2);
+});
+
+test('video upload streams to the database directory, isolates spaces, handles ranges and cleans failed writes',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'adhub-video-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const path=join(dir,'test.sqlite'),db=create(t,path),s=db.studio;
+  const v=s.assetAction(asset);
+  const bytes=Buffer.concat([Buffer.from('0000ftypisom'),Buffer.alloc(120000,1)]);
+  const req=(body=bytes,size=body.length)=>Object.assign(Readable.from([body.subarray(0,4),body.subarray(4)]),{headers:{'content-length':String(size)}});
+  const q={...v,name:'内部原片.mp4'};
+  await assert.rejects(upload(s,path,req(),{...q,name:'../video.mp4'}));
+  await assert.rejects(upload(s,path,req(bytes,videoLimit+1),q));
+  await assert.rejects(upload(s,path,req(Buffer.from('text data')),q));
+  await assert.rejects(upload(s,path,req(bytes,bytes.length+1),q));
+  assert.equal(readdirSync(join(dir,'media')).length,0);
+  const m=await upload(s,path,req(),q);
+  const info=s.media('live',m.id);
+  assert.deepEqual(readFileSync(join(dir,'media',info.file)),bytes);
+  assert.throws(()=>s.media('demo',m.id));
+  assert.equal(s.library({id:v.id},true).items[0].media[0].name,q.name);
+  assert(!JSON.stringify(read(db,'get_assets',{id:v.id})).includes(q.name));
+  assert.deepEqual(byteRange('bytes=-10',22),{start:12,end:21});
+  assert.deepEqual(byteRange('bytes=2-',22),{start:2,end:21});
+  for(const range of ['bytes=1-0','bytes=-0','bytes=22-','bytes=0-1,3-5','bytes=-'])assert.equal(byteRange(range,22),null);
+  const chunks=[],headers={};
+  const res=new Writable({write(chunk,enc,cb){chunks.push(chunk);cb()}});
+  res.setHeader=(k,v)=>headers[k]=v;
+  res.writeHead=(code,h)=>{assert.equal(code,206);Object.assign(headers,h)};
+  await serve(s,path,{method:'GET',headers:{range:'bytes=4-7'}},res,{space:'live',mediaId:m.id});
+  assert.equal(Buffer.concat(chunks).toString(),'ftyp');
+  assert.equal(headers['Content-Range'],'bytes 4-7/'+bytes.length);
+  await assert.rejects(upload(s,path,req(),q),/已变化/);
+  await remove(s,path,{...v,mediaId:m.id,revision:m.revision});
+  assert.equal(readdirSync(join(dir,'media')).length,0);
+});

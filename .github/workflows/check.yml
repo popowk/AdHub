@@ -35,5 +35,7 @@ jobs:
             mobile.png
             comparison.png
             materials.png
+            library.png
+            experiments.png
           if-no-files-found: ignore
           retention-days: 3

@@ -16,7 +16,7 @@ export async function checkClients(db,origin,token){
     }));
     for(const c of [local,remote]){
       const {tools}=await c.listTools();
-      assert.deepEqual(tools.map(x=>x.name).sort(),['get_catalog','get_insights','get_review','list_review_tasks','list_suggestions','submit_suggestions']);
+      assert.deepEqual(tools.map(x=>x.name).sort(),['get_assets','get_catalog','get_experiments','get_insights','get_review','list_review_tasks','list_suggestions','submit_suggestions']);
     }
     const read=async(c,name,args={})=>{
       const response=await c.callTool({name,arguments:args});
@@ -24,6 +24,15 @@ export async function checkClients(db,origin,token){
       assert.deepEqual(JSON.parse(response.content[0].text),response.structuredContent);
       return response.structuredContent;
     };
+    const experiment=(await read(local,'get_experiments',{space:'demo'})).items.find(x=>x.spec.title==='工程商获客 · 开场对比');
+    assert(experiment);
+    const file=(await read(remote,'get_assets',{space:'demo',id:experiment.spec.a.creative.id})).items[0];
+    assert(file.script&&!file.media);
+    const review=await read(remote,'get_review',experiment.query);
+    const linked=await read(local,'submit_suggestions',{source:'MCP SDK',query:review.query,snapshot:review.snapshot,
+      experimentId:experiment.id,experimentSnapshot:experiment.snapshot,suggestions:[{target:experiment.spec.a.key,priority:'low',title:'继续观察开场',
+        action:'延长对照观察时间。',evidence:'演示实验记录',verify:'复核成本'}]});
+    assert((await read(remote,'get_experiments',{space:'demo',id:experiment.id})).items[0].suggestions.some(s=>s.id===linked.receipts[0].id));
     const catalog=await read(remote,'get_catalog');
     assert.equal(catalog.accounts.length,1);
     const {query,snapshot,objects}=await read(local,'get_review',{level:'material'});

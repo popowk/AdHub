@@ -270,3 +270,70 @@ dialog.drawer{margin:0 0 0 auto;border-radius:0;max-height:100dvh;height:100dvh;
   .list-h .seg button{font-size:11.5px;padding-inline:6px}
   .ix-platform b{font-size:17px}
 }
+
+
+/* Creative library and matched material experiments */
+.st-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(325px,100%),1fr));gap:14px}
+.st-card,.st-study{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:15px;white-space:normal;overflow-wrap:anywhere;text-align:left;padding:17px 18px;overflow:hidden}
+.st-card:hover,.st-study:hover{border-color:var(--accent);box-shadow:0 3px 10px #3437770d}
+.st-meta,.st-arm,.st-jump,.st-check,.st-foot{display:flex;align-items:center;gap:11px}
+.st-meta strong,.st-meta small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.st-meta strong,.st-study strong{font-size:14px;font-weight:600}
+.st-meta>svg,.st-jump>svg{width:14px;color:var(--muted)}
+.st-still,.st-letter{flex:none;display:inline-grid;place-items:center;border-radius:7px;background:var(--tint);color:var(--muted)}
+.st-still{width:44px;height:48px;overflow:hidden}
+.st-still.local,.st-letter.a{background:var(--accent-bg);color:var(--accent)}
+.st-still.ad,.st-letter.b{background:var(--good-bg);color:var(--good)}
+.st-still video{width:44px;height:48px;object-fit:cover;pointer-events:none}
+.st-still svg{width:21px;height:21px}
+.st-source{font-size:12px;color:var(--label);min-height:22px}
+.st-source .chip{margin-left:auto}
+.st-nums{display:grid;grid-template-columns:auto auto auto;gap:10px;justify-content:space-between;margin-top:auto}
+.st-nums b{display:block;font-size:16px;font-weight:580;margin-top:3px}
+.st-foot{margin:1px -18px -17px;border-top:1px solid var(--rule);padding:10px 18px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.st-foot .icon{width:14px;height:14px}
+.st-foot span:last-child{margin-left:auto}
+.st-find{max-width:100%}
+.st-find .search{min-width:0}
+.st-find input{width:230px;max-width:100%}
+.st-check{padding:7px 0;cursor:pointer;overflow-wrap:anywhere}
+.st-check input{width:15px;min-height:0;height:15px;flex:none;accent-color:var(--accent);margin:0}
+.st-options{margin:10px 0;border:1px solid var(--line);border-radius:8px;max-height:180px;padding:8px 12px;overflow-y:auto}
+.st-options .st-check:hover{background:var(--hover)}
+.st-options .st-check+.st-check,.st-arm+.st-arm{border-top:1px solid var(--rule)}
+.st-jump{width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;border-top:1px solid var(--rule);padding:10px 0}
+.st-jump:hover{color:var(--accent)}
+.st-script,.st-bound,.st-history,.st-summary{padding:14px;border-radius:8px;background:var(--side);color:var(--label);border:1px solid var(--rule);overflow-wrap:anywhere;margin-top:8px}
+.st-script{max-height:300px;overflow:auto}
+.st-bound small{display:block;margin-top:5px}
+.st-upload,.st-history summary{cursor:pointer}
+.st-history p{margin:7px 0}
+.st-history summary{color:var(--accent)}
+#st-player video{display:block;width:100%;max-height:345px;margin-bottom:8px;border-radius:9px;background:#14151a}
+.st-study{padding:20px 22px;gap:18px}
+.st-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:20px;padding:15px 0;border-block:1px solid var(--rule)}
+.st-arms,.st-costs{display:grid;gap:12px}
+.st-arms>span{display:flex;gap:10px;align-items:center}
+.st-letter,.st-bar>b{width:23px;height:23px;font-size:12px;font-weight:600;line-height:23px;text-align:center}
+.st-bar{display:grid;grid-template-columns:23px 1fr minmax(86px,auto);align-items:center;gap:10px}
+.st-bar>span,.st-bar i{height:8px;border-radius:3px;background:var(--tint);display:block}
+.st-bar.a i{background:var(--violet)}
+.st-bar.b i{background:var(--teal)}
+.st-bar strong{text-align:right;font-size:14px}
+.st-summary{margin-top:0}
+.st-summary .st-costs{margin:14px 0}
+.st-summary small{display:block;margin-top:5px}
+.st-focus td{color:var(--accent);font-weight:600;background:var(--accent-bg)}
+.st-arm{overflow-wrap:anywhere;padding:10px 0}
+.st-arm small{display:block;margin-top:2px}
+@media(max-width:745px){
+  .st-pair{grid-template-columns:minmax(0,1fr);gap:15px}
+  .st-study{gap:12px;padding:15px}
+  .st-card{padding-inline:15px}
+  .st-find,.st-find .search,.st-find input{width:100%}
+  .st-find .search input{max-width:100%}
+  .st-nums b{font-size:15px}
+  .st-nums small,.st-foot{font-size:11.5px}
+  .st-grid{grid-template-columns:minmax(0,1fr)}
+  .st-arm{flex-wrap:wrap}
+}

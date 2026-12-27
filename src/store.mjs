@@ -1,3 +1,4 @@
+import { studioStore } from './studio.mjs';
 import { analyze, defaults, policy, evaluate, scoringGoal } from './insights.mjs';
 import { jobStore } from './automation.mjs';
 import { DatabaseSync } from 'node:sqlite';
@@ -61,6 +62,7 @@ export function openStore(filename=defaultDB, demo=true) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT;`);
   const jobs=jobStore(db);
+  const studio=studioStore(db,{write:fn=>within(db,fn),rules,records});
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
     ON CONFLICT DO UPDATE SET name=excluded.name,cents=excluded.cents,impressions=excluded.impressions,
     clicks=excluded.clicks,conversions=excluded.conversions,leads=COALESCE(excluded.leads,facts.leads),
@@ -154,6 +156,12 @@ export function openStore(filename=defaultDB, demo=true) {
         linked.push([item.key,item.tags]);
       }
       if(linked.length)view.snapshot=digest([view.snapshot,linked]);
+      const refs=studio.assetRefs(space),creatives=[];
+      for(const item of view.objects)if(refs.has(item.key)){
+        item.creative=refs.get(item.key);
+        creatives.push([item.key,item.creative]);
+      }
+      if(creatives.length)view.snapshot=digest([view.snapshot,creatives]);
     }
     if(includeInsights){
       const cleared=new Map(db.prepare('SELECT id,ts FROM resolved_alerts WHERE space=?').all(space).map(v=>[v.id,v.ts]));
@@ -186,6 +194,7 @@ export function openStore(filename=defaultDB, demo=true) {
     const view=review(query);
     check(view.totals.rowCount,'所选范围没有数据');
     check(snapshot===view.snapshot,'报表已更新或查询不一致，请重新读取后提交');
+    studio.validateExperiment(input,view);
     const add=db.prepare('INSERT OR IGNORE INTO ideas(space,ts,hash,payload) VALUES(?,?,?,?)');
     return suggestions.map(s=>{
       check(s && typeof s==='object','建议格式有误');
@@ -196,6 +205,7 @@ export function openStore(filename=defaultDB, demo=true) {
         evidence:word(s.evidence,1200,'数据依据'),action:word(s.action,1000,'调整动作'),
         verify:word(s.verify,800,'验证方法'),days:num(s.days??7,'复盘天数',90),
         baseline:t??view.totals};
+      if(input.experimentId!=null)Object.assign(payload,{experimentId:input.experimentId,experimentSnapshot:input.experimentSnapshot});
       if(s.goal!=null)payload.goal=scoringGoal(s.goal,payload.baseline);
       check(payload.days>0,'复盘天数不能为 0');
       const h=digest(payload);
@@ -264,8 +274,19 @@ export function openStore(filename=defaultDB, demo=true) {
       db.exec("INSERT INTO meta VALUES ('demo-observation','1')");
     });
   }
+  if(demo&&!db.prepare("SELECT 1 FROM meta WHERE k='demo-studio'").get()){
+    within(db,()=>{
+      if(db.prepare("SELECT 1 FROM meta WHERE k='demo-studio'").get())return;
+      studio.seed();
+      db.exec("INSERT INTO meta VALUES ('demo-studio','1')");
+    });
+  }
   return {
-    catalog,review,list,jobs,saveRules,
+    catalog,review,list,jobs,studio,saveRules,
+    idea(space,id){
+      const row=db.prepare('SELECT id,ts,status,payload,history FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
+      check(row,'建议不存在');return withEffect(row);
+    },
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
     readGrant:()=>db.prepare("SELECT v FROM meta WHERE k='oauth'").get()?.v,

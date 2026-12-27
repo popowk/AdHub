@@ -1,3 +1,4 @@
+import { checkStudio } from './studio-browser.mjs';
 import { createInterface } from 'node:readline';
 import { checkClients } from './client.mjs';
 import ExcelJS from 'exceljs';
@@ -83,6 +84,7 @@ try{
   await click('[data-act=ix-dim][data-value=opening]');await click('[data-act=ix-filter]');
   await page.waitForSelector('.ix-filter');await click('[data-act=ix-reset]');
   await click('[data-act=columns][data-value=base]');
+  await checkStudio({page,origin,tool,click,byAction,heading,width});
   await click('.side a[href="#home"]');await heading('投放总览');
   console.log('Passed: common dates, CSV comparison, alerts, rules, score, tags, grouped creatives, HTML escaping');
   await page.setViewportSize({width:390,height:844});

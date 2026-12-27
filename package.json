@@ -1,6 +1,6 @@
 {
   "name": "adhub",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "巨量本地推与巨量营销复盘，向外部 AI 提供 MCP 查询与建议回传",
   "type": "module",

@@ -1,3 +1,4 @@
+import { upload,serve,remove } from './media.mjs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { openStore, spaceOf } from './store.mjs';
@@ -17,7 +18,7 @@ export function createWeb(shared,updates){
   if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   const same=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -67,8 +68,19 @@ export function createWeb(shared,updates){
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});return res.end(data);
       }else if(!loginOK(req)&&path!=='/api/login')return send(401,{error:'请登录'});
       const q=Object.fromEntries(uri.searchParams);
+      if(path==='/api/studio/video'){
+        if(get||req.method==='HEAD')return await serve(store.studio,dbPath,req,res,q);
+        if(post){
+          check(allowed.includes(req.headers.origin)&&new URL(req.headers.origin).host===req.headers.host,'请从工作台上传原片');
+          return ok(await upload(store.studio,dbPath,req,q));
+        }
+      }
       if(get){
         const space=spaceOf(q.space);
+        if(path==='/api/studio/library')return ok(store.studio.library(q,true));
+        if(path==='/api/studio/experiments')return ok(store.studio.studies(q,true));
+        if(path==='/api/studio/targets')return ok(store.studio.listTargets(space));
+        if(path==='/api/idea')return ok(store.idea(space,q.id));
         if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),demo:store.catalog('demo'),
           hasPassword:!!password,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
           oauth:auth.status(),updates:updates.status(),
@@ -115,6 +127,9 @@ export function createWeb(shared,updates){
       if(path==='/api/import')return ok(store.importRows(body.rows,body.crmOnly?'CRM':pick(body.source??'CSV',['CSV','XLSX'],'来源'),body.crmOnly===true));
       if(path==='/api/alerts/rules')return ok(store.saveRules(body));
       if(path==='/api/alerts/resolve')return ok(store.resolveAlert(body));
+      if(path==='/api/studio/asset')return ok(store.studio.assetAction(body));
+      if(path==='/api/studio/experiment')return ok(store.studio.studyAction(body));
+      if(path==='/api/studio/remove-video')return ok(await remove(store.studio,dbPath,body));
       if(path==='/api/material/tags')return ok(store.setTags(body));
       if(path==='/api/decision')return ok(store.decide(body));
       if(path==='/api/sync')return ok(await jobs.sync(body));
@@ -134,6 +149,7 @@ export function createWeb(shared,updates){
       }
       send(404,{error:'地址不存在'});
     }catch(e){
+      if(res.headersSent||res.destroyed){res.destroy();return}
       if(e instanceof BadInput)return send(400,{error:e.message});
       console.error('AdHub request failed',e.code??e.name);
       send(500,{error:'服务暂不可用，请检查数据库或服务配置'});
