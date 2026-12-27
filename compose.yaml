@@ -1,0 +1,16 @@
+services:
+  adhub:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - adhub-data:/app/data
+    environment:
+      ADHUB_ORIGIN: ${ADHUB_ORIGIN:-http://127.0.0.1:8787}
+      ADHUB_PASSWORD: ${ADHUB_PASSWORD:?set a unique dashboard password}
+      ADHUB_MCP_TOKEN: ${ADHUB_MCP_TOKEN:-}
+      ADHUB_LOCAL_TOKEN: ${ADHUB_LOCAL_TOKEN:-}
+      ADHUB_AD_TOKEN: ${ADHUB_AD_TOKEN:-}
+volumes:
+  adhub-data:

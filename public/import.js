@@ -1,0 +1,165 @@
+// Accept the first worksheet of an XLSX. Parse the ZIP directory, then expand
+// only the sheet/shared strings with bounded output. Never evaluate formulas.
+const fail = message => {throw Error(message)};
+const xml = s=>{
+  if(/<!DOCTYPE|<!ENTITY/i.test(s))fail('工作簿包含不支持的 XML 声明');
+  const d=new DOMParser().parseFromString(s,'application/xml');
+  if(d.querySelector('parsererror'))fail('无法解析工作簿');
+  return d;
+};
+async function workbook(buffer){
+  const d=new DataView(buffer),u16=p=>d.getUint16(p,true),u32=p=>d.getUint32(p,true);
+  const files=new Map(),decode=part=>new TextDecoder().decode(part);
+  let pos=d.byteLength-22;
+  while(pos>=0 && pos>d.byteLength-66000 && u32(pos)!==0x06054b50)pos--;
+  if(pos<0||u32(pos)!==0x06054b50)fail('工作簿损坏，请另存为 .xlsx 或 CSV');
+  let count=u16(pos+10),cursor=u32(pos+16),remaining=32*1024*1024;
+  while(count--){
+    if(u32(cursor)!==0x02014b50)fail('不支持该工作簿格式');
+    const len=u16(cursor+28);
+    const name=decode(buffer.slice(cursor+46,cursor+46+len));
+    files.set(name,{bytes:u32(cursor+20),raw:u32(cursor+24),method:u16(cursor+10),offset:u32(cursor+42)});
+    cursor+=46+len+u16(cursor+30)+u16(cursor+32);
+  }
+  async function read(name){
+    const f=files.get(name);
+    if(!f||![0,8].includes(f.method)||f.raw>remaining)fail('工作表过大或格式不支持，请导出 CSV');
+    const start=f.offset+30+u16(f.offset+26)+u16(f.offset+28);
+    const zipped=buffer.slice(start,start+f.bytes);
+    remaining-=f.raw;
+    if(!f.method){
+      if(f.raw!==f.bytes)fail('工作簿结构错误');
+      return xml(decode(zipped));
+    }
+    const stream=new Blob([zipped]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const out=new Uint8Array(f.raw);
+    let n=0;
+    for(;;){
+      const {value,done}=await stream.read();
+      if(done)break;
+      if(n+value.length>f.raw){await stream.cancel();fail('工作表解压长度错误')}
+      out.set(value,n);n+=value.length;
+    }
+    if(n!==out.length)fail('工作表不完整');
+    return xml(decode(out));
+  }
+  const book=await read('xl/workbook.xml'), first=book.querySelector('sheet')?.getAttribute('r:id');
+  const rels=await read('xl/_rels/workbook.xml.rels');
+  const target=[...rels.querySelectorAll('Relationship')].find(n=>n.getAttribute('Id')===first)?.getAttribute('Target');
+  if(!first||!target)fail('找不到第一个工作表');
+  const sheet=await read(target.startsWith('/')?target.slice(1):'xl/'+target);
+  const strings=files.has('xl/sharedStrings.xml')?[...(await read('xl/sharedStrings.xml')).querySelectorAll('si')].map(el=>el.textContent):[];
+  const rows=[];
+  for(const r of sheet.querySelectorAll('sheetData row')){
+    const row=[];
+    for(const c of r.querySelectorAll('c')){
+      const ref=c.getAttribute('r')?.match(/^[A-Z]+/)?.[0];
+      let i=ref?[...ref].reduce((v,k)=>26*v+k.charCodeAt(0)-64,0)-1:row.length;
+      if(i>512)fail('工作表列数超过限制');
+      const type=c.getAttribute('t'),raw=c.querySelector('v')?.textContent||'';
+      if((!type||type==='n')&&/^\d{16,}$/.test(raw))fail('长 ID 必须以文本格式导出，以免精度丢失');
+      row[i]=type==='s'?strings[+raw]:type==='inlineStr'?c.querySelector('is')?.textContent:raw;
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+export function csv(text){
+  const first=text.split(/[\r\n]/,1)[0],sep=first.includes('\t')?'\t':first.includes(';')&&!first.includes(',')?';':',';
+  const rows=[];
+  let row=[],cell='',quote=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(quote){
+      if(c==='"'&&text[i+1]==='"'){cell+='"';i++}
+      else if(c==='"')quote=false;else cell+=c;
+    }else if(c==='"'&&!cell)quote=true;
+    else if(c===sep){row.push(cell);cell=''}
+    else if(c==='\n'||c==='\r'){
+      row.push(cell);rows.push(row);row=[];cell='';
+      if(c==='\r'&&text[i+1]==='\n')i++;
+    }else cell+=c;
+  }
+  if(quote)fail('CSV 引号未闭合');
+  if(cell||row.length)rows.push([...row,cell]);
+  return rows;
+}
+export async function readFile(file){
+  if(!file||file.size>12*1024*1024)fail('请选择 12 MB 以内的 XLSX、CSV 或 TSV 报表');
+  const buffer=await file.arrayBuffer();
+  if(/\.xlsx$/i.test(file.name))return workbook(buffer);
+  if(!/\.(csv|tsv|txt)$/i.test(file.name))fail('请另存为 XLSX 或 CSV 文件');
+  let s;
+  try{s=new TextDecoder('utf-8',{fatal:true}).decode(buffer)}catch{s=new TextDecoder('gb18030').decode(buffer)}
+  return csv(s);
+}
+const headers={
+  day:['日期','时间','数据日期','统计日期','报表日期','stat_time_day','date','day'],
+  account:['账户ID','账号ID','广告主ID','广告账户ID','本地推账户ID','advertiser_id','local_account_id','account'],
+  cost:['消耗','总消耗','花费','广告消耗','消耗金额','stat_cost','cost','spend'],
+  impressions:['展示','展示量','展示数','展示次数','展现量','曝光量','show_cnt','impressions'],
+  clicks:['点击','点击量','点击次数','点击数','click_cnt','clicks'],
+  conversions:['转化','转化数','转化次数','转化量','平台转化','convert_cnt','conversions'],
+  leads:['去重留资','留资数','去重线索数','leads'],
+  qualified:['有效项目','有效项目数','qualified'],
+  pending:['待核实','待回访','pending'],
+  quoted:['已报价','报价数','quoted'],
+  won:['已成交','成交数','won']
+};
+const ids={
+  plan:{objectId:['计划ID','广告ID','单元ID','推广ID','广告计划ID','广告单元ID','cdp_promotion_id','promotion_id','ad_id','对象ID','objectId'],
+    name:['计划名称','计划名','广告名称','广告单元名称','单元名称','推广名称','广告计划名称','cdp_promotion_name','promotion_name','对象名称','名称','name']},
+  material:{objectId:['素材ID','material_id','对象ID','objectId'],name:['素材名称','素材名','material_name','对象名称','名称','name']}
+};
+const trim=v=>String(v??'').trim();
+const canonical=v=>trim(v).replace(/[\s_\uFEFF]/g,'').replace(/[（(]元[）)]/g,'').toLowerCase();
+function dateCell(v) {
+  if(/^\d{5}(\.0+)?$/.test(v))return new Date((Number(v)-25569)*86400000).toISOString().slice(0,10);
+  const m=v.match(/^(20\d\d)[\-/.年]?(\d{1,2})[\-/.月]?(\d{1,2})日?(?:[ T]00:00:00)?$/);
+  return m?[m[1],m[2].padStart(2,'0'),m[3].padStart(2,'0')].join('-'):v;
+}
+export function parseRows(matrix,{platform,level,account,crmOnly}){
+  const aliases={...headers,...ids[level]};
+  const start=matrix.slice(0,15).findIndex(row=>row.some(c=>aliases.day.map(canonical).includes(canonical(c))));
+  if(start<0)fail('未找到日期列。请使用按天导出的报表');
+  const names=matrix[start].map(canonical);
+  const matched={};
+  for(const [field,options] of Object.entries(aliases)){
+    const index=options.map(canonical).map(v=>names.indexOf(v)).find(i=>i!==-1);
+    if(index!=null)matched[field]=index;
+  }
+  const crm=['leads','qualified','pending','quoted','won'];
+  const required=['day','objectId',...(!trim(account)?['account']:[]),...(crmOnly?[]:['cost','impressions','clicks','conversions'])];
+  if(crmOnly || crm.some(k=>matched[k]!=null&&k!=='leads'))required.push(...crm);
+  const missing=required.filter(k=>matched[k]==null);
+  if(missing.length)fail('缺少列 '+missing.map(k=>aliases[k][0]).join('、')+'，请核对报表层级或下载模板');
+  const output=[];
+  for(const row of matrix.slice(start+1)){
+    if(!row.some(c=>trim(c)))continue;
+    const read=f=>trim(row[matched[f]]);
+    if(/^(?:合计|总计|汇总|总计行)$/.test(read('day'))||/^(合计|总计|汇总)$/.test(read('objectId')))continue;
+    const r={day:dateCell(read('day')),account:read('account')||trim(account),platform,level,objectId:read('objectId'),name:read('name')};
+    if(account && r.account!==trim(account))fail('文件中的账户 ID 与填写值不一致');
+    for(const field of required.filter(k=>!['day','objectId','account'].includes(k)))r[field]=read(field).replace(/[,，¥￥\s]/g,'');
+    output.push(r);
+  }
+  if(!output.length || output.length>30000)fail('请导入 1 到 30000 行明细');
+  return output;
+}
+export function template(level,crmOnly){
+  const base=['日期','账户ID',level==='material'?'素材ID':'计划ID'];
+  const extra=crmOnly?[]:['名称','消耗(元)','展示量','点击量','平台转化'];
+  const head=[...base,...extra,'去重留资','有效项目','待核实','已报价','已成交'];
+  return [head];
+}
+export function download(name,rows){
+  const cell=v=>{
+    const value=String(v??'');
+    const safe=/^[\s]*[=+@\-\t\r]/.test(value)?"'"+value:value;
+    return '"'+safe.replaceAll('"','""')+'"';
+  };
+  const blob=new Blob(['\ufeff'+rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+}

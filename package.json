@@ -1,0 +1,13 @@
+{
+  "name": "adhub",
+  "version": "0.1.0",
+  "private": true,
+  "description": "巨量本地推与巨量营销复盘，向外部 AI 提供 MCP 查询与建议回传",
+  "type": "module",
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "start": "node server.mjs",
+    "mcp": "node mcp.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}
