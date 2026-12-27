@@ -81,8 +81,33 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+  desktop:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+      - run: npm install --no-save --no-package-lock --ignore-scripts @electron/packager@20.3.1 @resvg/resvg-js@2.6.2
+        shell: bash
+      - run: node scripts/desktop.mjs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: desktop-${{ matrix.runner }}
+          path: dist/AdHub-Desktop-*.zip
+          if-no-files-found: error
+          retention-days: 3
+
   release:
-    needs: verify
+    needs: [verify, desktop]
     if: github.repository == 'popowk/AdHub' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -95,7 +120,12 @@ jobs:
         with:
           name: lite
           path: dist
-      - name: Publish only the two tested files for a new main version
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: dist
+      - name: Publish verified Linux and desktop builds for a new main version
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -108,7 +138,8 @@ jobs:
           version=${BASH_REMATCH[1]}
           tag=v$version
           hot="AdHub-Lite-$version-hot.json"
-          test -s "$hot"
+          clients=("AdHub-Desktop-$version-darwin-arm64.zip" "AdHub-Desktop-$version-win32-x64.zip")
+          for f in "$hot" "${clients[@]}"; do test -s "$f"; done
           api=repos/$GH_REPO
           if [[ $(gh api "$api/commits/main" --jq .sha) != "$GITHUB_SHA" ]]; then
             echo "Main moved ahead, skipping superseded build."
@@ -121,9 +152,9 @@ jobs:
             fi
           else
             cat > notes.md <<'NOTES'
-          **已有工作台**　0.5.1 和 0.5.2 均可直接在「系统更新」检查并安装热更新。修复切换页面时侧栏滚动位置重置和图标闪动。网页修改密码不再限制字符数。请使用独立的随机密码。保存后所有设备需要重新登录，MCP 令牌与巨量授权保留。
+          **网页版**　已有 Lite 0.5.1 及以上版本可在「系统更新」安装热更新。在「数据来源」进入巨量官方 MCP 授权，勾选账户并粘贴官方连接配置。实际可同步的报表以平台开放工具和账户权限为准。
 
-          **连接投放平台**　在「数据来源 → 配置授权」查看本地推和巨量营销的权限、回调地址与接入步骤。也可按平台导入 CSV 或 XLSX。
+          **桌面助手**　Apple 芯片 Mac 选 darwin-arm64，Windows 64 位选 win32-x64。解压后启动 AdHub，填写自己的工作台网址。登录在官方窗口完成。导出报表后，先选择是否送到工作台，再核对预览并导入。客户端未做商业签名或苹果公证，受限设备可直接用网页导入。
 
           **宝塔一键安装**（Linux ARM64 和 x64 共用）
 
@@ -133,7 +164,7 @@ jobs:
 
           `hot.json` 供「系统更新」自动读取。0.5.0 及更早版本首次迁入 Lite 请提前停服并备份 `.env` 和完整 `data`，再使用完整包。详见[安装说明](https://github.com/popowk/AdHub#readme)。
           NOTES
-            gh release create "$tag" "$archive" "$hot" --draft --target "$GITHUB_SHA" --title "AdHub Lite $version" --notes-file notes.md
+            gh release create "$tag" "$archive" "$hot" "${clients[@]}" --draft --target "$GITHUB_SHA" --title "AdHub Lite $version" --notes-file notes.md
           fi
           # A new draft can take several seconds to show up in the releases list.
           # Retry the lookup only. Never recreate the draft or skip a digest check.
@@ -141,13 +172,13 @@ jobs:
             sleep "$delay"
             if gh api "$api/releases?per_page=100" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" \
               '.[] | select(.tag_name==$tag and .draft and .target_commitish==$sha
-                and (.assets|length)==2 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
+                and (.assets|length)==4 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
               break
             fi
           done
           test -s draft.json
-          jq -e '.assets | length==2' draft.json
-          for f in "$archive" "$hot"; do
+          jq -e '.assets | length==4' draft.json
+          for f in "$archive" "$hot" "${clients[@]}"; do
             hash=$(sha256sum "$f" | cut -d' ' -f1)
             jq -e --arg file "$f" --arg digest "sha256:$hash" \
               'any(.assets[]; .name==$file and .state=="uploaded" and .digest==$digest)' draft.json

@@ -386,6 +386,8 @@ export function openStore(filename=defaultDB, demo=true) {
       if(value===undefined)return db.prepare("DELETE FROM meta WHERE k='web-password' AND v=?").run(expected).changes===1;
       return db.prepare("UPDATE meta SET v=? WHERE k='web-password' AND v=?").run(value,expected).changes===1;
     },
+    readOceanMcp:()=>db.prepare("SELECT v FROM meta WHERE k='ocean-mcp'").get()?.v,
+    saveOceanMcp:value=>value?db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('ocean-mcp',?)").run(value):db.prepare("DELETE FROM meta WHERE k='ocean-mcp'").run(),
     readGrant:()=>db.prepare("SELECT v FROM meta WHERE k='oauth'").get()?.v,
     saveGrant:value=>value?db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('oauth',?)").run(value):db.prepare("DELETE FROM meta WHERE k='oauth'").run(),
     importRows:(rows,source,crmOnly=false)=>within(db,()=>{

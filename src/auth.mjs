@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
 import { check, pick, BadInput, platforms } from './domain.mjs';
 import { parseAPI } from './ocean.mjs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { oceanClient,parseConnection } from './ocean-mcp.mjs';
 
 const tokenURL='https://api.oceanengine.com/open_api/oauth2/';
 const maxAge=600000;
@@ -18,7 +20,7 @@ function unpack(key,text){
   cipher.setAuthTag(b.subarray(12,28));
   return JSON.parse(Buffer.concat([cipher.update(b.subarray(28)),cipher.final()]).toString('utf8'));
 }
-export function createAuth(store,{address,states=new Map(),env=process.env,request=fetch,clock=Date.now}){
+export function createAuth(store,{address,dbPath=':memory:',states=new Map(),env=process.env,request=fetch,clock=Date.now}){
   const app=env.ADHUB_OCEAN_APP_ID||'',secret=env.ADHUB_OCEAN_SECRET||'';
   const fixed={ad:env.ADHUB_AD_TOKEN,local:env.ADHUB_LOCAL_TOKEN};
   const redirect=address+'/oauth/ocean/callback';
@@ -31,8 +33,64 @@ export function createAuth(store,{address,states=new Map(),env=process.env,reque
   if(saved){
     try{grant=unpack(key,saved)}catch{problem='无法解锁原授权，请检查应用 ID 和密钥或重新授权'}
   }
+  // Use a separate per-installation key. Password changes and app-secret rotation
+  // must not turn a valid official connection into a new authorization prompt.
+  let record=null,connecting=false,mcpProblem='',memoryKey;
+  const upstream=store.readOceanMcp?.();
+  function vault(create){
+    if(dbPath===':memory:')return memoryKey??=randomBytes(32);
+    const path=dbPath+'.ocean-key';
+    if(create)try{writeFileSync(path,randomBytes(32),{flag:'wx',mode:0o600})}
+    catch(e){if(e.code!=='EEXIST')throw e}
+    const bytes=readFileSync(path);
+    check(bytes.length===32,'巨量 MCP 密钥文件异常');
+    return bytes;
+  }
+  if(upstream)try{
+    const saved=unpack(vault(false),upstream);
+    record={...saved,config:parseConnection(JSON.stringify(saved.config))};
+  }catch{mcpProblem='无法解锁巨量 MCP 配置，请恢复数据目录中的密钥文件或重新连接'}
+  const uses=k=>!!record?.platforms.includes(k)&&!fixed[k]&&secure;
+  const source=()=>({
+    stored:!!record||!!store.readOceanMcp?.(),problem:mcpProblem,connected:!!record,
+    platforms:record?.platforms??[],supports:record?.supports??{},checked:record?.checked,
+    ad:uses('ad'),local:uses('local')
+  });
+  async function changeSource(input,permitted=()=>true){
+    check(secure,'请从 HTTPS 工作台连接巨量 MCP');
+    check(!connecting,'正在验证巨量连接，请稍候');
+    check(permitted(),'会话已过期或有同步任务正在运行，请稍后重试');
+    if(input?.op==='disconnect'){
+      store.saveOceanMcp(null);record=null;mcpProblem='';return source();
+    }
+    check(input?.op==='connect'||input?.op==='test','请选择连接操作');
+    const testing=input.op==='test';
+    check(!testing||record,'尚未连接巨量 MCP');
+    const config=testing?record.config:parseConnection(input.config);
+    const selected=testing?record.platforms:input.platforms;
+    check(Array.isArray(selected)&&selected.length>=1&&selected.length<=2&&
+      selected.every(v=>platforms.includes(v)&&!fixed[v])&&new Set(selected).size===selected.length,
+      '请选择未配置固定令牌的平台');
+    connecting=true;
+    let client;
+    try{
+      client=await oceanClient(config,request);
+      const {supports}=client;
+      check(!selected.includes('ad')||supports.ad,'此连接没有巨量营销自定义报表工具，请核对官方授权');
+      check(!selected.includes('local')||supports.local,'此连接没有本地推报表工具，请用桌面助手导入或配置本地推开放平台授权');
+      check(permitted(),'会话已过期或有同步任务正在运行，请稍后重试');
+      const value={config,platforms:selected,supports,checked:new Date(clock()).toISOString()};
+      try{store.saveOceanMcp(pack(vault(true),value))}
+      catch{throw new BadInput('巨量配置保存失败，请核对数据目录权限和密钥文件')}
+      record=value;mcpProblem='';
+      return source();
+    }catch(e){
+      if(testing)mcpProblem=message(e);
+      throw e;
+    }finally{await client?.close();connecting=false}
+  }
   const active=()=>!!grant&&(grant.until>clock()||grant.refreshUntil>clock());
-  const canUse=k=>!!fixed[k]||active();
+  const canUse=k=>!!fixed[k]||uses(k)||active();
   const status=()=>({
     configured:enabled,secure,redirect,linked:!!grant,stored:!!grant||!!store.readGrant(),
     problem:grant&&!active()?'授权已过期，请重新授权':problem,
@@ -101,6 +159,7 @@ export function createAuth(store,{address,states=new Map(),env=process.env,reque
   async function token(platform){
     pick(platform,platforms,'平台');
     if(fixed[platform])return fixed[platform];
+    if(uses(platform))return oceanClient(record.config,request);
     try{await maintain()}catch(e){if(!grant||grant.until<=clock()+30000)throw e}
     check(grant&&grant.until>clock()+30000,problem||'请先完成巨量授权或设置平台凭证');
     return grant.access;
@@ -109,5 +168,5 @@ export function createAuth(store,{address,states=new Map(),env=process.env,reque
     check(!flight,'凭证正在刷新，请稍后重试');
     store.saveGrant(null);grant=null;problem='';nextAttempt=0;states.clear();
   }
-  return {begin,cookie,complete,token,unlink,status,canUse,maintain,busy:()=>!!flight};
+  return {begin,cookie,complete,token,unlink,status,canUse,maintain,source,changeSource,busy:()=>!!flight||connecting};
 }

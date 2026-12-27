@@ -4,6 +4,14 @@ const github=fixture();
 let failFirstHourlyPage=true;
 globalThis.fetch=async(url,options)=>{
   const u=new URL(url);
+  if(u.href==='https://open.oceanengine.com/fixture/mcp'){
+    const {id,method}=JSON.parse(options.body);
+    if(options.headers.authorization!=='Bearer private-upstream')return new Response(null,{status:403});
+    if(method==='notifications/initialized')return new Response(null,{status:202});
+    const result=method==='initialize'?{protocolVersion:'2025-06-18',capabilities:{tools:{}}}:
+      {tools:[{name:'oauth2_advertiser_get'},{name:'report_custom_get_v3'}]};
+    return Response.json({jsonrpc:'2.0',id,result});
+  }
   if(u.href==='https://api.oceanengine.com/open_api/oauth2/access_token/'){
     return Response.json({code:0,data:{access_token:'private-credential',refresh_token:'private-refresh',expires_in:86400,refresh_token_expires_in:864000,advertiser_ids:['123']}});
   }

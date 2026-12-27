@@ -1,0 +1,185 @@
+'use strict';
+const {app,BrowserWindow,Menu,Tray,ipcMain,session,dialog,nativeImage,shell}=require('electron');
+const {readFileSync,writeFileSync,mkdtempSync}=require('node:fs');
+const {open}=require('node:fs/promises');
+const {join,basename}=require('node:path');
+const {pathToFileURL}=require('node:url');
+const {createHash}=require('node:crypto');
+const {sites,workspace,report,official}=require('./guard.cjs');
+
+const smoke=process.argv.includes('--smoke-test');
+if(smoke)app.setPath('userData',mkdtempSync(join(app.getPath('temp'),'adhub-smoke-')));
+if(!app.requestSingleInstanceLock()){app.quit()}
+else{
+  app.setName('AdHub');
+  app.on('second-instance',()=>showHome());
+  app.on('activate',()=>showHome());
+  app.on('window-all-closed',()=>{});
+  app.whenReady().then(start).catch(()=>app.exit(1));
+}
+const local=pathToFileURL(join(__dirname,'home.html')).href;
+let home,tray,settings,config;
+const preview=new Map(),sessions=new Set(),windows=new Set();
+const prefs={nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,webviewTag:false};
+const platformName=k=>k==='local'?'巨量本地推':'巨量营销';
+const profileID=name=>createHash('sha256').update(name).digest('hex');
+function showHome(){
+  if(!home||home.isDestroyed())return;
+  if(home.isMinimized())home.restore();
+  home.show();home.focus();
+}
+function protect(s){
+  s.setPermissionCheckHandler(()=>false);
+  s.setPermissionRequestHandler((_w,_p,cb)=>cb(false));
+  s.setDevicePermissionHandler(()=>false);
+}
+function restrict(wc,allowed){
+  for(const event of ['will-navigate','will-redirect'])wc.on(event,e=>{
+    if(e.isMainFrame&&!allowed(e.url))e.preventDefault();
+  });
+  wc.on('will-attach-webview',e=>e.preventDefault());
+  wc.setWindowOpenHandler(()=>({action:'deny'}));
+}
+function launch(options,allowed,title){
+  const w=new BrowserWindow({title,width:1280,height:850,autoHideMenuBar:true,
+    webPreferences:{...prefs,...options}});
+  windows.add(w);
+  w.on('closed',()=>windows.delete(w));
+  w.on('page-title-updated',e=>e.preventDefault());
+  restrict(w.webContents,allowed);
+  w.webContents.on('did-fail-load',(_e,code,_desc,_url,main)=>{
+    if(main&&code!==-3&&!w.isDestroyed())dialog.showErrorBox('页面未打开','请检查网络和地址。也可在常用浏览器导出，再用助手选择已有报表。');
+  });
+  return w;
+}
+async function work(origin,profile,item){
+  const s=session.fromPartition('persist:hub-'+profileID(profile));
+  protect(s);
+  const allow=url=>{try{return new URL(url).origin===origin}catch{return false}};
+  const w=launch({session:s,...(item?{preload:join(__dirname,'report.cjs')}:{})},allow,'AdHub · '+profile);
+  // The official consent page must open in a real browser outside the preview bridge.
+  w.webContents.setWindowOpenHandler(({url})=>{
+    const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
+    if(url===grant)shell.openExternal(grant).catch(()=>dialog.showErrorBox('无法打开浏览器','请在浏览器中登录工作台，打开官方授权页面。'));
+    return {action:'deny'};
+  });
+  if(item){
+    const id=w.webContents.id;
+    const timer=setTimeout(()=>{
+      if(preview.delete(id)&&!w.isDestroyed())dialog.showMessageBox(w,{message:'预览已过期',detail:'请回到桌面助手，点击「选择已有报表」。'});
+    },10*60*1000);
+    preview.set(id,{origin,item});
+    w.on('closed',()=>{clearTimeout(timer);preview.delete(id)});
+  }
+  await w.loadURL(origin+'/#data').catch(()=>{});
+  return w;
+}
+// Never accept a filename, destination, or credential from a remote renderer.
+ipcMain.handle('report:claim',event=>{
+  const wc=event.sender,entry=preview.get(wc.id);
+  if(!entry||event.senderFrame!==wc.mainFrame||new URL(wc.getURL()).origin!==entry.origin)return null;
+  preview.delete(wc.id);
+  const {name,bytes,platform}=entry.item;
+  return {name,platform,data:bytes.toString('base64')};
+});
+async function offer(file,profile,platform,origin){
+  if(!origin)return dialog.showMessageBox({message:'报表已保存到电脑',detail:'在助手填写工作台地址，再点击「选择已有报表」。'});
+  const name=basename(file);
+  const {response}=await dialog.showMessageBox({type:'question',message:'在 AdHub 预览这份报表？',
+    detail:profile+(platform?' · '+platformName(platform):'')+'\n'+name+'\n\n目标工作台 '+origin+'\n仅此文件会交给该网站处理。核对预览后还需确认导入。',
+    buttons:['仅保留在电脑','送到工作台'],defaultId:0,cancelId:0,noLink:true});
+  if(response!==1)return;
+  let fd;
+  try{
+    const {lstat}=require('node:fs/promises');
+    const info=await lstat(file);
+    if(!info.isFile()||!report(name,info.size))throw Error();
+    fd=await open(file,'r');
+    const stat=await fd.stat();
+    if(stat.ino!==info.ino||stat.dev!==info.dev||!stat.isFile()||!report(name,stat.size))throw Error();
+    const bytes=Buffer.alloc(stat.size);
+    let offset=0;
+    while(offset<bytes.length){
+      const {bytesRead}=await fd.read(bytes,offset,bytes.length-offset,offset);
+      if(!bytesRead)throw Error();
+      offset+=bytesRead;
+    }
+    await fd.close();fd=null;
+    await work(origin,profile,{name,bytes,platform});
+  }catch{dialog.showErrorBox('无法预览','请检查文件是否完整。仅支持不超过 12 MB 的 CSV、TSV 或 XLSX 文件。')}
+  finally{await fd?.close()}
+}
+async function site(profile,platform,origin,url=sites[platform]){
+  const key='persist:'+platform+'-'+profileID(profile);
+  const s=session.fromPartition(key);
+  if(!sessions.has(s)){
+    sessions.add(s);protect(s);
+    s.on('will-download',(_event,item,source)=>{
+      if(!source||source.isDestroyed()||!official(source.getURL()))return;
+      const target=source.adhubTarget;
+      item.once('done',(_event,state)=>{
+        const file=item.getSavePath();
+        if(state==='completed'&&report(file,item.getReceivedBytes()))offer(file,profile,platform,target);
+      });
+    });
+  }
+  const w=launch({session:s},official,platformName(platform)+' · '+profile);
+  w.webContents.adhubTarget=origin;
+  w.webContents.setWindowOpenHandler(({url})=>{
+    if(official(url))site(profile,platform,origin,url);
+    return {action:'deny'};
+  });
+  await w.loadURL(url).catch(()=>{});
+}
+const trusted=e=>e.sender===home.webContents&&e.senderFrame===home.webContents.mainFrame&&e.senderFrame.url===local;
+async function start(){
+  config=join(app.getPath('userData'),'profiles.json');
+  settings={origin:'',profile:'默认',profiles:['默认']};
+  try{
+    const s=JSON.parse(readFileSync(config,'utf8'));
+    if(Array.isArray(s.profiles)&&s.profiles.every(x=>typeof x==='string')&&s.profiles.includes(s.profile))
+      settings={origin:workspace(s.origin),profile:s.profile,profiles:s.profiles};
+  }catch{}
+  home=new BrowserWindow({width:590,height:685,minWidth:485,minHeight:570,autoHideMenuBar:true,
+    webPreferences:{...prefs,preload:join(__dirname,'home.cjs')}});
+  protect(home.webContents.session);
+  restrict(home.webContents,url=>url===local);
+  let quitting=false;
+  app.on('before-quit',()=>{quitting=true});
+  home.on('close',e=>{if(!quitting){e.preventDefault();home.hide()}});
+  const icon=nativeImage.createFromPath(join(__dirname,'icon.png'));
+  if(icon.isEmpty())throw Error();
+  tray=new Tray(icon.resize({width:18,height:18}));
+  tray.setToolTip('AdHub 桌面助手');
+  tray.setContextMenu(Menu.buildFromTemplate([{label:'打开 AdHub 助手',click:showHome},{type:'separator'},{label:'退出',click:()=>app.quit()}]));
+  tray.on('click',showHome);
+  ipcMain.handle('home:read',e=>trusted(e)?{...settings,version:app.getVersion()}:null);
+  ipcMain.handle('home:run',async(e,op,value,profile)=>{
+    if(!trusted(e)||!['work','file','ad','local'].includes(op))return;
+    if(!profile||profile.length>40)return '请输入公司或团队名称。';
+    const origin=workspace(value);
+    if(!origin&&(value||op==='file'||op==='work'))return '请填写工作台 HTTPS 地址，只填写域名和端口。';
+    settings={origin,profile,profiles:[...new Set([profile,...settings.profiles])].slice(0,100)};
+    writeFileSync(config,JSON.stringify(settings),{mode:0o600});
+    if(op==='work')await work(origin,profile);
+    else if(op==='file'){
+      const result=await dialog.showOpenDialog(home,{properties:['openFile'],filters:[{name:'投放报表',extensions:['csv','tsv','xlsx']}]});
+      if(!result.canceled)await offer(result.filePaths[0],profile,'',origin);
+    }else await site(profile,op,origin);
+    return '';
+  });
+  await home.loadURL(local);
+  if(smoke){
+    const ready=await home.webContents.executeJavaScript("window.launcher.read().then(s=>s.version&&document.querySelectorAll('button').length===4)");
+    const profile='Smoke';
+    const s=session.fromPartition('persist:hub-'+profileID(profile));
+    s.protocol.handle('https',()=>new Response('<!doctype html><title>AdHub</title>',{headers:{'Content-Type':'text/html'}}));
+    const w=await work('https://preview.invalid',profile,{name:'test.csv',bytes:Buffer.from('ABC'),platform:'ad'});
+    const proof=await w.webContents.executeJavaScript(`(async()=>{
+      const file=await window.adhubDesktop.claim();
+      return file?.platform==='ad'&&file.name==='test.csv'&&atob(file.data)==='ABC'&&
+        await window.adhubDesktop.claim()===null&&typeof window.launcher==='undefined'&&typeof require==='undefined';
+    })()`);
+    app.exit(ready&&proof&&tray&&!tray.isDestroyed()?0:1);
+  }
+}
