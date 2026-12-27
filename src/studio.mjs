@@ -42,7 +42,7 @@ export function assess(spec,rows,today=dayNow()){
   return result('direction',outcome.leader.toUpperCase()+' 组单位成本较低。请同时核实结果数量、受众和同期其他调整。');
 }
 
-export function studioStore(db,{write,rules,records}){
+export function studioStore(db,{write,rules}){
   db.exec(`CREATE TABLE IF NOT EXISTS creatives (
     id INTEGER PRIMARY KEY,space TEXT NOT NULL,title TEXT NOT NULL,product TEXT NOT NULL,variant TEXT NOT NULL,
     script TEXT NOT NULL,share INTEGER NOT NULL,archived INTEGER NOT NULL DEFAULT 0,
@@ -142,12 +142,17 @@ export function studioStore(db,{write,rules,records}){
     db.prepare('DELETE FROM creative_media WHERE id=?').run(m.id);touchAsset(r.id);
     return m.file;
   }
+  // Restrict the daily facts scan to the requested page of creative bindings.
+  const pageRows=db.prepare(`SELECT f.day,f.platform,f.account,f.objectId,f.cents,f.impressions,f.clicks,f.conversions,
+      f.leads,f.qualified,f.pending,f.quoted,f.won
+    FROM json_each(?) t CROSS JOIN facts f
+    WHERE f.space=? AND f.level='material' AND f.platform=json_extract(t.value,'$[0]')
+      AND f.account=json_extract(t.value,'$[1]') AND f.objectId=json_extract(t.value,'$[2]')
+      AND f.day BETWEEN ? AND ?`);
   function library(q,web=false){
     const space=spaceOf(q.space);
     const all=listTargets(space);
     const query=resolveQuery({space,level:'material',start:q.start,end:q.end},all[0]?.lastDay);
-    const range=records(query,query.start,query.end);
-    const rowsBy=Map.groupBy(range,targetKey);
     const ideas=Map.groupBy(ideaLinks(space),r=>r.target);
     const links=Map.groupBy(all,r=>r.assetId);
     const files=web?new Map(db.prepare(`SELECT m.assetId,count(*) n,max(m.id) cover FROM creative_media m JOIN creatives c ON c.id=m.assetId
@@ -164,7 +169,10 @@ export function studioStore(db,{write,rules,records}){
     if(filter)list=list.filter(r=>[r.title,r.product,r.variant,...bindings(r).flatMap(t=>[t.name,t.key,t.tags.scene,t.tags.opening])]
       .some(s=>contains(s,filter)));
     const limit=limitOf(q.limit),offset=offsetOf(q.offset);
-    const items=list.slice(offset,offset+limit).map(r=>{
+    const page=list.slice(offset,offset+limit);
+    const selected=page.flatMap(bindings).map(t=>[t.platform,t.account,t.objectId]);
+    const rowsBy=Map.groupBy(pageRows.all(JSON.stringify(selected),space,query.start,query.end),targetKey);
+    const items=page.map(r=>{
       const targets=bindings(r),facts=targets.flatMap(t=>rowsBy.get(t.key)||[]);
       const bound=targets.flatMap(t=>ideas.get(t.key)||[]);
       const detail=q.id!=null;
@@ -223,8 +231,10 @@ export function studioStore(db,{write,rules,records}){
     const query=resolveQuery({space:row.space,level:'material',platform,account,start:spec.start,end:spec.end});
     const rows=rowsFor.all(row.space,platform,account,a,b,spec.start,spec.end);
     const result=assess(spec,rows);
-    const snapshot=digest([spec,rows,result.status,result.common]);
-    return {id:row.id,revision:row.revision,status:row.status,updated:row.updated,spec,query,snapshot,result};
+    // A new human decision invalidates pending analysis but leaves the evidence comparison unchanged.
+    const evidence=digest([spec,rows,result.status,result.common]);
+    const snapshot=digest([evidence,row.id,row.space,row.status,row.revision]);
+    return {id:row.id,revision:row.revision,status:row.status,updated:row.updated,spec,query,snapshot,result,evidence};
   }
   function writeStudy(v){
     const space=spaceOf(v.space),t=now();
@@ -259,7 +269,7 @@ export function studioStore(db,{write,rules,records}){
         check(v.snapshot===live.snapshot,'实验数据已变化，请重新核对后再结案');
         const decision=pick(v.decision,decisions,'结论');
         check(decision==='inconclusive'||live.result.status==='direction','数据或差异不足，只可记录暂不选用');
-        results.push({ts:t,decision,note:word(v.note,1000,'复盘结论'),snapshot:live.snapshot,result:live.result});
+        results.push({ts:t,decision,note:word(v.note,1000,'复盘结论'),snapshot:live.evidence,result:live.result});
       }else check(row.status==='closed','只有已结案的实验可以重新观察');
       db.prepare('UPDATE experiments SET status=?,results=?,updated=?,revision=revision+1 WHERE id=?')
         .run(op==='close'?'closed':'active',JSON.stringify(results),t,row.id);
@@ -273,10 +283,10 @@ export function studioStore(db,{write,rules,records}){
     const matches=filter?all.filter(r=>{const s=JSON.parse(r.spec);return [s.title,s.variable,s.hypothesis,s.a.name,s.b.name].some(txt=>contains(txt,filter))}):all;
     const suggestions=Map.groupBy(ideaLinks(space),item=>item.experimentId);
     const items=matches.slice(offset,offset+limit).map(row=>{
-      const current=studyResult(row),results=JSON.parse(row.results);
+      const {evidence,...current}=studyResult(row),results=JSON.parse(row.results);
       const last=results.at(-1);
       if(last){
-        current.lastDecision={ts:last.ts,decision:last.decision,changed:current.snapshot!==last.snapshot};
+        current.lastDecision={ts:last.ts,decision:last.decision,changed:evidence!==last.snapshot};
         if(q.id!=null)current.lastDecision.result=last.result;
         if(web&&q.id!=null)current.history=results;
       }
@@ -311,6 +321,13 @@ export function studioStore(db,{write,rules,records}){
       if(!/^80[0-5][01]$/.test(r.objectId)||r.assetId||!r.name)continue;
       saveAsset({space:'demo',title:r.name,product:products[i],variant:j?'B · 实拍版':'A · 问题版',
         script:hooks[i][j],share:true,targets:[r.key]});
+    }
+    const localA=targets.find(t=>t.objectId==='8000'),localB=targets.find(t=>t.objectId==='8001');
+    if(localA&&localB){
+      const local=writeStudy({space:'demo',op:'save',title:'站房改造 · 问题与现场实拍',variable:'开场形式',
+        hypothesis:'保持投放地域一致，观察采样口实拍能否带来更多明确的改造需求。',a:localA.key,b:localB.key,
+        start:shift(localA.lastDay,-6),end:localA.lastDay,goal:'projectCost',margin:10});
+      writeStudy({...local,space:'demo',op:'start'});
     }
     const a=targets.find(t=>t.objectId==='8010'),b=targets.find(t=>t.objectId==='8011');
     if(!a||!b)return;

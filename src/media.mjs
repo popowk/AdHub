@@ -27,7 +27,12 @@ export async function upload(studio,dbPath,req,q){
   check(size>0,'原片为空');
   const revision=num(q.revision,'档案版本'),asset=studio.readAsset(q.space,q.id);
   check(asset.revision===revision,'档案已变化，请重新打开');
-  const name=word(q.name,200,'原片文件名');
+  let filename=q.name;
+  if(req.headers['x-adhub-filename']){
+    try{filename=decodeURIComponent(req.headers['x-adhub-filename'])}
+    catch{throw new BadInput('文件名编码无效')}
+  }
+  const name=word(filename,200,'原片文件名');
   check(!/[\\/\r\n]/.test(name)&&/\.(mp4|mov|webm)$/i.test(name),'请选择 MP4、MOV 或 WebM 原片');
   await mkdir(folder(dbPath),{recursive:true,mode:0o700});
   const file=randomUUID(),path=pathFor(dbPath,file);

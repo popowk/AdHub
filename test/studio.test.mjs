@@ -125,7 +125,9 @@ test('draft, experiment, advice, decision and recalculation keep immutable evide
   const close={...active,op:'close',snapshot:status().snapshot,note:'内部结论',decision:'b'};
   db.importRows([row({cost:400})]);
   assert.throws(()=>write(close),/数据已变化/);
+  const beforeDecision=args();
   const closed=write({...close,snapshot:status().snapshot});
+  assert.throws(()=>db.submit(beforeDecision),/实验快照/);
   assert.equal(mcp().lastDecision.changed,false);
   db.importRows([row({cost:100,pending:1})]);
   assert.equal(status().history[0].note,close.note);

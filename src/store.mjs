@@ -62,7 +62,7 @@ export function openStore(filename=defaultDB, demo=true) {
     ) STRICT;
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT;`);
   const jobs=jobStore(db);
-  const studio=studioStore(db,{write:fn=>within(db,fn),rules,records});
+  const studio=studioStore(db,{write:fn=>within(db,fn),rules});
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
     ON CONFLICT DO UPDATE SET name=excluded.name,cents=excluded.cents,impressions=excluded.impressions,
     clicks=excluded.clicks,conversions=excluded.conversions,leads=COALESCE(excluded.leads,facts.leads),

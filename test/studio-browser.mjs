@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 export async function checkStudio({page,origin,tool,click,byAction,heading,width}){
   const act=a=>byAction('st-'+a).click();
   const screen=async name=>{
+    await page.waitForSelector('#notice',{state:'hidden'});
     await page.screenshot({path:name+'.png',fullPage:true});
     const preview=await page.screenshot({type:'jpeg',quality:76});
     for(const line of preview.toString('base64').match(/.{1,4000}/g))console.log('IMAGE '+name+' '+line);
@@ -45,7 +46,7 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
     recorder.stop();await finished;stream.getTracks().forEach(t=>t.stop());
     return Array.from(new Uint8Array(await new Blob(frames).arrayBuffer()));
   }));
-  await page.setInputFiles('#st-video',{name:'demo.webm',mimeType:'video/webm',buffer:video});
+  await page.setInputFiles('#st-video',{name:'样片 01.webm',mimeType:'video/webm',buffer:video});
   await page.waitForSelector('#st-player video');
   await page.waitForFunction(()=>document.querySelector('#st-player video')?.videoWidth===160);
   const path=await page.getAttribute('#st-player video','src');
@@ -55,7 +56,7 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
   assert.deepEqual(await response.body(),video.subarray(0,16));
   assert.equal((await page.request.get(origin+path.replace('space=demo','space=live'))).status(),400);
   assert.equal((await page.request.get(origin+path,{headers:{Range:'bytes=999999999-'}})).status(),416);
-  assert(!JSON.stringify(await getAsset()).includes('demo.webm'));
+  assert(!JSON.stringify(await getAsset()).includes('样片 01.webm'));
   await act('delete-video');await act('confirm-delete-video');
   await page.waitForSelector('dialog [data-act=st-archive]');
   assert.equal((await page.request.get(origin+path)).status(),400);
@@ -64,7 +65,10 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
   console.log('Passed: creative library, privacy, upload and playback, byte ranges, media isolation and removal');
 
   await click('.side a[href="#experiments"]');await heading('投放实验');await width();
-  await page.waitForSelector('.st-study');await screen('experiments');
+  await page.waitForSelector('.st-study');
+  await page.locator('.st-study').filter({hasText:'A 组成本较低'}).waitFor();
+  await page.locator('.st-study').filter({hasText:'待回访'}).waitFor();
+  await screen('experiments');
   await act('new-study');
   await page.fill('#st-title','测试对照组');await page.fill('#st-variable','前 3 秒');
   await page.fill('#st-hypothesis','测试其他条件不变时的有效项目成本');

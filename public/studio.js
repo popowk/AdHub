@@ -22,7 +22,9 @@ const startStudy=(key,idea='')=>action('new-study','新建实验','Waypoints',`d
 const rowLabel=t=>[channels[t.platform],t.account,t.name,t.objectId].join(' · ');
 const stamp=item=>badge(item.status==='closed'?'good':item.status,studyTabs[item.status]);
 const pair=(t,k)=>fmt(k,t.rowCount?t[k]:null);
-const delta=r=>r.improvement==null?'':`B 比 A ${r.improvement>0?'低':r.improvement<0?'高':'相差'} ${number(Math.abs(r.improvement))}%`;
+const lowerCost=r=>r.leader?`${r.leader.toUpperCase()} 组成本较低`:stages[r.status];
+const difference=r=>r.improvement==null?'':r.improvement===0?'成本相同':
+  `B 相对 A ${r.improvement>0?'降低':'上升'} ${number(Math.abs(r.improvement))}%`;
 const costs=(r,k)=>`<div class="st-costs">${['a','b'].map(side=>{
   const m=r[side],max=Math.max(r.a.value||0,r.b.value||0);
   return `<div class="st-bar ${side}"><b>${side.toUpperCase()}</b><span><i style="width:${max?100*m.value/max:0}%"></i></span><strong>${pair(m,k)}</strong></div>`;
@@ -77,8 +79,8 @@ export function studio({info,state,work,v,api,heading,dialog,modal,field,selectF
       <small>${s.start} 至 ${s.end}　${icon('ChevronRight')}</small></span>
       <span class="st-pair"><span class="st-arms">${['a','b'].map(k=>`<span><b class="st-letter ${k}">${k.toUpperCase()}</b>${e(s[k].name)}</span>`).join('')}</span>
       <span>${costs(r,s.goal)}</span></span>
-      <span class="between wrap">${platform(o.query.platform)}<small>${goals[s.goal]} · 共同日期 ${r.common.length}/${r.days} 天</small>
-      <span class="grow"></span>${o.status==='closed'?badge(last.changed?'medium':'good',outcomes[last.decision]+(last.changed?' · 数据有变化':'')):o.status==='active'?badge(r.leader?'good':'medium',r.leader?delta(r):stages[r.status]):badge('','未开始')}</span>
+      <span class="between wrap">${platform(o.query.platform)}<small>${goals[s.goal]} · 共同日期 ${r.common.length}/${r.days} 天${r.improvement==null?'':' · '+difference(r)}</small>
+      <span class="grow"></span>${o.status==='closed'?badge(last.changed?'medium':'good',outcomes[last.decision]+(last.changed?' · 数据有变化':'')):o.status==='active'?badge(r.leader?'good':'medium',lowerCost(r)):badge('','未开始')}</span>
     </button>`;
   }
   function page(){
@@ -161,7 +163,8 @@ export function studio({info,state,work,v,api,heading,dialog,modal,field,selectF
         edit.forEach(b=>b.disabled=true);
         try{
           await new Promise((resolve,reject)=>{
-            xhr.open('POST','/api/studio/video?'+url({space,id,revision:t.revision,name:f.name}));
+            xhr.open('POST','/api/studio/video?'+url({space,id,revision:t.revision}));
+            xhr.setRequestHeader('X-AdHub-Filename',encodeURIComponent(f.name));
             xhr.responseType='json';
             xhr.upload.onprogress=ev=>{if(ev.lengthComputable)slot.textContent='上传中 '+Math.round(ev.loaded/ev.total*100)+'%'};
             xhr.onerror=()=>reject(Error('上传失败，请检查网络和服务端大小限制'));
@@ -214,8 +217,8 @@ export function studio({info,state,work,v,api,heading,dialog,modal,field,selectF
   }
   function compareResults(r,goal){
     const keys=['cost','impressions','clicks','ctr','conversions','cpa','leads','qualified','projectCost','pending','quoted','won'];
-    return `<div class="st-summary"><div class="between wrap"><h3>${goals[goal]}</h3>${badge(r.leader?'good':'medium',delta(r)||stages[r.status])}</div>
-      ${costs(r,goal)}<p>${e(r.reason)}</p><small>共同日期 ${r.common.length}/${r.days} 天　A 组 ${r.coverage.a} 天　B 组 ${r.coverage.b} 天</small></div>
+    return `<div class="st-summary"><div class="between wrap"><h3>${goals[goal]}</h3>${badge(r.leader?'good':'medium',lowerCost(r))}</div>
+      ${costs(r,goal)}<p>${difference(r)?difference(r)+'。':''}${e(r.reason)}</p><small>共同日期 ${r.common.length}/${r.days} 天　A 组 ${r.coverage.a} 天　B 组 ${r.coverage.b} 天</small></div>
       <div class="scroll"><table><thead><tr><th>指标</th><th>A · 对照</th><th>B · 测试</th></tr></thead>
       <tbody>${keys.map(k=>`<tr class="${k===goal?'st-focus':''}"><td>${metrics[k]}</td>${[r.a,r.b].map(t=>`<td>${pair(t,k)}${k==='projectCost'&&t.projectCost!=null&&t.provisional?' *':''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
