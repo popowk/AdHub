@@ -1,9 +1,10 @@
+import { analyze, defaults, policy, evaluate, scoringGoal } from './insights.mjs';
 import { jobStore } from './automation.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
-import { check, pick, word, num, normalize, rowKey, digest, resolveQuery, span, shift,
+import { check, pick, word, num, normalize, rowKey, digest, targetKey, ident, platforms, resolveQuery, span, shift,
   summarize, priorities, statuses, BadInput } from './domain.mjs';
 import { seedDemo } from './demo.mjs';
 
@@ -50,6 +51,14 @@ export function openStore(filename=defaultDB, demo=true) {
       payload TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'new',history TEXT NOT NULL DEFAULT '[]'
     ) STRICT;
     CREATE INDEX IF NOT EXISTS ideas_space ON ideas(space,id DESC);
+    CREATE INDEX IF NOT EXISTS facts_object ON facts(space,level,platform,account,objectId,day);
+    CREATE TABLE IF NOT EXISTS material_labels(
+      space TEXT NOT NULL,platform TEXT NOT NULL,account TEXT NOT NULL,objectId TEXT NOT NULL,
+      scene TEXT NOT NULL,opening TEXT NOT NULL,PRIMARY KEY(space,platform,account,objectId)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS resolved_alerts(
+      space TEXT NOT NULL,id TEXT NOT NULL,ts TEXT NOT NULL,PRIMARY KEY(space,id)
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT;`);
   const jobs=jobStore(db);
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
@@ -62,10 +71,29 @@ export function openStore(filename=defaultDB, demo=true) {
   const catalogStmt=db.prepare(`SELECT level,platform,account,MIN(day) start,MAX(day) end,COUNT(*) records,
     COUNT(leads) crmRows FROM facts WHERE space=? GROUP BY level,platform,account ORDER BY end DESC,level DESC,platform`);
   function catalog(space='live'){return catalogStmt.all(spaceOf(space))}
+  function rules(space){
+    const row=db.prepare('SELECT v FROM meta WHERE k=?').get('policy:'+spaceOf(space));
+    return row?policy(JSON.parse(row.v)):defaults;
+  }
+  function saveRules({space,values}){
+    const params=policy(values);
+    db.prepare('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)').run('policy:'+spaceOf(space),JSON.stringify(params));
+    return params;
+  }
+  function setTags(q,imported=false){
+    const args=[spaceOf(q.space),pick(q.platform,platforms,'平台'),ident(q.account),ident(q.objectId)];
+    if(!imported)check(db.prepare("SELECT 1 FROM facts WHERE level='material' AND space=? AND platform=? AND account=? AND objectId=?").get(...args),'找不到素材');
+    const previous=db.prepare('SELECT scene,opening FROM material_labels WHERE space=? AND platform=? AND account=? AND objectId=?').get(...args);
+    const input=k=>imported&&!q[k]?previous?.[k]||'':q[k]?word(q[k],32,'素材标签'):'';
+    const scene=input('scene'),opening=input('opening');
+    if(!scene&&!opening)db.prepare('DELETE FROM material_labels WHERE space=? AND platform=? AND account=? AND objectId=?').run(...args);
+    else db.prepare('INSERT OR REPLACE INTO material_labels(space,platform,account,objectId,scene,opening) VALUES(?,?,?,?,?,?)').run(...args,scene,opening);
+    return {scene,opening};
+  }
   function ingest(rows,source='CSV',space='live',crmOnly=false) {
     spaceOf(space);
     check(Array.isArray(rows)&&rows.length>0&&rows.length<=30000,'单次导入 1 到 30000 行');
-    const seen=new Set();
+    const seen=new Set(),tagged=new Map();
     let start='9999',end='',updated=0;
     for(const [i,r] of rows.entries()){
       try {
@@ -73,6 +101,15 @@ export function openStore(filename=defaultDB, demo=true) {
         const n=normalize(r,crmOnly),k=rowKey(n);
         check(!seen.has(k),'同一天、平台、账户、层级和对象 ID 重复，请先合并明细');
         seen.add(k);
+        if(n.level==='material'&&!crmOnly&&(r.scene||r.opening)){
+          const prev=tagged.get(targetKey(n))||{};
+          for(const field of ['scene','opening'])if(r[field]){
+            const label=word(r[field],32,'素材标签');
+            check(!prev[field]||prev[field]===label,'同一素材的标签不一致，请核对应用场景和开场形式');
+            prev[field]=label;
+          }
+          tagged.set(targetKey(n),prev);
+        }
         start=n.day<start?n.day:start;end=n.day>end?n.day:end;
         const ids=[space,n.day,n.platform,n.level,n.account,n.objectId];
         const existing=find.get(...ids);
@@ -86,20 +123,60 @@ export function openStore(filename=defaultDB, demo=true) {
         throw e;
       }
     }
+    for(const [key,labels] of tagged){
+      const [platform,account,objectId]=key.split('/');
+      setTags({space,platform,account,objectId,...labels},true);
+    }
     db.prepare('INSERT INTO batches(space,ts,source,records,updated,start,end) VALUES(?,?,?,?,?,?,?)')
       .run(space,now(),source,rows.length,updated,start,end);
     return {records:rows.length,updated,created:rows.length-updated,start,end};
   }
-  function review(q={}) {
-    const space=spaceOf(q.space);
-    const last=catalog(space).find(c=>c.level===(q.level??'plan') && (!q.platform||q.platform==='all'||q.platform===c.platform) && (!q.account||q.account===c.account));
-    const query=resolveQuery(q,last?.end),{level,start,end,platform,account,objectId}=query;
-    const where=['space=?','level=?','day BETWEEN ? AND ?'],args=[space,level,shift(start,-span(start,end)),end];
+  function records(query,start,end){
+    const {space,level,platform,account,objectId}=query;
+    const where=['space=?','level=?','day BETWEEN ? AND ?'],args=[space,level,start,end];
     for(const [f,v] of Object.entries({platform,account,objectId})) if(v && (f!=='platform'||v!=='all')){
       where.push(f+'=?');args.push(v);
     }
-    const data=db.prepare('SELECT '+fields+' FROM facts WHERE '+where.join(' AND ')+' ORDER BY day,platform,account,objectId').all(...args);
-    return summarize(query,data);
+    return db.prepare('SELECT '+fields+' FROM facts WHERE '+where.join(' AND ')+' ORDER BY day,platform,account,objectId').all(...args);
+  }
+  function review(q={},includeInsights=false) {
+    const space=spaceOf(q.space);
+    const last=catalog(space).find(c=>c.level===(q.level??'plan') && (!q.platform||q.platform==='all'||q.platform===c.platform) && (!q.account||q.account===c.account));
+    const query=resolveQuery(q,last?.end),{level,start,end}=query;
+    const rows=records(query,shift(start,-span(start,end)),end);
+    const view=summarize(query,rows);
+    if(level==='material'){
+      const tags=new Map(db.prepare('SELECT * FROM material_labels WHERE space=? ORDER BY platform,account,objectId').all(space)
+        .map(o=>[targetKey(o),{scene:o.scene,opening:o.opening}]));
+      const linked=[];
+      for(const item of view.objects)if(tags.has(item.key)){
+        item.tags=tags.get(item.key);
+        linked.push([item.key,item.tags]);
+      }
+      if(linked.length)view.snapshot=digest([view.snapshot,linked]);
+    }
+    if(includeInsights){
+      const cleared=new Map(db.prepare('SELECT id,ts FROM resolved_alerts WHERE space=?').all(space).map(v=>[v.id,v.ts]));
+      view.insights=analyze(view,rows,rules(space),cleared);
+    }
+    return view;
+  }
+  function resolveAlert({query,id,resolved}){
+    check(query?.space&&query.level&&query.start&&query.end&&typeof resolved==='boolean','缺少预警范围或状态');
+    const {alerts}=review(query,true).insights;
+    check(alerts.some(v=>v.id===id),'预警信息已变化，请刷新');
+    if(resolved)db.prepare('INSERT OR REPLACE INTO resolved_alerts(space,id,ts) VALUES(?,?,?)').run(query.space,id,now());
+    else db.prepare('DELETE FROM resolved_alerts WHERE space=? AND id=?').run(query.space,id);
+    return {resolved};
+  }
+  function withEffect(r){
+    const idea=readIdea(r);
+    if(idea.observationQuery){
+      const q=idea.observationQuery;
+      const data=records(q,shift(q.start,-idea.days-1),q.end);
+      idea.effect=evaluate(idea,data);
+    }
+    return idea;
   }
   function propose(input) {
     const {query,snapshot,suggestions}=input;
@@ -119,6 +196,7 @@ export function openStore(filename=defaultDB, demo=true) {
         evidence:word(s.evidence,1200,'数据依据'),action:word(s.action,1000,'调整动作'),
         verify:word(s.verify,800,'验证方法'),days:num(s.days??7,'复盘天数',90),
         baseline:t??view.totals};
+      if(s.goal!=null)payload.goal=scoringGoal(s.goal,payload.baseline);
       check(payload.days>0,'复盘天数不能为 0');
       const h=digest(payload);
       const res=add.run(view.query.space,now(),h,JSON.stringify(payload));
@@ -132,15 +210,21 @@ export function openStore(filename=defaultDB, demo=true) {
     const filter=' FROM ideas WHERE space=?'+(status?' AND status=?':'');
     const data=db.prepare('SELECT id,ts,status,payload,history'+filter+' ORDER BY id DESC LIMIT ? OFFSET ?')
       .all(...args,num(limit,'数量',200),num(offset,'偏移',1e7));
-    return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items:data.map(readIdea)};
+    return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items:data.map(withEffect)};
   }
-  function decide({id,space,status,note,expected}) {
-    const row=db.prepare('SELECT status,history FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
+  function decide({id,space,status,note,expected,goal}) {
+    const row=db.prepare('SELECT status,history,payload FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
     check(row,'找不到该建议');check(row.status===expected,'建议状态已变化，请刷新');
     pick(status,statuses,'状态');
     check({new:['accepted','dismissed'],accepted:['applied','new','dismissed'],dismissed:['new'],applied:['accepted']}[row.status].includes(status),'不支持此状态切换');
     const history=JSON.parse(row.history);
-    history.push({ts:now(),status,note:note?word(note,500,'操作记录'):''});
+    const event={ts:now(),status,note:note?word(note,500,'操作记录'):''};
+    if(status==='applied'){
+      const item=JSON.parse(row.payload);
+      event.goal=scoringGoal(goal??item.goal,item.baseline);
+      event.minimum=event.goal==='projectCost'?rules(space).minProjects:rules(space).minConversions;
+    }
+    history.push(event);
     db.prepare('UPDATE ideas SET status=?,history=? WHERE id=?').run(status,JSON.stringify(history),id);
     return {id,status};
   }
@@ -152,8 +236,38 @@ export function openStore(filename=defaultDB, demo=true) {
       }
     });
   }
+  // A historical, explicitly simulated observation keeps demo scores separate from live decisions.
+  if(demo&&!db.prepare("SELECT 1 FROM meta WHERE k='demo-observation'").get()){
+    within(db,()=>{
+      if(db.prepare("SELECT 1 FROM meta WHERE k='demo-observation'").get())return;
+      for(const o of db.prepare("SELECT DISTINCT platform,account,objectId FROM facts WHERE space='demo' AND level='material'").all()){
+        const scene=['站房改造','工程商获客','车牌识别','充电车位','电梯安全','渠道合作'][Number(o.objectId[2])];
+        if(scene)db.prepare('INSERT OR IGNORE INTO material_labels VALUES(?,?,?,?,?,?)')
+          .run('demo',o.platform,o.account,o.objectId,scene,o.objectId.endsWith('0')?'问题切入':'实拍演示');
+      }
+      const end=catalog('demo').find(c=>c.platform==='ad'&&c.level==='plan')?.end;
+      if(end){
+        const day=shift(end,-11);
+        const sample=review({space:'demo',level:'plan',platform:'ad',account:'8002',objectId:'101',start:shift(day,-7),end:shift(day,-1)});
+        if(sample.objects.length){
+          const [{id}]=propose({...sample,source:'AdHub · 模拟',suggestions:[{
+            title:'测试工程商报价开场',priority:'medium',target:sample.objects[0].key,goal:'projectCost',days:7,
+            evidence:'示例数据，用来演示已执行建议的前后变化。',action:'用安装现场替换开场画面，保持人群和预算一致。',
+            verify:'对比执行前后各 7 天的有效项目成本和项目数。'
+          }]});
+          const history=[{ts:day+'T01:00:00Z',status:'accepted',note:'模拟采纳'},
+            {ts:day+'T02:00:00Z',status:'applied',note:'模拟执行',goal:'projectCost',minimum:3}];
+          db.prepare("UPDATE ideas SET ts=?,status='applied',history=? WHERE id=? AND space='demo'")
+            .run(day+'T00:10:00Z',JSON.stringify(history),id);
+        }
+      }
+      db.exec("INSERT INTO meta VALUES ('demo-observation','1')");
+    });
+  }
   return {
-    catalog,review,list,jobs,
+    catalog,review,list,jobs,saveRules,
+    resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
+    setTags:arg=>within(db,()=>setTags(arg)),
     readGrant:()=>db.prepare("SELECT v FROM meta WHERE k='oauth'").get()?.v,
     saveGrant:value=>value?db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('oauth',?)").run(value):db.prepare("DELETE FROM meta WHERE k='oauth'").run(),
     importRows:(rows,source,crmOnly=false)=>within(db,()=>ingest(rows,source,'live',crmOnly)),

@@ -110,7 +110,7 @@ const headers={
 const ids={
   plan:{objectId:['计划ID','广告ID','单元ID','推广ID','广告计划ID','广告单元ID','cdp_promotion_id','promotion_id','ad_id','对象ID','objectId'],
     name:['计划名称','计划名','广告名称','广告单元名称','单元名称','推广名称','广告计划名称','cdp_promotion_name','promotion_name','对象名称','名称','name']},
-  material:{objectId:['素材ID','material_id','对象ID','objectId'],name:['素材名称','素材名','material_name','对象名称','名称','name']}
+  material:{scene:['应用场景','场景标签','scene'],opening:['开场形式','开场标签','opening'],objectId:['素材ID','material_id','对象ID','objectId'],name:['素材名称','素材名','material_name','对象名称','名称','name']}
 };
 const trim=v=>String(v??'').trim();
 const canonical=v=>trim(v).replace(/[\s_\uFEFF]/g,'').replace(/[（(]元[）)]/g,'').toLowerCase();
@@ -142,6 +142,7 @@ export function parseRows(matrix,{platform,level,account,crmOnly}){
     const r={day:dateCell(read('day')),account:read('account')||trim(account),platform,level,objectId:read('objectId'),name:read('name')};
     if(account && r.account!==trim(account))fail('文件中的账户 ID 与填写值不一致');
     for(const field of required.filter(k=>!['day','objectId','account'].includes(k)))r[field]=read(field).replace(/[,，¥￥\s]/g,'');
+    if(level==='material'&&!crmOnly)for(const k of ['scene','opening'])if(read(k))r[k]=read(k);
     output.push(r);
   }
   if(!output.length || output.length>30000)fail('请导入 1 到 30000 行明细');
@@ -150,6 +151,7 @@ export function parseRows(matrix,{platform,level,account,crmOnly}){
 export function template(level,crmOnly){
   const base=['日期','账户ID',level==='material'?'素材ID':'计划ID'];
   const extra=crmOnly?[]:['名称','消耗(元)','展示量','点击量','平台转化'];
+  if(level==='material'&&!crmOnly)extra.push('应用场景','开场形式');
   const head=[...base,...extra,'去重留资','有效项目','待核实','已报价','已成交'];
   return [head];
 }

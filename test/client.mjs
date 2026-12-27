@@ -16,7 +16,7 @@ export async function checkClients(db,origin,token){
     }));
     for(const c of [local,remote]){
       const {tools}=await c.listTools();
-      assert.deepEqual(tools.map(x=>x.name).sort(),['get_catalog','get_review','list_review_tasks','list_suggestions','submit_suggestions']);
+      assert.deepEqual(tools.map(x=>x.name).sort(),['get_catalog','get_insights','get_review','list_review_tasks','list_suggestions','submit_suggestions']);
     }
     const read=async(c,name,args={})=>{
       const response=await c.callTool({name,arguments:args});
@@ -29,6 +29,10 @@ export async function checkClients(db,origin,token){
     const {query,snapshot,objects}=await read(local,'get_review',{level:'material'});
     assert.equal(objects[0].objectId,'9007199254740993');
     assert.equal(objects[0].qualified,3);
+    const signals=await read(remote,'get_insights',{section:'materials'});
+    assert.equal(signals.items[0].objectId,objects[0].objectId);
+    assert.equal(signals.snapshot,snapshot);
+    assert.deepEqual(await read(local,'get_insights',{section:'materials'}),signals);
     const params={source:'MCP SDK',query,snapshot,suggestions:[{
       target:objects[0].key,priority:'medium',title:'回访已齐，继续观察',
       evidence:'样本只有 3 条。',action:'继续收集样本。',verify:'复查有效项目成本。',days:3

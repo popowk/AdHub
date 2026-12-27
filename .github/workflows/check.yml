@@ -33,5 +33,7 @@ jobs:
           path: |
             desktop.png
             mobile.png
+            comparison.png
+            materials.png
           if-no-files-found: ignore
           retention-days: 3

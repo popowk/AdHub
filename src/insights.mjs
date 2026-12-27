@@ -1,0 +1,182 @@
+import { aggregate, check, dayNow, digest, num, pick, platforms, ratio, shift, span, targetKey } from './domain.mjs';
+
+// These are adjustable operating thresholds, not statistical confidence levels.
+export const defaults=Object.freeze({minSpend:200,minImpressions:1000,minConversions:5,minLeads:5,
+  minProjects:3,changePct:25,pendingPct:30});
+export function policy(input){
+  check(input&&typeof input==='object','缺少预警参数');
+  const out={};
+  for(const k of Object.keys(defaults)){
+    out[k]=num(input[k],'规则参数',k.endsWith('Pct')?100:100000000);
+    check(out[k]>0,'规则参数须为正整数');
+  }
+  return out;
+}
+const yuan=v=>'¥'+v.toFixed(2);
+const delta=(a,b)=>a!=null&&b>0?Math.round((a/b-1)*1000)/10:null;
+const signed=v=>(v>0?'+':'')+v+'%';
+const present=r=>r.crmComplete&&!r.pending;
+const rate=(x,y)=>x!=null&&y>0?(x/y-1)*100:null;
+const threshold=(v,min)=>v!=null&&v>=min-1e-9;
+const accountKey=o=>o.platform+'/'+o.account;
+
+function signals(view,r,p,hasCRM,until){
+  const results=[],q=view.query,b=r.previous;
+  function add(code,priority,title,evidence,action,metric,now,before=null){
+    const id=digest([q.space,q.level,q.start,q.end,r.key,code,p,now,before,evidence]);
+    results.push({id,code,priority,title,evidence,action,metric,current:now,prior:before,
+      target:r.key,name:r.name,platform:r.platform,account:r.account,objectId:r.objectId,cost:r.cost});
+  }
+  const days=span(q.start,q.end),closed=q.end<until,whole=closed&&r.days===days&&b.days===days;
+  if(r.cost>=p.minSpend&&closed&&!r.conversions){
+    add('unconverted','high','有消耗，无转化',`已记录 ${r.days} 天，消耗 ${yuan(r.cost)}，平台转化为 0。`,
+      '先核对转化回传、表单链路和归因延迟，确认数据后再判断是否调整。','conversions',0);
+  }
+  if(whole&&r.cost>=p.minSpend&&b.cost>0){
+    const enough=Math.min(r.conversions,b.conversions)>=p.minConversions;
+    if(enough&&threshold(rate(r.cpa,b.cpa),p.changePct)){
+      add('cpa','high','转化成本上升',`${yuan(b.cpa)} → ${yuan(r.cpa)}，较上期 ${signed(delta(r.cpa,b.cpa))}。`,
+        '拆开点击成本和点击后转化率，核对近期定向、素材和表单变化。','cpa',r.cpa,b.cpa);
+    }else if(b.conversions>=p.minConversions&&r.conversions>0&&r.conversions<=b.conversions&&threshold(rate(r.cost,b.cost),p.changePct)){
+      add('spend','medium','花费增加，转化未增',`消耗 ${signed(delta(r.cost,b.cost))}，平台转化 ${b.conversions} → ${r.conversions}。`,
+        '核对新增花费的时段和人群，观察增量转化。','cost',r.cost,b.cost);
+    }
+    if(present(r)&&present(b)&&Math.min(r.qualified,b.qualified)>=p.minProjects&&threshold(rate(r.projectCost,b.projectCost),p.changePct)){
+      add('quality','high','有效项目成本上升',`${yuan(b.projectCost)} → ${yuan(r.projectCost)}，有效项目 ${b.qualified} → ${r.qualified}。`,
+        '在相同回访时长下，核对项目需求、地区和无效线索原因。','projectCost',r.projectCost,b.projectCost);
+    }
+  }
+  if(whole&&Math.min(r.impressions,b.impressions)>=p.minImpressions&&b.clicks>0&&
+     threshold((1-(r.clicks/r.impressions)/(b.clicks/b.impressions))*100,p.changePct)){
+    add('ctr','medium','点击率下滑',`点击率 ${b.ctr}% → ${r.ctr}%，本期展示 ${r.impressions} 次。`,
+      '核查人群和版位是否改变。若范围稳定，可只替换开场做对照。','ctr',r.ctr,b.ctr);
+  }
+  if(!r.crmComplete&&hasCRM&&r.cost>=p.minSpend){
+    add('missing','medium','回访有缺口',`仅 ${r.crmRows}/${r.rowCount} 行已回填，暂不比较项目成本。`,
+      '按获客日期、账户和对象 ID 核实遗漏行。','crmRows',r.crmRows);
+  }else if(r.crmComplete&&r.leads>=p.minLeads&&r.pending*100>=p.pendingPct*r.leads){
+    add('pending','medium','待核实占比较高',`${r.leads} 条留资中有 ${r.pending} 条待核实，占 ${ratio(r.pending,r.leads,100)}%。`,
+      '先完成回访，再按同一批留资核算项目成本。','pending',r.pending);
+  }
+  return results;
+}
+
+// Compute a weighted leave-one-out reference without averaging per-ad rates.
+function pool(items,days){
+  const result={n:0,cents:0,conversions:0,qualified:0,completed:0,projectCents:0,impressions:0,clicks:0};
+  for(const o of items){
+    if(o.days!==days||!o.cost)continue;
+    result.n++;result.cents+=Math.round(o.cost*100);result.conversions+=o.conversions;
+    if(present(o)){result.qualified+=o.qualified;result.completed++;result.projectCents+=Math.round(o.cost*100)}
+    result.impressions+=o.impressions;result.clicks+=o.clicks;
+  }
+  return result;
+}
+function benchmark(o,all,days){
+  if(o.days!==days||!o.cost||all.n<2)return null;
+  const spend=(all.cents-Math.round(o.cost*100))/100;
+  const qualified=all.qualified-(present(o)?o.qualified:0),conversions=all.conversions-o.conversions;
+  const projectCount=all.completed-Number(present(o));
+  const projectSpend=(all.projectCents-(present(o)?Math.round(o.cost*100):0))/100;
+  return {count:all.n-1,cost:spend,conversions,cpa:ratio(spend,conversions),
+    projectCount,projectSpend,qualified:projectCount?qualified:null,projectCost:projectCount?ratio(projectSpend,qualified):null,
+    ctr:ratio(all.clicks-o.clicks,all.impressions-o.impressions,100)};
+}
+function diagnose(r,alerts,peer,p,complete){
+  const note=(kind,title,evidence,action)=>({kind,title,evidence,action,peer});
+  const hit=alerts.find(x=>['unconverted','quality'].includes(x.code))||
+    alerts.find(x=>['missing','pending'].includes(x.code))||alerts[0];
+  if(hit)return note(hit.code,hit.title,hit.evidence,hit.action);
+  if(!complete)return note('partial','周期未齐',`本期有 ${r.days} 天记录。`,'补齐完整自然日后再做同账户对比。');
+  if(r.crmRows&&!present(r))return note('waiting','等待回访',`已回填 ${r.crmRows}/${r.rowCount} 行，待核实 ${r.pending} 条。`,'回访完成前，暂不按有效项目成本排序。');
+  if(r.cost<p.minSpend||r.conversions<p.minConversions)return note('small','样本较少',`消耗 ${yuan(r.cost)}，平台转化 ${r.conversions} 次。`,'积累可比较的转化样本后再复核。');
+  if(!peer)return note('single','缺少对照','同账户暂无其他覆盖完整周期且有消耗的素材。','可对比自身前期，或补齐同期其他素材。');
+  const crm=present(r);
+  const key=crm?'projectCost':'cpa',label=crm?'有效项目成本':'转化成本';
+  if(crm&&r.qualified===0&&r.leads>=p.minLeads){
+    return note('noProjects','留资未形成项目',`已核实 ${r.leads} 条留资，暂无有效项目。`,'核对线索质量和项目定义，检查视频承诺与实际需求是否一致。');
+  }
+  if((crm&&Math.min(r.qualified,peer.qualified??0)<p.minProjects)||(!crm&&peer.conversions<p.minConversions)||!(peer[key]>0)){
+    return note('small','对照样本不足',`对照组含 ${peer.count} 条素材，${label}的样本不足或口径不齐。`,'补齐对照组回访或等待更多样本。');
+  }
+  const diff=delta(r[key],peer[key]);
+  const evidence=`${label} ${yuan(r[key])}，同账户其他 ${crm?peer.projectCount:peer.count} 条素材为 ${yuan(peer[key])}，相差 ${signed(diff)}。`;
+  if(diff<=-p.changePct)return note('reference','可作对照',evidence,crm?'保留原版，另做一条只更换开场的素材验证稳定性。':'保留原版作对照，先核实销售端的项目质量。');
+  if(diff>=p.changePct)return note('above','成本高于对照',evidence,'核对受众和转化目标是否一致，再测试单一创意变化。');
+  return note('typical','接近对照',evidence,'保留现有版本，继续观察转化量和回访质量。');
+}
+
+export function analyze(view,rows,p,resolved,today=dayNow()){
+  const {query,objects}=view,days=span(query.start,query.end);
+  const alerts=[],materials=[],groups=[];
+  const current=rows.filter(r=>r.day>=query.start);
+  const common=new Set(view.daily.filter(d=>d.local.rowCount&&d.ad.rowCount).map(d=>d.day));
+  const comparison={days,commonDates:[...common],matched:{},full:{}};
+  for(const k of platforms){
+    const channel=current.filter(r=>r.platform===k);
+    comparison.matched[k]=aggregate(channel.filter(r=>common.has(r.day)));
+    comparison.full[k]=view.byPlatform[k]?.totals??aggregate([]);
+  }
+  for(const items of Map.groupBy(objects,accountKey).values()){
+    const hasCRM=items.some(r=>r.crmRows),all=pool(items,days);
+    for(const o of items){
+      const flags=signals(view,o,p,hasCRM,today);
+      for(const f of flags){
+        f.resolvedAt=resolved.get(f.id)??null;
+        alerts.push(f);
+      }
+      if(query.level!=='material')continue;
+      const diagnosis=diagnose(o,flags,benchmark(o,all,days),p,o.days===days&&query.end<today);
+      materials.push({target:o.key,name:o.name,platform:o.platform,account:o.account,objectId:o.objectId,
+        cost:o.cost,cpa:o.cpa,projectCost:o.projectCost,provisional:o.provisional,tags:o.tags??{},...diagnosis});
+    }
+  }
+  if(query.level==='material'){
+    const labels=new Map(objects.map(o=>[o.key,o.tags]));
+    for(const dimension of ['scene','opening']){
+      const records=Map.groupBy(current,r=>JSON.stringify([r.platform,r.account,labels.get(targetKey(r))?.[dimension]||'']));
+      for(const [key,group] of records){
+        const [platform,account,tag]=JSON.parse(key);
+        groups.push({dimension,platform,account,tag,count:new Set(group.map(o=>o.objectId)).size,...aggregate(group)});
+      }
+    }
+  }
+  alerts.sort((a,b)=>Number(!!a.resolvedAt)-Number(!!b.resolvedAt)||a.priority.localeCompare(b.priority)||b.cost-a.cost||a.id.localeCompare(b.id));
+  materials.sort((a,b)=>b.cost-a.cost||a.target.localeCompare(b.target));
+  groups.sort((a,b)=>b.cost-a.cost||a.tag.localeCompare(b.tag));
+  return {policy:p,defaults,comparison,alerts,materials,groups,open:alerts.filter(f=>!f.resolvedAt).length};
+}
+
+
+export function scoringGoal(value,baseline){
+  return pick(value??(baseline.crmRows?'projectCost':'cpa'),['projectCost','cpa'],'复核指标');
+}
+export function evaluate(idea,rows,today=dayNow()){
+  const afterQuery=idea.observationQuery;
+  const end=shift(afterQuery.start,-2);
+  const start=shift(end,1-idea.days);
+  const event=idea.history.at(-1);
+  const goal=scoringGoal(event.goal??idea.goal,idea.baseline);
+  const count=goal==='projectCost'?'qualified':'conversions';
+  const minimum=event.minimum??(count==='qualified'?defaults.minProjects:defaults.minConversions);
+  const extract=(a,b)=>rows.filter(r=>r.day>=a&&r.day<=b&&r.day<today);
+  const prior=extract(start,end),next=extract(afterQuery.start,afterQuery.end);
+  const before=aggregate(prior),after=aggregate(next);
+  const result={goal,count,minimum,beforeQuery:{...afterQuery,start,end},afterQuery,
+    before,after,score:null,changePct:null,volumeChangePct:null};
+  function wait(status,reason){return {...result,status,reason}}
+  if(today<=afterQuery.end)return wait('observing','观察期尚未结束，等最后一个自然日结束再评分。');
+  if(before.days!==idea.days||after.days!==idea.days)return wait('incomplete','执行前后有缺失日期，请补齐日报。');
+  const keys=new Set(prior.map(targetKey)),later=new Set(next.map(targetKey));
+  if(keys.size!==later.size||[...keys].some(k=>!later.has(k)))return wait('mix','前后投放对象发生变化，请拆分到同一对象核对。');
+  if(goal==='projectCost'&&(!present(before)||!present(after)))return wait('feedback','回访未齐或有待核实线索。');
+  if(before[count]<minimum||after[count]<minimum||before.cost<=0||after.cost<=0)
+    return wait('sample','两期均需有消耗，且各至少 '+minimum+(count==='qualified'?' 个有效项目。':' 次平台转化。'));
+  // Use unrounded pooled costs when deriving the change. A lower cost is better.
+  const change=100*((after.cost*before[count])/(before.cost*after[count])-1);
+  const changePct=Math.round(change*10)/10,volumeChangePct=delta(after[count],before[count]);
+  const score=Math.max(0,Math.min(100,Math.round(50-change)));
+  const status=changePct<=-5?'lower':changePct>=5?'higher':'flat';
+  return {...result,score,status,changePct,volumeChangePct,
+    reason:volumeChangePct<=-25?'数量下降至少 25%，结合获客规模检查成本变化。':'同范围前后对比，不能单独证明策略的因果效果。'};
+}

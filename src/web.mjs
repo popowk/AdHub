@@ -17,7 +17,7 @@ export function createWeb(shared,updates){
   if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','manage.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   const same=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -74,7 +74,7 @@ export function createWeb(shared,updates){
           oauth:auth.status(),updates:updates.status(),
           localSetup:localHost(host)?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB?dbPath:null}:null});
         if(path==='/api/jobs')return ok({schedules:store.jobs.list(),pending:store.jobs.tasks(100),recent:store.jobs.tasks(10,0,true)});
-        if(path==='/api/review')return ok(store.review(q));
+        if(path==='/api/review')return ok(store.review(q,true));
         if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space)});
         if(path==='/api/batches')return ok(store.batches(space));
       }
@@ -113,6 +113,9 @@ export function createWeb(shared,updates){
       }
       if(path==='/api/logout'){sessions.delete(keyOf(req));res.setHeader('Set-Cookie',cookie('',0));return ok({ok:true})}
       if(path==='/api/import')return ok(store.importRows(body.rows,body.crmOnly?'CRM':pick(body.source??'CSV',['CSV','XLSX'],'来源'),body.crmOnly===true));
+      if(path==='/api/alerts/rules')return ok(store.saveRules(body));
+      if(path==='/api/alerts/resolve')return ok(store.resolveAlert(body));
+      if(path==='/api/material/tags')return ok(store.setTags(body));
       if(path==='/api/decision')return ok(store.decide(body));
       if(path==='/api/sync')return ok(await jobs.sync(body));
       if(path==='/api/oauth/begin'){

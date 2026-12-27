@@ -76,7 +76,7 @@ test('MCP store isolates simulated rows, scopes suggestions to a snapshot and re
   const db=openStore(':memory:');
   assert.equal(call(db,'get_catalog').structuredContent.accounts.length,0);
   assert.equal(call(db,'get_catalog',{space:'demo'}).structuredContent.accounts.length,4);
-  assert.equal(db.list('demo').total,3);
+  assert.equal(db.list('demo').total,4);
   db.importRows([record({phone:'do-not-send',access_token:'do-not-send',...crm})]);
   const read=call(db,'get_review');
   assert(!JSON.stringify(read).includes('do-not-send'));
