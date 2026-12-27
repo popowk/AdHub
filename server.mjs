@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +13,7 @@ const host=env.ADHUB_HOST||'127.0.0.1', port=Number(env.ADHUB_PORT||8787);
 const password=env.ADHUB_PASSWORD||'', token=env.ADHUB_MCP_TOKEN||'';
 const origin=env.ADHUB_ORIGIN?new URL(env.ADHUB_ORIGIN).origin:'';
 const localHost=h=>['localhost','127.0.0.1','::1','[::1]'].includes(h);
-if(!localHost(host)&&(!origin||password.length<12))throw Error('非本机部署须设置 ADHUB_ORIGIN 和至少 12 位 ADHUB_PASSWORD');
+if((!localHost(host)||(origin&&!localHost(new URL(origin).hostname)))&&(!origin||password.length<12))throw Error('非本机部署须设置 ADHUB_ORIGIN 和至少 12 位 ADHUB_PASSWORD');
 if(token&&token.length<24)throw Error('ADHUB_MCP_TOKEN 至少 24 位');
 if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
 const store=openStore();
@@ -35,8 +36,10 @@ const server=createServer(async(req,res)=>{
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   const send=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(value===undefined?undefined:JSON.stringify(value))};
   const ok=value=>send(200,value);
-  const uri=new URL(req.url,'http://localhost'),path=uri.pathname;
   try{
+    let uri;
+    try {uri=new URL(req.url,'http://localhost')}catch{return send(400,{error:'请求地址无效'})}
+    const path=uri.pathname;
     const allowed=origin?[origin]:['http://127.0.0.1:'+port,'http://localhost:'+port,'http://[::1]:'+port];
     if(!allowed.some(s=>new URL(s).host===req.headers.host) || (req.headers.origin&& !allowed.includes(req.headers.origin)))
       return send(403,{error:'来源未获准，请使用配置的访问地址'});
@@ -109,6 +112,17 @@ const server=createServer(async(req,res)=>{
     send(500,{error:'服务暂不可用，请检查数据库或服务配置'});
   }
 });
-server.listen(port,host,()=>console.log('AdHub '+version+'  '+(origin||'http://'+host+':'+port)));
+server.on('error',e=>{
+  console.error(e.code==='EADDRINUSE'?'AdHub 端口已占用，请检查已启动的工作台或修改 ADHUB_PORT。':'AdHub 启动失败 '+e.code);
+  store.close();
+  process.exitCode=1;
+});
+server.listen(port,host,()=>{
+  const address=origin||'http://'+(host==='::1'?'[::1]':host)+':'+port;
+  console.log('AdHub '+version+'  '+address);
+  if(process.platform==='darwin'&&process.argv.includes('--open')&&localHost(host)&&!origin){
+    execFile('/usr/bin/open',[address],err=>{if(err)console.log('请在浏览器打开 '+address)});
+  }
+});
 const stop=()=>{server.close(()=>{store.close();process.exit(0)});server.closeIdleConnections()};
 process.on('SIGTERM',stop);process.on('SIGINT',stop);

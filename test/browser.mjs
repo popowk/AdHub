@@ -1,3 +1,5 @@
+import { checkClients } from './client.mjs';
+import ExcelJS from 'exceljs';
 import { chromium } from 'playwright-core';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
@@ -47,12 +49,6 @@ try{
   await page.waitForSelector('#trend svg path[stroke-width]');
   await width();
   await page.screenshot({path:'desktop.png',fullPage:true});
-  if(process.env.ADHUB_PREVIEW==='1'){
-    const jpeg=await page.screenshot({type:'jpeg',quality:77});
-    console.log('::group::Fixture preview');
-    for(const line of jpeg.toString('base64').match(/.{1,4000}/g))console.log('JPEG '+line);
-    console.log('::endgroup::');
-  }
   await page.setViewportSize({width:390,height:844});
   await width();await page.screenshot({path:'mobile.png',fullPage:true});
   await byAction('menu').click();await click('a[href="#material"]');
@@ -87,10 +83,26 @@ try{
   await click('a[href="#mcp"]');await heading('MCP 连接');
   assert((await page.locator('pre').first().innerText()).includes('mcp_servers.adhub'));
   await click('a[href="#data"]');await heading('数据来源');await width();
+  // Write an Excel worksheet with a numeric date, shared string IDs and a second tab.
+  const book=new ExcelJS.Workbook(),sheet=book.addWorksheet('回访');
+  sheet.addRow(['日期','账户ID','素材ID','去重留资','有效项目','待核实','已报价','已成交']);
+  sheet.addRow([new Date('2026-10-02T00:00:00Z'),'123','9007199254740993',3,3,0,2,1]);
+  book.addWorksheet('备注').addRow(['不要读取这个工作表']);
+  await click('[data-act=crm]');
+  await page.setInputFiles('#file',{name:'CRM.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer:Buffer.from(await book.xlsx.writeBuffer())});
+  await page.click('#commit');
+  await heading('素材复盘');
+  const updated=(await tool('get_review',{level:'material'})).objects[0];
+  assert.equal(updated.qualified,3);
+  assert.equal(updated.projectCost,66.67);
+  assert.equal(updated.cost,200);
+  await checkClients(join(dir,'test.sqlite'),origin,token);
+  await click('a[href="#data"]');await heading('数据来源');
   await click('[data-act=theme]');
   await page.setViewportSize({width:360,height:780});await width();
   assert.deepEqual(errors,[]);
-  console.log('Passed: login, isolation, responsive navigation, report import, HTTP MCP, review decisions, setup, theme');
+  console.log('Passed: login, isolation, responsive navigation, CSV import, XLSX feedback, HTTP MCP, review decisions, setup, theme');
 }finally{
   if(browser)await browser.close();
   srv.kill();rmSync(dir,{recursive:true,force:true});

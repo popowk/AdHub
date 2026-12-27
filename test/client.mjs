@@ -1,0 +1,48 @@
+// Integration-only dependencies. Keep runtime installations dependency-free.
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import assert from 'node:assert/strict';
+
+export async function checkClients(db,origin,token){
+  const app={name:'adhub-integration',version:'1.0.0'};
+  const local=new Client(app),remote=new Client(app);
+  try {
+    await local.connect(new StdioClientTransport({
+      command:process.execPath,args:['mcp.mjs'],env:{ADHUB_DB:db}
+    }));
+    await remote.connect(new StreamableHTTPClientTransport(new URL('/mcp',origin),{
+      requestInit:{headers:{Authorization:'Bearer '+token}}
+    }));
+    for(const c of [local,remote]){
+      const {tools}=await c.listTools();
+      assert.deepEqual(tools.map(x=>x.name).sort(),['get_catalog','get_review','list_suggestions','submit_suggestions']);
+    }
+    const read=async(c,name,args={})=>{
+      const response=await c.callTool({name,arguments:args});
+      assert(!response.isError,response.content[0].text);
+      assert.deepEqual(JSON.parse(response.content[0].text),response.structuredContent);
+      return response.structuredContent;
+    };
+    const catalog=await read(remote,'get_catalog');
+    assert.equal(catalog.accounts.length,1);
+    const {query,snapshot,objects}=await read(local,'get_review',{level:'material'});
+    assert.equal(objects[0].objectId,'9007199254740993');
+    assert.equal(objects[0].qualified,3);
+    const params={source:'MCP SDK',query,snapshot,suggestions:[{
+      target:objects[0].key,priority:'medium',title:'回访已齐，继续观察',
+      evidence:'样本只有 3 条。',action:'继续收集样本。',verify:'复查有效项目成本。',days:3
+    }]};
+    const first=(await read(local,'submit_suggestions',params)).receipts[0];
+    assert.equal(first.duplicate,false);
+    const second=(await read(remote,'submit_suggestions',params)).receipts[0];
+    assert.equal(second.duplicate,true);
+    assert.equal(first.id,second.id);
+    const {items}=await read(remote,'list_suggestions',{status:'new'});
+    assert.equal(items.length,1);
+    assert.equal(items[0].id,first.id);
+    console.log('Passed: MCP SDK clients, STDIO and Streamable HTTP, shared data, retry deduplication');
+  } finally {
+    await Promise.allSettled([local.close(),remote.close()]);
+  }
+}
