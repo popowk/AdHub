@@ -90,7 +90,8 @@ export function reportCenter({state,data,api,heading,filters,pager,copy,refresh,
     const header=heading('按北京时间自动汇总已结束的自然日和周一至周日。迟到的回访会同步更新。',filters());
     const controls=`<div class="between wrap rp-controls">${choices}
       ${r.totals?.rowCount?`<div class="tools">${action('download','导出 Markdown','Download')}${action('print','打印','FileText')}${action('copy','复制分析指令','Sparkles','btn primary')}</div>`:''}</div>`;
-    if(!r.totals?.rowCount)return header+controls+empty('CalendarDays','当前周期暂无报告','选择已经结束且有投放记录的日期，或切换统计层级。',action('latest','最近有数据的周期','History'));
+    if(!r.totals?.rowCount)return header+controls+empty('CalendarDays','当前周期暂无报告','选择已经结束且有投放记录的日期，或切换统计层级。',action('latest','最近有数据的周期','History')+
+      (r.query?action('quality','核对缺报','ListChecks','link'):''));
     const {query:q,totals:t,quality:s}=r;
     const columns=['cost','conversions','cpa','qualified','projectCost','won'];
     const headingRow=`<tr><th>投放平台</th>${columns.map(k=>`<th>${metrics[k]}</th>`).join('')}</tr>`;

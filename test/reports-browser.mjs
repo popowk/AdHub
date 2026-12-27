@@ -143,6 +143,31 @@ export async function checkFeedback({page,click,byAction,heading,tool}){
   assert.equal(updated.leads,4);
   assert.equal(updated.cost,200);
   console.log('Passed: quick feedback, stale confirmation reset, Excel text IDs and download-edit-reimport');
+  const {objects}=await tool('get_review',{level:'material'});
+  const {platform,account}=objects[0],date='2026-10-02';
+  const scope={level:'material',platform,account,date,period:'day'};
+  const report=await tool('get_report',scope);
+  await tool('submit_suggestions',{source:'Fixture',query:report.query,snapshot:report.reviewSnapshot,reportPeriod:report.period,
+    reportSnapshot:report.snapshot,suggestions:[{priority:'low',title:'核对跨层差额',action:'核对导出范围',evidence:'模拟归因',verify:'检查汇总'}]});
+  const written=await page.evaluate(async row=>(await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({rows:[row]})})).ok,
+    {platform,account,level:'plan',day:date,objectId:'1001',name:'归因核对',cost:211,impressions:1200,clicks:65,conversions:3});
+  assert(written);
+  const revised=await tool('get_report',scope);
+  assert.equal(revised.reviewSnapshot,report.reviewSnapshot);
+  assert.notEqual(revised.snapshot,report.snapshot);
+  assert(revised.suggestions[0].stale);
+  await click('.side a[href="#ideas"]');await heading('AI 建议');
+  await page.locator('.reco').filter({hasText:'核对跨层差额'}).click();
+  await page.locator('dialog .hint.alert').filter({hasText:'质量检查结果已变化'}).waitFor();
+  await page.click('#origin-report');
+  await heading('日报与周报');
+  await page.waitForSelector('.rp-paper');
+  assert.equal(await page.inputValue('#rp-date'),date);
+  assert.equal(await page.inputValue('#level'),'material');
+  assert.equal(await page.inputValue('#platform'),platform);
+  await page.locator('.rp-paper [data-act=idea]').filter({hasText:'数据已更新'}).waitFor();
+  console.log('Passed: cross-layer changes invalidate report advice in both the suggestion drawer and originating report');
   await click('a[href="#data"]');await heading('数据来源');
   console.log('Passed: local lead deduplication, privacy, skip and replace confirmations, attribution and exception export');
 }

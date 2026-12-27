@@ -405,9 +405,6 @@ dialog.drawer{margin:0 0 0 auto;border-radius:0;max-height:100dvh;height:100dvh;
 #preview.stack:empty{display:none}
 .rp-stat{display:grid;gap:5px;padding:17px 19px;align-content:start}
 .rp-stat strong{font-weight:600;font-size:23px;letter-spacing:-.6px;overflow-wrap:anywhere}
-#quick-summary[hidden]{display:none}
-.quick-table :is(th,td){padding:9px 7px;font-size:12.5px}
-.rp-issues .link{margin-top:5px}
 .rp-issues :is(th,td){text-align:left}
 #quick-summary[hidden]{display:none}
 .quick-table :is(th,td){padding:9px 7px;font-size:12.5px}

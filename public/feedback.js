@@ -9,7 +9,7 @@ const describe=r=>[channels[r.platform]||'',r.account,levels[r.level]||'',r.obje
 const batchSize=20;
 
 export function openFeedback({state,dialog,modal,field,selectField,api,afterImport}){
-  dialog('回填 CRM 汇总',`<div class="hint">${state.space==='demo'?'当前为演示空间。':''}仅匹配正式空间，以获客日期归因。先预览再写入，仅更新回访五项。</div>
+  dialog('导入销售回访',`<div class="hint">${state.space==='demo'?'当前为演示空间。':''}仅匹配正式空间，按获客日期归因。逐条线索在本机汇总，仅回填五项统计。</div>
     <div class="formrow">${selectField('投放平台','input-platform',{'':'自动识别',local:channels.local,ad:channels.ad},'')}
     ${selectField('报表层级','input-level',{'':'自动识别',...levels},'')}</div>
     ${field('限定账户（选填）','<input id="input-account" placeholder="留空允许跨账户匹配，文件内的 ID 优先">')}
@@ -22,6 +22,11 @@ export function openFeedback({state,dialog,modal,field,selectField,api,afterImpo
   const confirm=$('#commit'),area=$('#preview'),error=modal.querySelector('.error');
   let matrix,parsed,report,revision=0,tab='all',page=0,locked=false,timer;
   const fail=err=>{error.hidden=false;error.textContent=err.message};
+  modal.addEventListener('close',()=>{
+    ++revision;clearTimeout(timer);
+    matrix=parsed=report=null;
+    if(confirm.isConnected){$('#file').value='';area.textContent=''}
+  },{once:true});
   const controls=()=>({platform:$('#input-platform').value,account:$('#input-account').value.trim(),level:$('#input-level').value});
   for(const k of ['detail','summary'])modal.querySelector('[data-act=fb-'+k+']').onclick=()=>download('AdHub-CRM-'+k+'.csv',feedbackTemplate(k));
   function enable(){

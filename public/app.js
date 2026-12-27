@@ -333,19 +333,20 @@ async function showObject(key){
 async function showIdea(id){
   const item=await api('idea?space='+state.space+'&id='+id);
   const {query:q,status}=item;
-  const current=await api('review?'+new URLSearchParams(q));
-  const changed=current.snapshot!==item.snapshot;
+  const report=item.reportPeriod?{space:q.space,platform:q.platform,level:q.level,...q.account?{account:q.account}:{},period:item.reportPeriod,date:q.end}:null;
+  const current=await api((report?'reports?':'review?')+new URLSearchParams(report||q));
+  const changed=report?current.reviewSnapshot!==item.snapshot||current.snapshot!==item.reportSnapshot:current.snapshot!==item.snapshot;
   const actions={new:{accepted:'采纳建议',dismissed:'忽略'},accepted:{applied:'记录已执行',new:'撤销采纳',dismissed:'忽略'},applied:{accepted:'撤回执行标记'},dismissed:{new:'恢复建议'}};
   const goal=item.goal??(item.baseline.crmRows?'projectCost':'cpa');
   const after=scoreDetails(item.effect);
   dialog('建议详情',`<div class="flex wrap">${badge(item.priority,tags[item.priority])}${badge(status,states[status])}<small>${e(item.source)} · ${dateTime(item.ts)}</small></div>
     <h1>${e(item.title)}</h1><div class="note">${e(item.targetName||channels[q.platform])} · ${q.start} — ${q.end} · ${levels[q.level]}</div>
-    ${changed?'<div class="hint alert">回传后报表已更新，请重新分析后再决定。下方为当时的快照。</div>':''}
+    ${changed?'<div class="hint alert">回传后投放数据或质量检查结果已变化，请重新分析后再决定。下方为当时的快照。</div>':''}
     ${values(item.baseline,['cost','conversions','projectCost'])}
     ${[['数据依据',item.evidence],['建议操作',item.action],['验证方法 · 执行后 '+item.days+' 天',item.verify]].map(([label,text])=>`<div><h3>${label}</h3><p>${e(text)}</p></div>`).join('')}
-    ${item.reportPeriod?badge('active',item.reportPeriod==='day'?'关联日报':'关联周报'):''}
     ${item.goalChanged||item.strategyChanged?'<div class="hint alert">关联的目标或策略已变化，建议重新复盘后再执行。</div>':''}
-    <div class="tools">${item.goalId?btn('pl-goal','查看投放目标','Target','btn','data-id="'+item.goalId+'"'):''}
+    <div class="tools">${report?'<button type="button" class="btn" id="origin-report">'+icon('FileText')+'查看关联'+(report.period==='day'?'日报':'周报')+'</button>':''}
+      ${item.goalId?btn('pl-goal','查看投放目标','Target','btn','data-id="'+item.goalId+'"'):''}
       ${item.strategyId?btn('pl-strategy','查看引用策略','BookOpen','btn','data-id="'+item.strategyId+'"'):''}
       ${item.effect?.score!=null?btn('pl-source','整理为策略','Lightbulb','btn','data-kind="suggestion" data-id="'+id+'"'):''}
       ${st().ideaLinks(item)}</div>
@@ -354,6 +355,12 @@ async function showIdea(id){
     ${status==='accepted'?selectField('执行后评分指标','score-goal',{projectCost:'有效项目成本',cpa:'平台转化成本'},goal):''}
     ${field('处理备注（选填）','<textarea id="comment" maxlength="500" placeholder="记录调整前后的数值、原因或忽略理由"></textarea>')}
     <div class="d-actions">${Object.entries(actions[status]).map(([key,label],i)=>btn('decision',label,null,i?'btn':'btn primary',`data-id="${id}" data-value="${key}" data-expected="${status}"`)).join('')}</div>`,'drawer');
+  if(report)$('#origin-report').onclick=()=>{
+    modal.close();
+    Object.assign(state,q,{account:q.account||'',reportPeriod:report.period,reportDate:q.end});
+    if(state.route==='reports'){window.scrollTo(0,0);refresh(true).catch(error)}
+    else location.hash='#reports';
+  };
 }
 
 async function copy(t){
@@ -445,7 +452,7 @@ window.addEventListener('hashchange',()=>{
   const next=location.hash.slice(1);
   state.route=Object.hasOwn(names,next)?next:'home';
   clearSearch();state.sort='cost';state.dir=-1;state.status='all';state.ideaPage=0;state.alertTab='open';
-  Object.assign(state,studioReset,planReset,reviewReset);
+  Object.assign(state,studioReset,planReset,{qualityKind:'all'});
   if(['library','experiments'].includes(state.route)){
     state.platform='all';state.account='';
     if(state.level!=='material'){state.level='material';resetDates()}

@@ -193,7 +193,7 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 | `list_suggestions` | 查看建议和处理状态，可选 new、accepted、dismissed、applied。已执行建议会附带基准值、执行效果 `effect` 和可直接传入 `get_review` 的 `observationQuery` |
 | `submit_suggestions` | 仅新增建议，单次 1–10 条。快照变化会拒绝提交，原样重试按内容去重 |
 
-要让建议出现在报告中，先调用 `get_report`，例如 `{"space":"demo","level":"plan","period":"week"}`。确认有数据，再把返回的 `query` 原样传给 `get_review` 和 `get_data_quality`。调用 `submit_suggestions` 时沿用 `get_review` 的 `query` 与 `snapshot`，另将 `get_report` 的 `period` 和 `snapshot` 分别写入 `reportPeriod`、`reportSnapshot`。数据或相关质量检查有变化时，需重新读取再分析。报告中会标明旧建议的依据已变化。
+要让建议出现在报告中，先调用 `get_report`，例如 `{"space":"demo","level":"plan","period":"week"}`。确认有数据，再把返回的 `query` 原样传给 `get_review` 和 `get_data_quality`。调用 `submit_suggestions` 时沿用 `get_review` 的 `query` 与 `snapshot`，另将 `get_report` 的 `period` 和 `snapshot` 分别写入 `reportPeriod`、`reportSnapshot`。数据或相关质量检查有变化时，需重新读取再分析。报告和建议详情都会标明旧建议的依据已变化。打开建议详情可跳转至原日期、平台、账户和层级的最新报告。
 
 可复制给外部 AI 的试用指令
 
