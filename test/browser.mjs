@@ -33,7 +33,7 @@ try{
   page.setDefaultTimeout(9000);
   const errors=[];page.on('pageerror',err=>{console.error(err);errors.push(String(err))});
   page.on('dialog',dlg=>{errors.push(dlg.message());dlg.dismiss()});
-  const byAction=a=>page.locator('[data-act="'+a+'"]').first();
+  const byAction=a=>page.locator('[data-act="'+a+'"]:visible').first();
   const click=selector=>page.locator(selector).first().click();
   const heading=async s=>page.locator('h1').filter({hasText:s}).first().waitFor();
   const width=async()=>{
@@ -47,6 +47,12 @@ try{
   await page.waitForSelector('#trend svg path[stroke-width]');
   await width();
   await page.screenshot({path:'desktop.png',fullPage:true});
+  if(process.env.ADHUB_PREVIEW==='1'){
+    const jpeg=await page.screenshot({type:'jpeg',quality:77});
+    console.log('::group::Fixture preview');
+    for(const line of jpeg.toString('base64').match(/.{1,4000}/g))console.log('JPEG '+line);
+    console.log('::endgroup::');
+  }
   await page.setViewportSize({width:390,height:844});
   await width();await page.screenshot({path:'mobile.png',fullPage:true});
   await byAction('menu').click();await click('a[href="#material"]');
