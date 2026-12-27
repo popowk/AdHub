@@ -131,8 +131,17 @@ jobs:
           NOTES
             gh release create "$tag" "$archive" "$hot" --draft --target "$GITHUB_SHA" --title "AdHub Lite $version" --notes-file notes.md
           fi
-          gh api "$api/releases?per_page=100" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" \
-            '.[] | select(.tag_name==$tag and .draft and .target_commitish==$sha)' > draft.json
+          # A new draft can take several seconds to show up in the releases list.
+          # Retry the lookup only. Never recreate the draft or skip a digest check.
+          for delay in 0 2 4 8 12 16; do
+            sleep "$delay"
+            if gh api "$api/releases?per_page=100" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" \
+              '.[] | select(.tag_name==$tag and .draft and .target_commitish==$sha
+                and (.assets|length)==2 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
+              break
+            fi
+          done
+          test -s draft.json
           jq -e '.assets | length==2' draft.json
           for f in "$archive" "$hot"; do
             hash=$(sha256sum "$f" | cut -d' ' -f1)
