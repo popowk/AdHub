@@ -1,6 +1,5 @@
 import { $,e,icon,btn,channels,levels,metrics,badge,platform,number,short,seg,empty,options } from './view.js';
 import { scoreDetails,scoreLine } from './insights.js';
-import { download } from './import.js';
 
 const kinds={budget:'预算',bid:'出价',audience:'人群与地域',creative:'素材',schedule:'投放时段',status:'启停',other:'其他'};
 const goals={projectCost:'有效项目成本',cpa:'平台转化成本'};

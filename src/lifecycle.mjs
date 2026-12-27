@@ -1,6 +1,7 @@
 import { dayNow,shift,span,targetKey } from './domain.mjs';
 
-const delta=(n,b)=>b>0?Math.round((n/b-1)*1000)/10:null;
+const delta=(n,b)=>b>0?(n/b-1)*100:null;
+const rounded=n=>n==null?null:Math.round(n*10)/10;
 const pct=n=>(n>0?'+':'')+n+'%';
 
 // Only observed spend establishes a creative's age. Missing rows never imply a pause.
@@ -51,13 +52,13 @@ export function lifecycle(db,view,rows,p,today=dayNow()){
       return stage('waiting','等待回访','两期存在未回填或待核实的留资。','先核实项目结果，再比较项目成本。');
     if(Math.min(o.cost,b.cost)<p.minSpend||Math.min(o[count],b[count])<min)
       return stage('sample','样本不足',`每期需消耗至少 ${p.minSpend} 元并取得 ${min} 个${count==='qualified'?'有效项目':'转化'}。`,'继续积累样本，避免用零星结果判定疲劳。');
-    result.costDelta=costDelta;
-    if(Math.min(o.impressions,b.impressions)>=p.minImpressions)result.clickDelta=clickDelta;
-    const evidence=unit+' '+pct(costDelta)+(result.clickDelta!=null?'，点击率 '+pct(clickDelta):'，点击率暂无可比数据')+'。';
-    if(costDelta>=p.changePct&&result.clickDelta!=null&&result.clickDelta<=-p.changePct)
+    result.costDelta=rounded(costDelta);
+    if(Math.min(o.impressions,b.impressions)>=p.minImpressions)result.clickDelta=rounded(clickDelta);
+    const evidence=unit+' '+pct(result.costDelta)+(result.clickDelta!=null?'，点击率 '+pct(result.clickDelta):'，点击率暂无可比数据')+'。';
+    if(costDelta>=p.changePct-1e-9&&result.clickDelta!=null&&clickDelta<=-p.changePct+1e-9)
       return stage('fatigue','疑似疲劳',evidence,'核对受众、版位与出价变动，再用替换开场的版本做对照。');
-    if(costDelta>=p.changePct)return stage('rising','成本走高',evidence,'核对流量成本、表单和回访质量，尚不能确定素材疲劳。');
-    if(costDelta<=-p.changePct)return stage('improved','成本改善',evidence,'核对结果量是否同时下降，保留当前版本用于对照。');
+    if(costDelta>=p.changePct-1e-9)return stage('rising','成本走高',evidence,'核对流量成本、表单和回访质量，尚不能确定素材疲劳。');
+    if(costDelta<=-p.changePct+1e-9)return stage('improved','成本改善',evidence,'核对结果量是否同时下降，保留当前版本用于对照。');
     return stage('steady','成本平稳',evidence,'继续观察转化量和人群变化。');
   });
   const counts=Object.fromEntries([...Map.groupBy(items,r=>r.stage)].map(([k,v])=>[k,v.length]));

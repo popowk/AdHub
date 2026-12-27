@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { evaluate } from '../src/insights.mjs';
 import { openStore } from '../src/store.mjs';
 import { rpc } from '../src/protocol.mjs';
 import { dayNow,shift } from '../src/domain.mjs';
@@ -187,7 +188,7 @@ test('AI executions group by shared strategy and window and hide operator-only d
     suggestions:[2,7].map(days=>({days,target:v.objects[0].key,priority:'low',title:'尝试分时',evidence:'模拟',action:'核对排期',verify:'检查变化'}))});
   for(const a of receipts){
     db.decide({id:a.id,status:'accepted',expected:'new'});
-    db.decide({id:a.id,status:'applied',expected:'accepted',note:'PRIVATE NOTE',change:manual()});
+    db.decide({id:a.id,status:'applied',expected:'accepted',note:'PRIVATE NOTE',change:manual({share:true})});
   }
   const fx=get(db,'get_strategy_effects',{strategyId:id});
   assert.equal(fx.total,2);assert.equal(fx.summary.observing,2);assert.equal(fx.items[0].strategy.title,'试用策略');
@@ -198,4 +199,27 @@ test('AI executions group by shared strategy and window and hide operator-only d
   assert.equal(get(db,'get_strategy_effects',{strategyId:id}).total,0);
   assert(!JSON.stringify(get(db,'get_strategy_effects',{})).includes('试用策略'));
   assert.equal(get(db,'get_adjustments',{type:'ai'}).total,2);
+});
+
+test('mixed platforms or missing individual object days suppress comparisons even if all account dates are present',t=>{
+  const db=create(t),end=shift(day,1);
+  db.importRows([row(),row({day:end}),row({objectId:'200'}),row({platform:'local'}),row({platform:'local',day:end})]);
+  const args={level:'material',dimension:'weekday',start:day,end};
+  const mixed=db.analysis.read(args);
+  assert(mixed.coverage.mixedPlatforms);
+  assert.equal(mixed.coverage.accountDays,mixed.coverage.expected);
+  assert.equal(mixed.coverage.missingTargetDays,1);
+  assert(!mixed.items.some(i=>i.eligible));
+  const ad=db.analysis.read({...args,platform:'ad'});
+  assert(!ad.coverage.mixedPlatforms);assert(!ad.coverage.comparable);
+  const single=db.analysis.read({...args,...base});
+  assert(single.coverage.comparable);assert(single.items.some(i=>i.eligible));
+});
+
+test('comparison and strategy scoring require daily rows for every object on both sides of the change',()=>{
+  const rows=[-2,-1,1,2].flatMap(n=>['101','102'].map(objectId=>({...row({objectId,day:shift(day,n)}),cents:25000})));
+  const idea={days:2,baseline:{},goal:'cpa',history:[{goal:'cpa',minimum:3}],
+    observationQuery:{platform:'ad',level:'material',space:'live',account:'123',start:shift(day,1),end:shift(day,2)}};
+  assert.equal(evaluate(idea,rows).status,'flat');
+  assert.equal(evaluate(idea,rows.slice(1)).status,'incomplete');
 });

@@ -345,12 +345,12 @@ async function showIdea(id){
   const changed=(report?current.reviewSnapshot!==item.snapshot||current.snapshot!==item.reportSnapshot:current.snapshot!==item.snapshot)||
     !!slice&&slice.analysisSnapshot!==item.analysisSnapshot;
   const actions={new:{accepted:'采纳建议',dismissed:'忽略'},accepted:{applied:'记录已执行',new:'撤销采纳',dismissed:'忽略'},applied:{accepted:'撤回执行标记'},dismissed:{new:'恢复建议'}};
-  const goal=item.goal??(item.baseline.crmRows?'projectCost':'cpa');
+  const goal=item.effect?.goal??item.goal??(item.baseline.crmRows?'projectCost':'cpa');
   const after=scoreDetails(item.effect);
   dialog('建议详情',`<div class="flex wrap">${badge(item.priority,tags[item.priority])}${badge(status,states[status])}<small>${e(item.source)} · ${dateTime(item.ts)}</small></div>
     <h1>${e(item.title)}</h1><div class="note">${e(item.targetName||channels[q.platform])} · ${q.start} — ${q.end} · ${levels[q.level]}</div>
     ${changed?'<div class="hint alert">回传后投放数据或质量检查结果已变化，请重新分析后再决定。下方为当时的快照。</div>':''}
-    ${slice?badge('active',dimensions[item.analysisDimension]+'分析'):''}
+    ${slice?'<button type="button" class="link" id="origin-analysis">'+icon('ArrowUpRight')+'查看'+dimensions[item.analysisDimension]+'分析</button>':''}
     ${values(item.baseline,['cost','conversions','projectCost'])}
     ${[['数据依据',item.evidence],['建议操作',item.action],['验证方法 · 执行后 '+item.days+' 天',item.verify]].map(([label,text])=>`<div><h3>${label}</h3><p>${e(text)}</p></div>`).join('')}
     ${item.goalChanged||item.strategyChanged?'<div class="hint alert">关联的目标或策略已变化，建议重新复盘后再执行。</div>':''}
@@ -365,6 +365,19 @@ async function showIdea(id){
     ${status==='accepted'?executionFields(field,selectField):''}
     ${field('处理备注（选填）','<textarea id="comment" maxlength="500" placeholder="记录调整前后的数值、原因或忽略理由"></textarea>')}
     <div class="d-actions">${Object.entries(actions[status]).map(([key,label],i)=>btn('decision',label,null,i?'btn':'btn primary',`data-id="${id}" data-value="${key}" data-expected="${status}"`)).join('')}</div>`,'drawer');
+  if(slice)$('#origin-analysis').onclick=()=>{
+    modal.close();clearSearch();
+    const life=item.analysisDimension==='lifecycle',route=life?'material':'audience';
+    Object.assign(state,analysisReset,{route,level:q.level,platform:q.platform,account:q.account||'',start:q.start,end:q.end,
+      columns:life?'lifecycle':'base',sort:'cost',dir:-1});
+    if(life)state.search=q.objectId||'';
+    else{
+      state.axis=item.analysisDimension;
+      state.splitTarget=q.objectId?[q.platform,q.account,q.objectId].join('/'):'';
+    }
+    if(location.hash!=='#'+route)history.pushState(null,'','#'+route);
+    window.scrollTo(0,0);refresh(true).catch(error);
+  };
   if(report)$('#origin-report').onclick=()=>{
     modal.close();
     Object.assign(state,q,{account:q.account||'',reportPeriod:report.period,reportDate:q.end});
@@ -499,7 +512,7 @@ setInterval(async()=>{
   if(state.route==='goals'&&!app.querySelector('#pl-search:focus')&&$('#pl-search')?.value===state.planSearch){
     await refresh(true).catch(()=>{});return;
   }
-  const reporting=['reports','quality','changes','audience'].includes(state.route);
+  const reporting=['reports','quality','changes','audience','ideas'].includes(state.route)||state.route==='material'&&state.columns==='lifecycle';
   if(!reporting&&!['home','mcp','ideas'].includes(state.route))return;
   const active=seq;
   try{
@@ -507,7 +520,7 @@ setInterval(async()=>{
     if(active!==seq||modal.open)return;
     const date=$('#rp-date');
     if(reporting&&(document.activeElement?.matches('input,select')||date&&date.value!==date.defaultValue))return;
-    const changed=reporting&&(result.batch!==ideas.batch||result.today!==ideas.today||result.items[0]?.id!==ideas.items[0]?.id);
+    const changed=reporting&&(result.revision!==ideas.revision||result.batch!==ideas.batch||result.today!==ideas.today||state.route!=='ideas'&&result.items[0]?.id!==ideas.items[0]?.id);
     if(changed||result.unread!==ideas.unread||!reporting&&result.last?.at!==ideas.last?.at)await refresh(reporting);
   }catch{}
 },12000);

@@ -104,7 +104,7 @@ export function createWeb(shared,updates){
           localSetup:localHost(host)?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB?dbPath:null}:null});
         if(path==='/api/jobs')return ok({schedules:store.jobs.list(),pending:store.jobs.tasks(100),recent:store.jobs.tasks(10,0,true)});
         if(path==='/api/review')return ok(store.review(q,true));
-        if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space),batch:store.batches(space)[0]?.id??0,today:dayNow()});
+        if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space),batch:store.batches(space)[0]?.id??0,revision:store.revision(),today:dayNow()});
         if(path==='/api/batches')return ok(store.batches(space));
       }
       if(!post)return send(404,{error:'地址不存在'});

@@ -75,8 +75,14 @@ export function openStore(filename=defaultDB, demo=true) {
   const studio=studioStore(db,{write:fn=>within(db,fn),rules});
   const planning=planningStore(db,{write:fn=>within(db,fn),records,catalog});
   const knowledge=knowledgeStore(db,{write:fn=>within(db,fn),studio,idea});
-  const analysis=analysisStore(db,{write:fn=>within(db,fn),records,review,rules,catalog});
-  const adjustments=adjustmentStore(db,{write:fn=>within(db,fn),records,rules,readIdea,knowledge});
+  const revision=db.prepare("SELECT v FROM meta WHERE k='operations-revision'");
+  const changed=fn=>within(db,()=>{
+    const result=fn();
+    db.exec("INSERT INTO meta VALUES('operations-revision','1') ON CONFLICT(k) DO UPDATE SET v=CAST(v AS INTEGER)+1");
+    return result;
+  });
+  const analysis=analysisStore(db,{write:changed,records,review,rules,catalog});
+  const adjustments=adjustmentStore(db,{write:changed,records,rules,readIdea,knowledge});
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
     ON CONFLICT DO UPDATE SET name=excluded.name,cents=excluded.cents,impressions=excluded.impressions,
     clicks=excluded.clicks,conversions=excluded.conversions,leads=COALESCE(excluded.leads,facts.leads),
@@ -262,7 +268,7 @@ export function openStore(filename=defaultDB, demo=true) {
     const event={ts:now(),status,note:note?word(note,500,'操作记录'):''};
     if(status==='applied'){
       const item=JSON.parse(row.payload);
-      if(change)event.change=adjustmentFields(change);
+      if(change)event.change={...adjustmentFields(change),share:false};
       event.goal=scoringGoal(goal??item.goal,item.baseline);
       event.minimum=event.goal==='projectCost'?rules(space).minProjects:rules(space).minConversions;
     }
@@ -340,7 +346,8 @@ export function openStore(filename=defaultDB, demo=true) {
       jobs.complete(input,receipts);
       return receipts;
     }),
-    decide:args=>within(db,()=>decide(args)),
+    decide:args=>changed(()=>decide(args)),
+    revision:()=>revision.get()?.v||'0',
     batches:space=>db.prepare('SELECT * FROM batches WHERE space=? ORDER BY id DESC LIMIT 30').all(spaceOf(space)),
     touch:(space,transport)=>db.prepare('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)').run('mcp:'+spaceOf(space),JSON.stringify({at:now(),transport})),
     last:space=>JSON.parse(db.prepare('SELECT v FROM meta WHERE k=?').get('mcp:'+spaceOf(space))?.v??'null'),

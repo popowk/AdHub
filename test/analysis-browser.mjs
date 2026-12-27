@@ -90,6 +90,8 @@ export async function checkBreakdown({page,tool,byAction,click,heading}){
   const result=await tool('get_analysis',scope);
   assert.equal(result.items[8].cost,80);assert.equal(result.items[18].cost,120);
   assert(result.coverage.comparable);
+  await tool('submit_suggestions',{source:'Fixture',query:result.query,snapshot:result.snapshot,analysisDimension:result.dimension,
+    analysisSnapshot:result.analysisSnapshot,suggestions:[{priority:'low',title:'核对小时依据',action:'重新导出',evidence:'模拟',verify:'复查差额'}]});
   await upload([['08:00',180,1100,58,3]]);
   assert(await page.isDisabled('#an-save'));
   await page.check('#an-replace');assert(await page.isDisabled('#an-save'));
@@ -99,6 +101,13 @@ export async function checkBreakdown({page,tool,byAction,click,heading}){
   assert.equal(updated.coverage.different,1);assert.equal(updated.items[18].cost,null);
   assert.equal(result.snapshot,updated.snapshot);assert.notEqual(result.analysisSnapshot,updated.analysisSnapshot);
   assert.equal((await tool('get_review',{level:'material'})).totals.cost,200);
+  await click('.side a[href="#ideas"]');await heading('AI 建议');
+  await page.locator('.reco').filter({hasText:'核对小时依据'}).click();
+  await page.locator('dialog .hint.alert').filter({hasText:'质量检查结果已变化'}).waitFor();
+  await page.click('#origin-analysis');await heading('地域与时段');
+  await page.waitForSelector('.an-hours');await page.waitForSelector('.an-problems');
+  assert.equal(await page.inputValue('#an-target'),[r.platform,r.account,r.objectId].join('/'));
+  console.log('Passed: stale segment warning and return to original dimension, dates and exact object');
   await click('.side a[href="#changes"]');await heading('调整与效果');
   const entry=page.locator('.adj-entry').filter({hasText:'实际调整值'});
   await entry.waitFor();await entry.click();

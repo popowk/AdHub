@@ -71,14 +71,15 @@ export function exploration(ctx){
     const list=items.slice(state.page*pageSize,(state.page+1)*pageSize);
     const keys=['cost','impressions','clicks','ctr','conversions','cpa','qualified','projectCost'];
     const cols=keys.map(k=>'<th>'+metrics[k]+'</th>').join('');
-    const advice=c.comparable?(c.projectReady?'回访已齐，可检查各项样本量。':'回访不完整或与日报无法核对，暂不显示分组项目成本。'):
+    const advice=c.mixedPlatforms?'当前包含两个平台，请先选择单个平台再比较成本和转化。':
+      c.missingTargetDays?'所选投放对象共缺少 '+c.missingTargetDays+' 条按日记录。请核对是否中途开始或结束投放，暂不判断优劣。':c.comparable?(c.projectReady?'回访已齐，可检查各项样本量。':'回访不完整或与日报无法核对，暂不显示分组项目成本。'):
       '日报或维度覆盖不完整、存在差额或周期未结束。以下仅展示已导入数值，暂不判断优劣。';
     return head+`<div class="stack">${controls}<div class="cards">
       ${stat('已拆分消耗',fmt('cost',t.cost),'覆盖 '+t.days+' 个投放日')}
       ${stat('平台转化',number(t.conversions),'转化成本 '+fmt('cpa',t.cpa))}
       ${stat('按日明细覆盖',c.covered+' / '+c.required,'计划或素材 × 日期')}
       ${stat('日报差额',c.different+' 项','回访口径待核对 '+c.crmIssues+' 项')}</div>
-      <div class="hint ${c.comparable?'':'alert'}">${advice}${data.query.platform==='all'?' 两个平台转化定义可能不同，请分平台核实。':''}
+      <div class="hint ${c.comparable?'':'alert'}">${advice}
       ${data.issueCount?`<details class="an-problems"><summary>核对 ${data.issueCount} 项明细（最多列出 10 项）</summary>${data.issues.map(r=>
         `<p>${r.day} · ${e(r.name)} · ${e(r.key)} · ${r.status==='missing'?'缺明细':r.status==='crm'?'回访未对齐':'消耗、展示、点击或转化存在差额'} · 日报 ${fmt('cost',r.baseCost)} / 拆分 ${fmt('cost',r.cost)}</p>`).join('')}</details>`:''}</div>
       ${chart(items,axis)}

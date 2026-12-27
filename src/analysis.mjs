@@ -112,7 +112,9 @@ export function analysisStore(db,{write,records,review,rules,catalog}){
     const daily=Map.groupBy(raw,rowKey),groups=Map.groupBy(raw,r=>r.bucket);
     const accounts=catalog(space).filter(a=>a.level===level&&(platform==='all'||a.platform===platform)&&(!account||a.account===account)&&a.start<=end);
     const known=new Set(rows.map(r=>[r.platform,r.account,r.day].join('/')));
+    const targetDays=new Set(rows.map(targetKey)).size*span(start,end);
     const coverage={required:rows.length,covered:0,missing:0,different:0,crmIssues:0,
+      mixedPlatforms:new Set(rows.map(r=>r.platform)).size>1,missingTargetDays:targetDays-rows.length,
       accountDays:known.size,expected:accounts.length*span(start,end),closed:end<today};
     const issues=[];
     for(const r of rows){
@@ -127,13 +129,14 @@ export function analysisStore(db,{write,records,review,rules,catalog}){
       if(!stats||problem)issues.push({day:r.day,key:targetKey(r),name:r.name,level,platform:r.platform,account:r.account,objectId:r.objectId,
         status:!list.length?'missing':!stats?'different':'crm',crm,baseCost:r.cents/100,cost:list.length?aggregate(list).cost:null});
     }
-    coverage.comparable=!!rows.length&&coverage.closed&&!coverage.missing&&!coverage.different&&coverage.accountDays===coverage.expected;
+    coverage.comparable=!!rows.length&&coverage.closed&&!coverage.missing&&!coverage.different&&
+      !coverage.mixedPlatforms&&!coverage.missingTargetDays&&coverage.accountDays===coverage.expected;
     const totals=aggregate(raw);
     coverage.projectReady=coverage.comparable&&!coverage.crmIssues&&!totals.provisional&&!aggregate(rows).provisional;
     const order=weekly?weekdays:axis==='hour'?hours:[...groups.keys()];
     const items=order.map(bucket=>{
       const list=groups.get(bucket)||[],t=aggregate(list);
-      if(!list.length)return {bucket,rowCount:0,days:0,cost:null,conversions:null,qualified:null,cpa:null,share:null,projectCost:null,eligible:false};
+      if(!list.length)return {bucket,rowCount:0,days:0,cost:null,conversions:null,qualified:null,cpa:null,share:null,projectCost:null,eligible:false,projectEligible:false};
       const eligible=coverage.comparable&&t.cost>=policy.minSpend&&t.conversions>=policy.minConversions;
       const projectEligible=coverage.projectReady&&t.cost>=policy.minSpend&&t.qualified>=policy.minProjects;
       return {...t,bucket,eligible,projectEligible,projectCost:coverage.projectReady?t.projectCost:null,
