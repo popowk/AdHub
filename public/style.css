@@ -65,6 +65,7 @@ dialog.password-dialog{width:min(408px,94vw)}
 .avatar{width:30px;height:30px;border-radius:50%;flex:none;display:grid;place-items:center;background:#dde3ff;color:#464dae;font-size:12px;font-weight:650}
 .main{margin-left:var(--rail);min-width:0}
 .top{height:55px;padding:0 30px 0 25px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12.5px}
+.top .groupname{min-width:5em;white-space:nowrap}
 .top .current{font-weight:500;color:var(--text)}
 .divider{height:15px;width:1px;background:var(--line);margin:0 4px}
 .top-left,.top-right{gap:10px}

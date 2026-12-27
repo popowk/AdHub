@@ -161,7 +161,7 @@ function updateShell(){
   $('.side .brand small').textContent='v'+info.version;
   $('.space-name').textContent=spaces[space];
   $('#space').value=space;
-  $('.top .groupname').textContent=['mcp','data','accounts','jobs','updates','quality'].includes(route)?'连接与数据':'工作台';
+  $('.top .groupname').textContent=['mcp','data','accounts','jobs','updates','quality'].includes(route)?'连接与数据':'投放工作台';
   $('.top .current').textContent=names[route];
   $('.top .chip.demo').hidden=space!=='demo';
 }
