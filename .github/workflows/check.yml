@@ -44,3 +44,95 @@ jobs:
             effects.png
           if-no-files-found: ignore
           retention-days: 3
+
+  docker:
+    name: Container / ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    env:
+      TEST_IMAGE: ghcr.io/popowk/adhub:sha-${{ github.sha }}-${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+      - name: Build, start and recreate the Compose service
+        run: |
+          set -euo pipefail
+          docker compose version
+          node test/docker.mjs
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$TEST_IMAGE")" = "linux/${{ matrix.arch }}"
+      - name: Archive the exact image that passed the test
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          docker save "$TEST_IMAGE" | gzip -1 > adhub-linux-${{ matrix.arch }}.tar.gz
+      - uses: actions/upload-artifact@v6
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: adhub-linux-${{ matrix.arch }}
+          path: adhub-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
+  publish:
+    name: Publish Docker image
+    needs: [verify, docker]
+    if: github.repository == 'popowk/AdHub' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    concurrency:
+      group: adhub-container-publish
+      cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/popowk/adhub
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: adhub-linux-*
+          merge-multiple: true
+      - name: Publish tested architectures and verify the manifest before promoting latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          tag="$IMAGE:sha-$GITHUB_SHA"
+          for arch in amd64 arm64; do
+            docker load -i "adhub-linux-$arch.tar.gz"
+            test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$tag-$arch")" = "linux/$arch"
+            test "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$tag-$arch")" = "$GITHUB_SHA"
+            docker push "$tag-$arch"
+          done
+          docker buildx imagetools create --tag "$tag" "$tag-amd64" "$tag-arm64"
+          docker buildx imagetools inspect "$tag" --raw | jq -e \
+            '[.manifests[].platform | select(.os=="linux") | .architecture] | sort == ["amd64","arm64"]'
+          echo "Published $tag for linux/amd64 and linux/arm64" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA" ]; then
+            docker buildx imagetools create --tag "$IMAGE:latest" "$tag"
+            docker buildx imagetools inspect "$IMAGE:latest"
+            echo "Promoted $IMAGE:latest" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Check anonymous registry access for a new installation
+        run: |
+          if DOCKER_CONFIG="$(mktemp -d)" docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" >/dev/null; then
+            echo "Anonymous image pull is available." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::Anonymous image access unavailable. Check package visibility or use source build / offline archives."
+          fi

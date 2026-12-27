@@ -108,6 +108,8 @@ export function createWeb(shared,updates){
         if(path==='/api/idea')return ok(store.idea(space,q.id));
         if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),demo:store.catalog('demo'),
           runtime:{node:process.versions.node,port,local},
+          ...(env.ADHUB_CONTAINER==='1'?{container:{arch:process.arch,
+            revision:/^[a-f0-9]{40}$/.test(env.ADHUB_REVISION||'')?env.ADHUB_REVISION:null}}:{}),
           hasPassword:!!password,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
           oauth:auth.status(),updates:updates.status(),
           localSetup:local?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB||env.ADHUB_DATA_DIR?dbPath:null}:null});
