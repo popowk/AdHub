@@ -233,7 +233,7 @@ export function studio({info,state,work,v,api,heading,dialog,modal,field,selectF
       <div>${['a','b'].map(k=>`<div class="st-arm"><b class="st-letter ${k}">${k.toUpperCase()}</b><span class="grow">${e(s[k].name)}<small>${e(s[k].key)}　${e(s[k].tags.opening)}</small></span>
         ${s[k].creative?action('asset','查看档案','FolderOpen','data-id="'+s[k].creative.id+'"','link'):''}</div>`).join('')}</div>
       <div class="hint">每组至少 ${s.minimum} ${s.goal==='projectCost'?'个有效项目':'次转化'}，B 相对 A 的成本差异至少 ${s.margin}%。仅比较双方均有报表的完整日期，差异不代表因果关系。${draft?'开始观察后锁定条件。':''}</div>
-      <div class="d-actions">${actions}</div>
+      <div class="d-actions">${o.status==='closed'&&!last?.changed&&['direction','close'].includes(r.status)?btn('pl-source','整理为策略','Lightbulb','btn','data-kind="experiment" data-id="'+o.id+'"'):''}${actions}</div>
       ${last?.changed?'<div class="hint alert">上次结案后数据发生变化。当前展示重新计算的指标，原始结论和当时数据在下方保留。</div>':''}
       ${compareResults(r,s.goal)}
       <div class="note">星号表示回访尚未核实完毕，缺失报表不按零计算。</div>

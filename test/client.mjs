@@ -16,7 +16,7 @@ export async function checkClients(db,origin,token){
     }));
     for(const c of [local,remote]){
       const {tools}=await c.listTools();
-      assert.deepEqual(tools.map(x=>x.name).sort(),['get_assets','get_catalog','get_experiments','get_insights','get_review','list_review_tasks','list_suggestions','submit_suggestions']);
+      assert.deepEqual(tools.map(x=>x.name).sort(),['get_assets','get_catalog','get_experiments','get_goals','get_insights','get_review','get_strategies','list_review_tasks','list_suggestions','submit_suggestions']);
     }
     const read=async(c,name,args={})=>{
       const response=await c.callTool({name,arguments:args});
@@ -33,6 +33,16 @@ export async function checkClients(db,origin,token){
       experimentId:experiment.id,experimentSnapshot:experiment.snapshot,suggestions:[{target:experiment.spec.a.key,priority:'low',title:'继续观察开场',
         action:'延长对照观察时间。',evidence:'演示实验记录',verify:'复核成本'}]});
     assert((await read(remote,'get_experiments',{space:'demo',id:experiment.id})).items[0].suggestions.some(s=>s.id===linked.receipts[0].id));
+    const goal=(await read(local,'get_goals',{space:'demo',platform:'local'})).items[0];
+    const strategy=(await read(remote,'get_strategies',{space:'demo',platform:'local',metric:goal.spec.metric})).items[0];
+    const data=await read(remote,'get_review',goal.query);
+    const tied={source:'SDK',query:data.query,snapshot:data.snapshot,goalId:goal.id,goalSnapshot:goal.snapshot,
+      strategyId:strategy.id,strategySnapshot:strategy.snapshot,suggestions:[{priority:'medium',target:data.objects[0].key,
+        title:'核对项目转化',action:'先核实留资。',evidence:'演示预算及回访',verify:'查看项目成本。'}]};
+    const received=(await read(remote,'submit_suggestions',tied)).receipts[0];
+    assert.equal((await read(local,'submit_suggestions',tied)).receipts[0].duplicate,true);
+    assert((await read(local,'get_goals',{space:'demo',id:goal.id})).items[0].suggestions.some(s=>s.id===received.id));
+    console.log('Passed: budget and strategy attribution across both MCP transports');
     const catalog=await read(remote,'get_catalog');
     assert.equal(catalog.accounts.length,1);
     const {query,snapshot,objects}=await read(local,'get_review',{level:'material'});

@@ -18,7 +18,7 @@ export function createWeb(shared,updates){
   if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   const same=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -77,6 +77,9 @@ export function createWeb(shared,updates){
       }
       if(get){
         const space=spaceOf(q.space);
+        if(path==='/api/goals')return ok(store.planning.list(q));
+        if(path==='/api/strategies')return ok(store.knowledge.list(q,true));
+        if(path==='/api/strategies/source')return ok(store.knowledge.candidate(q));
         if(path==='/api/studio/library')return ok(store.studio.library(q,true));
         if(path==='/api/studio/experiments')return ok(store.studio.studies(q,true));
         if(path==='/api/studio/targets')return ok(store.studio.listTargets(space));
@@ -127,6 +130,8 @@ export function createWeb(shared,updates){
       if(path==='/api/import')return ok(store.importRows(body.rows,body.crmOnly?'CRM':pick(body.source??'CSV',['CSV','XLSX'],'来源'),body.crmOnly===true));
       if(path==='/api/alerts/rules')return ok(store.saveRules(body));
       if(path==='/api/alerts/resolve')return ok(store.resolveAlert(body));
+      if(path==='/api/goals')return ok(store.planning.change(body));
+      if(path==='/api/strategies')return ok(store.knowledge.change(body));
       if(path==='/api/studio/asset')return ok(store.studio.assetAction(body));
       if(path==='/api/studio/experiment')return ok(store.studio.studyAction(body));
       if(path==='/api/studio/remove-video')return ok(await remove(store.studio,dbPath,body));
