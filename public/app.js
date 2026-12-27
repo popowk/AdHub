@@ -112,16 +112,18 @@ async function refresh(loadInfo=false) {
   render();
 }
 const nav=[['home','LayoutGrid'],['reports','FileText'],['goals','Target'],['plan','ChartNoAxesColumn'],['material','Clapperboard'],['library','FolderOpen'],['experiments','Waypoints'],['compare','ChartPie'],['audience','ChartColumnBig'],['alerts','Bell'],['ideas','Sparkles'],['changes','History'],['strategies','BookOpen'],['data','Database'],['accounts','Building2'],['quality','ListChecks'],['jobs','Clock3'],['mcp','Plug'],['updates','Settings2']];
+const spaces={live:'正式空间',demo:'演示空间'};
 function sidebar(){
-  const link=([k,i])=>`<a href="#${k}" class="${state.route===k?'active':''}">${icon(i)}${names[k]}${k==='alerts'&&v.insights.open?`<span class="count warn">${v.insights.open}</span>`:''}${k==='ideas'&&ideas.unread?`<span class="count">${ideas.unread}</span>`:''}</a>`;
+  const link=([k,i])=>`<a href="#${k}">${icon(i)}${names[k]}${['alerts','ideas'].includes(k)?
+    `<span class="count${k==='alerts'?' warn':''}" hidden></span>`:''}</a>`;
   return `<button data-act="menu" class="scrim" aria-label="收起导航"></button><aside class="side">
     <div class="brand"><img src="/mark.svg" alt="">AdHub <small>v${info.version}</small>${ghost('menu','关闭','X')}</div>
-    <label class="workspace"><span class="mini">${icon('Layers')}</span>${state.space==='live'?'正式空间':'演示空间'}${icon('ChevronsUpDown')}
-      <select id="space" aria-label="切换空间">${options({live:'正式空间',demo:'演示空间'},state.space)}</select></label>
+    <label class="workspace"><span class="mini">${icon('Layers')}</span><span class="space-name"></span>${icon('ChevronsUpDown')}
+      <select id="space" aria-label="切换空间">${options(spaces,state.space)}</select></label>
     <div class="navlabel">工作台</div>${nav.slice(0,13).map(link).join('')}
     <div class="navlabel">连接与数据</div>${nav.slice(13).map(link).join('')}
     <div class="grow"></div>
-    ${btn('theme',theme()==='dark'?'浅色模式':'深色模式',theme()==='dark'?'Sun':'Moon','sidebtn ghost')}
+    ${btn('theme','',null,'sidebtn ghost')}
     <div class="sidefoot"><div class="account">${info.hasPassword?`
       <button type="button" class="account-password grow" aria-label="修改密码" data-act="password" aria-haspopup="dialog">
         <span class="avatar">AH</span><span class="account-label"><b>AdHub</b><span class="link">修改密码</span></span>
@@ -129,9 +131,39 @@ function sidebar(){
       '<div class="avatar">AH</div><div><b>AdHub</b><div class="note">本机工作台</div></div>'}</div></div></aside>`;
 }
 function topbar(){
-  return `<header class="top"><div class="flex top-left">${ghost('menu','切换侧栏','PanelLeft')}<span class="divider"></span><span class="groupname">${['mcp','data','accounts','jobs','updates','quality'].includes(state.route)?'连接与数据':'工作台'}</span>${icon('ChevronRight')}<span class="current">${names[state.route]}</span></div>
-    <div class="flex top-right">${state.space==='demo'?badge('demo','演示数据'):''}
+  return `<header class="top"><div class="flex top-left">${ghost('menu','切换侧栏','PanelLeft')}<span class="divider"></span><span class="groupname"></span>${icon('ChevronRight')}<span class="current"></span></div>
+    <div class="flex top-right">${badge('demo','演示数据')}
     ${ghost('refresh','刷新报表与建议','RefreshCw')}<button class="btn primary" data-act="import">${icon('Upload')}导入数据</button></div></header>`;
+}
+// Keep the scroll container and its icons mounted across navigation and refresh.
+function updateShell(){
+  if(!app.querySelector('.main')){
+    app.innerHTML=sidebar()+`<main class="main">${topbar()}<div class="content"></div></main>`;
+  }
+  const {route,space}=state;
+  for(const link of app.querySelectorAll('.side a')){
+    const key=link.hash.slice(1),selected=key===route;
+    link.classList.toggle('active',selected);
+    if(selected)link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+    const count=link.querySelector('.count');
+    if(count){
+      const n=key==='alerts'?v.insights.open:ideas.unread;
+      count.hidden=!n;
+      count.textContent=n?String(n):'';
+    }
+  }
+  const mode=$('.sidebtn[data-act=theme]');
+  if(mode.dataset.theme!==theme()){
+    mode.dataset.theme=theme();
+    mode.innerHTML=theme()==='dark'?icon('Sun')+'浅色模式':icon('Moon')+'深色模式';
+  }
+  $('.side .brand small').textContent='v'+info.version;
+  $('.space-name').textContent=spaces[space];
+  $('#space').value=space;
+  $('.top .groupname').textContent=['mcp','data','accounts','jobs','updates','quality'].includes(route)?'连接与数据':'投放工作台';
+  $('.top .current').textContent=names[route];
+  $('.top .chip.demo').hidden=space!=='demo';
 }
 function filters(){
   const all=accounts().filter(a=>a.platform===state.platform&&a.level===state.level);
@@ -203,13 +235,14 @@ function ideasPage(){
         ${total>30||state.ideaPage?pager(state.ideaPage,total,30,'idea-page'):''}</div>`;
 }
 function dataPage(){
-  const data=accounts();
+  const data=accounts(),connectFirst=state.space==='demo'||!data.length;
+  const connection=manage().connection();
   return heading('每个账户的计划报表和素材报表分开统计。',`<div class="tools">${btn('sync','同步平台','RefreshCw')}${btn('an-import','导入维度明细','ChartColumnBig')}${btn('crm','导入销售回访','FileSpreadsheet')}</div>`)+
-    `<div class="stack"><div class="panel"><div class="list-h"><h2>已接入数据</h2><span class="muted">${state.space==='demo'?'演示空间':'正式空间'}</span></div>
+    `<div class="stack">${connectFirst?connection:''}<div class="panel"><div class="list-h"><h2>已接入数据</h2><span class="muted">${state.space==='demo'?'演示空间':'正式空间'}</span></div>
     ${data.length?`<div class="scroll"><table><thead><tr><th>平台</th><th>账户 ID</th><th>报表层级</th><th>日期范围</th><th>已回访 / 记录</th><th></th></tr></thead>
     <tbody>${data.map((r,i)=>`<tr><td>${platform(r.platform)}</td><td>${e(r.account)}</td><td>${levels[r.level]}</td><td>${r.start} — ${r.end}</td>
     <td>${r.crmRows} / ${r.records}</td><td>${btn('open-data','复盘','ChartSpline','link','data-value="'+i+'"')}</td></tr>`).join('')}</tbody></table></div>`:empty('Database','还没有正式数据','导入 XLSX、CSV 或连接巨量开放平台。',btn('import','导入数据','Upload'))}</div>
-    ${manage().connection()}
+    ${connectFirst?'':connection}
     <section class="panel"><div class="list-h"><h2>最近导入</h2></div>${batches.length?`<div class="scroll"><table><thead><tr><th>时间 · 北京</th><th>来源</th><th>日期范围</th><th>新增行</th><th>更新行</th></tr></thead>
     <tbody>${batches.map(b=>`<tr><td>${dateTime(b.ts)}</td><td>${e(b.source)}</td><td>${b.start} – ${b.end}</td><td>${b.records-b.updated}</td><td>${b.updated}</td></tr>`).join('')}</tbody></table></div>`:empty('History','暂无导入记录')}</section></div>`;
 }
@@ -248,7 +281,8 @@ function render(){
   const sync=v.freshness;
   const warning=sync?.issueCount&&['home','plan','material','compare','alerts','audience'].includes(state.route)?
     `<div class="hint alert between wrap" role="status"><span>${sync.blocked?'本期日报未同步成功，金额可能包含旧记录。暂停提交建议和预算试算。':sync.previousBlocked?'对比期日报未更新，请暂缓判断环比变化。':sync.stale.length?'部分地域或小时明细未更新，请核对后使用。':'对比期明细存在同步缺口。'}</span><a class="link" href="#accounts">核对同步记录</a></div>`:'';
-  app.innerHTML=sidebar()+`<main class="main">${topbar()}<div class="content">${warning}${content}</div></main>`;
+  updateShell();
+  $('.main>.content').innerHTML=warning+content;
   if($('#trend')){observer=new ResizeObserver(plotNow);observer.observe($('#trend'));plotNow()}
 }
 function dialog(title,body,css=''){
@@ -263,8 +297,8 @@ function passwordDialog(){
   dialog('修改密码',`<form id="password-form" method="post">
     <input name="username" value="AdHub" autocomplete="username" hidden>
     ${field('当前密码','<input type="password" name="currentPassword" required autocomplete="current-password">')}
-    ${field('新密码','<input type="password" name="newPassword" required maxlength="512" placeholder="12 至 256 个字符" autocomplete="new-password">')}
-    ${field('确认新密码','<input type="password" name="confirmPassword" required maxlength="512" autocomplete="new-password">')}
+    ${field('新密码','<input type="password" name="newPassword" required autocomplete="new-password">')}
+    ${field('确认新密码','<input type="password" name="confirmPassword" required autocomplete="new-password">')}
     <label class="password-show"><input type="checkbox" id="show-new-password">显示新密码</label>
     <p class="note">修改后所有设备都需重新登录。MCP 令牌和巨量授权不变。</p>
     <div class="d-actions">${btn('close','取消')}<button class="btn primary" type="submit">保存新密码</button></div>
@@ -290,8 +324,8 @@ function passwordDialog(){
   form.onsubmit=async ev=>{
     ev.preventDefault();
     if(save.disabled)return;
-    const next=newPassword.value,length=[...next].length;
-    if(!next.trim()||length<12||length>256)return warn('新密码需为 12 至 256 个字符，不能全为空格',newPassword);
+    const next=newPassword.value;
+    if(!next.trim()||/[\x00-\x1f\x7f]/.test(next))return warn('新密码不能为空、全为空格或包含控制字符',newPassword);
     if(next===currentPassword.value)return warn('新密码不能与当前密码相同',newPassword);
     if(next!==confirmPassword.value)return warn('两次输入的新密码不一致',confirmPassword);
     alert.hidden=true;
@@ -356,8 +390,9 @@ function openSource(mode,initial){
     confirm.disabled=true;slot.hidden=true;prepared=null;
     if(sync){
       const ready=info.apiEnabled[settings.platform];
-      $('#auth-note').textContent=ready?'通过已配置的授权读取报表，单次最多 30 天。':
-        '请先在数据来源完成巨量授权，或使用文件导入。';
+      $('#auth-note').innerHTML=ready?'通过已配置的授权读取报表，单次最多 30 天。':
+        '此平台尚未连接。'+btn('manage-setup','查看接入指南','BookOpen','link')+'，也可以'+
+        btn('import','导入报表',null,'link','data-value="'+e(settings.platform)+'"')+'。';
       confirm.disabled=!ready||!settings.account;
       return;
     }

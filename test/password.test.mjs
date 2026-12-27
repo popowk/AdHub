@@ -53,7 +53,7 @@ test('changing a password requires the current session, matching Origin and curr
   assert.equal((await change(cookie,initial,next,{}, {origin:'https://other.example.test'})).status,403);
   assert.equal((await change(cookie,initial,next,{}, {'content-type':'text/plain'})).status,415);
   assert.equal((await change(cookie,'incorrect',next)).status,400);
-  for(const value of ['short',' '.repeat(12),'😀'.repeat(6),initial,token,'x'.repeat(257),true,undefined]){
+  for(const value of ['','  ','\t','a\nb','\x00','\ud800',initial,token,true,undefined]){
     assert.equal((await change(cookie,initial,value)).status,400);
   }
   assert.equal((await change(cookie,initial,next,{confirmPassword:'no'})).status,400);
@@ -108,6 +108,32 @@ test('a successful change revokes other sessions, persists across reloads, prote
   process.env.ADHUB_PASSWORD=reset;boot();
   assert.equal((await login(last)).status,401);
   assert.equal((await login(reset)).status,200);
+});
+
+test('web passwords accept one character and long Unicode without truncation or a legacy rollback lockout',async t=>{
+  const {initial,login,change,call,boot,setPrevious,rollbacks}=setup(t);
+  setPrevious('0.5.2');
+  const first=await login(initial);
+  assert.equal((await change(first.cookie,initial,'猫')).status,200);
+  boot();
+  const short=await login('猫');
+  assert.equal(short.status,200);
+  const long='🌱'.repeat(4096)+'end';
+  assert.equal((await change(short.cookie,'猫',long)).status,200);
+  boot();
+  assert.equal((await login('猫')).status,401);
+  assert.equal((await login(long.slice(0,-1))).status,401);
+  const session=await login(long);
+  assert.equal(session.status,200);
+  const rollback={op:'rollback',expected:'0.5.2'};
+  assert.equal((await call('/api/info',session.cookie)).body.updates.rollbackBlocked,true);
+  assert.equal((await call('/api/updates',session.cookie,rollback)).status,409);
+  assert.equal(rollbacks(),0);
+  assert.equal((await change(session.cookie,long,'x')).status,200);
+  boot();
+  const again=await login('x');
+  assert.equal(again.status,200);
+  assert.equal((await call('/api/updates',again.cookie,rollback)).status,200);
 });
 
 test('concurrent changes cannot both commit, and a failed write keeps the last credential and session',async t=>{

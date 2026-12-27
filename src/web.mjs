@@ -29,6 +29,12 @@ export function createWeb(shared,updates){
   const assets=new Map(['index.html','app.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
+  // Keep every icon available synchronously, even with no-store responses.
+  const symbols=assets.get('/icons.svg')[1].toString()
+    .replace('<svg ','<svg aria-hidden="true" width="0" height="0" style="position:absolute" ')
+    .replaceAll('<symbol id="','<symbol id="adhub-icon-');
+  const page=assets.get('/');
+  page[1]=Buffer.from(page[1].toString().replace('<!-- icon-sprite -->',()=>symbols));
   const same=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
   const keyOf=req=>req.headers.cookie?.match(/(?:^|; *)adhub=([a-f0-9]{64})(?:;|$)/)?.[1];
   function loginOK(req){return !credentials.enabled || (sessions.get(keyOf(req))??0)>Date.now()}
@@ -40,7 +46,8 @@ export function createWeb(shared,updates){
   function updateStatus(){
     const status=updates.status();
     // Old versions only understand the initial .env password.
-    const blocked=credentials.changed&&status.previous&&/^0\.([0-4]\.\d+|5\.[01])$/.test(status.previous);
+    const blocked=credentials.changed&&status.previous&&(/^0\.([0-4]\.\d+|5\.[01])$/.test(status.previous)||
+      status.previous==='0.5.2'&&credentials.requiresWideInput);
     return blocked?{...status,rollbackBlocked:true}:status;
   }
   function connect(){
@@ -152,8 +159,7 @@ export function createWeb(shared,updates){
       const chunks=[];let bytes=0;
       for await(const buf of req){
         bytes+=buf.length;
-        if(changing&&bytes>16384)return send(413,{error:'密码请求过大'});
-        if(bytes>(['/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:'请求过大，请分批导入'});
+        if(bytes>(['/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:changing||path==='/api/login'?'请求体超过服务大小限制':'请求过大，请分批导入'});
         chunks.push(buf);
       }
       let body;
@@ -235,7 +241,7 @@ export function createWeb(shared,updates){
       if(path==='/api/updates'){
         check(allowed.includes(req.headers.origin)&&new URL(req.headers.origin).host===req.headers.host,'请从工作台的配置地址发起更新');
         if(body.op==='rollback'&&updateStatus().rollbackBlocked)
-          return send(409,{error:'上一版本不支持网页改密，回退会使初始密码重新生效，已阻止此次操作'});
+          return send(409,{error:'上一版本无法使用当前网页密码登录，已阻止回退'});
         try{return ok(await updates.action(body.op,body.expected))}
         catch(e){return send(400,{error:e.message})}
       }

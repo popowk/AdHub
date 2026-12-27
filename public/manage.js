@@ -4,21 +4,57 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
   const oauth=info.oauth,u=info.updates;
   const ids=()=>`<datalist id="account-list">${[...new Set([...oauth.accounts,...info.live.map(x=>x.account)])]
     .map(id=>`<option value="${e(id)}"></option>`).join('')}</datalist>`;
+  const configured=oauth.configured&&location.origin===new URL(oauth.redirect).origin;
+  const connected=info.apiEnabled.local||info.apiEnabled.ad;
+  const title=oauth.stored?'重新授权':'授权登录';
   function connection(){
-    const title=oauth.linked?'重新授权':'授权登录';
-    const configured=oauth.configured&&location.origin===new URL(oauth.redirect).origin;
     return `<section class="panel pad stack">
       <div class="between wrap"><h2 class="flex">${icon('Link2')}巨量开放平台</h2>
         <div class="tools">${oauth.stored?btn('manage-unlink','解除本机绑定'):''}
+        ${configured?btn('manage-setup','接入指南','BookOpen'):''}
         ${btn(configured?'manage-link':'manage-setup',configured?title:'配置授权','ArrowRight','btn primary')}</div></div>
       ${oauth.problem?`<div class="hint alert">${e(oauth.problem)}</div>`:''}
       ${['local','ad'].map(k=>`<div class="between wrap">${platform(k)}<div class="tools">
         ${badge(info.apiEnabled[k]?'good':'',oauth.fixed[k]?'固定令牌':info.apiEnabled[k]?'已绑定 OAuth':'未连接')}
-        ${btn('sync','同步报表','CloudDownload','btn','data-value="'+k+'"')}</div></div>`).join('')}
-      <div class="between wrap"><p class="note">${oauth.linked?'已绑定一个巨量登录账号，工作台会自动续期。当前访问令牌有效至 '+dateTime(oauth.validUntil)+'。':'可通过授权登录或服务端固定令牌读取报表。未授权时仍可导入文件。'}固定令牌优先。</p>
-        ${btn('manage-setup','查看配置','Settings2','link')}</div>
+        ${info.apiEnabled[k]?btn('sync','同步报表','CloudDownload','btn','data-value="'+k+'"'):btn('import','导入报表','Upload','btn','data-value="'+k+'"')}</div></div>`).join('')}
+      <div class="between wrap setting-line"><p class="note">${oauth.linked?'OAuth 登录仅绑定一个账号。两个平台的报表权限请分别核对。':
+          configured?'应用已配置，请在授权时一次勾选需要的账户。':'自动同步需要配置巨量开放平台应用。也可以直接导入 CSV 或 XLSX。'}
+        ${oauth.fixed.local||oauth.fixed.ad?'已设置固定令牌的平台优先使用固定令牌。':''}</p>
+        ${connected?btn('manage-accounts','前往账户管理','ArrowRight','link'):''}</div>
       ${oauth.accounts.length?`<div class="note">授权返回的账户 ID · ${oauth.accounts.slice(0,10).map(e).join('、')}${oauth.accounts.length>10?' 等':''}。请用实际有报表权限的账户 ID。</div>`:''}
     </section>`;
+  }
+  function setup(){
+    const site=new URL(oauth.redirect).origin;
+    const warning=!oauth.secure?'请先为工作台配置 HTTPS。':location.origin!==site?'请从 '+site+' 打开工作台授权。':'';
+    dialog('配置巨量授权',`<div class="stack setup ocean-guide">
+      ${warning?`<div class="hint alert">${e(warning)}</div>`:''}
+      <section><div class="between"><h3>1. 申请报表读取权限</h3>
+        <a class="link" href="https://open.oceanengine.com/" target="_blank" rel="noreferrer">巨量引擎开放平台 ${icon('ArrowUpRight')}</a></div>
+        <p>完成开发者认证后，在「APPID 管理」创建或选择 Marketing API 应用。按使用的平台申请权限。</p>
+        <div class="ocean-scopes">
+          <div>${platform('local')}<p>数据报表（单元、素材）。通过抖音来客获取账户时，还需申请「查询本地推账户」。</p></div>
+          <div>${platform('ad')}<p>自定义报表（含可用指标和维度）。通过巨量引擎工作台获取子账户时，还需申请账户列表权限。</p></div>
+        </div>
+        <div class="between"><b>应用回调地址</b>${btn('manage-url','复制回调地址','Copy','link')}</div>
+        <pre id="ocean-callback">${e(oauth.redirect)}</pre>
+      </section>
+      <section class="setting-line"><div class="between"><h3>2. 配置 AdHub 服务</h3>
+        ${badge(oauth.configured?'good':'',oauth.configured?'已配置应用':'待配置应用')}</div>
+        <p>将应用 ID 和密钥填入 AdHub 安装目录的 .env，保留原有设置。密钥只放在服务器上。</p>
+        <pre>ADHUB_OCEAN_APP_ID=应用ID\nADHUB_OCEAN_SECRET=应用密钥</pre>
+        <p>一键安装的服务在终端执行 <code>systemctl restart adhub</code>。由宝塔 Node 项目托管时，在面板重启项目。然后刷新本页。</p>
+      </section>
+      <section class="setting-line"><h3>3. 授权并核对一天的报表</h3>
+        <p>点「授权登录」，一次勾选需要的账户。每个工作台只绑定一个巨量登录账号，重新授权会替换原绑定。</p>
+        <p>在「正式空间 → 账户管理 → 读取授权账户」分别选择两个平台，添加实际投放账户。先同步昨天的计划和素材，核对消耗、点击和转化，再启用自动复盘。</p>
+      </section>
+      <details><summary>暂时没有应用，或两个平台使用不同账号</summary>
+        <p>可在「导入数据」中按平台、层级导入日报。已有独立访问令牌时，可在 .env 设置本地推的 ADHUB_LOCAL_TOKEN 或巨量营销的 ADHUB_AD_TOKEN 后重启。固定令牌优先，需自行更新。</p></details>
+      <div class="d-actions">${btn('import','导入数据','Upload')}
+        ${connected?btn('manage-accounts','前往账户管理','ArrowRight','btn primary'):
+          configured?btn('manage-link',title,'ArrowRight','btn primary'):btn('close','知道了',null,'btn primary')}</div>
+    </div>`,'wide');
   }
   function updatePage(){
     const latest=u.latest,available=latest?.newer&&latest.compatible;
@@ -34,7 +70,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
         ${latest?`<div class="between wrap setting-line"><span>最新稳定版</span><a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub/releases/tag/v${latest.version}">v${latest.version} · SHA-256 ${latest.sha.slice(0,10)} ${icon('ArrowUpRight')}</a></div>`:''}
         <div class="between wrap setting-line"><span>运行环境</span><span class="muted">Node.js ${e(info.runtime.node)} · 端口 ${info.runtime.port} · ${info.runtime.local?'本机访问':'外部访问'}</span></div>
         <div class="between wrap setting-line"><span>基础版本</span><span class="muted">v${e(u.base)}</span></div>
-        <div class="between wrap setting-line"><span>上一版本</span>${u.rollbackBlocked?'<span class="muted">旧版不支持网页改密，已停用回退</span>':u.previous&&!u.disabled?btn('manage-rollback','切换至 v'+u.previous,'History'):'<span class="muted">暂无可切换版本</span>'}</div>
+        <div class="between wrap setting-line"><span>上一版本</span>${u.rollbackBlocked?'<span class="muted">旧版不兼容当前密码，已停用回退</span>':u.previous&&!u.disabled?btn('manage-rollback','切换至 v'+u.previous,'History'):'<span class="muted">暂无可切换版本</span>'}</div>
       </section>
       <section class="panel pad stack"><h2 class="flex">${icon('ShieldCheck')}更新与恢复</h2>
         <p>只从 <a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub">popowk/AdHub</a> 的正式发布页获取热更新包。先核对 SHA-256 和启动器兼容性，试运行通过后再切换。</p>
@@ -83,11 +119,13 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
   async function act(b){
     const op=b.dataset.act.slice(7),id=Number(b.dataset.id)||undefined;
     if(op==='live'){switchSpace('live');return refresh(true)}
-    if(op==='setup')return dialog('配置巨量授权',`<div class="stack setup"><p>在巨量开放平台创建应用，为需要的账户申请报表读取权限。将应用回调地址设置为</p>
-      <pre>${e(oauth.redirect)}</pre>${btn('manage-url','复制回调地址','Copy')}
-      <p>在服务端配置下列环境变量，重启服务后点击「授权登录」。密钥请保留在服务端。</p>
-      <pre>ADHUB_OCEAN_APP_ID=应用ID\nADHUB_OCEAN_SECRET=应用密钥</pre>
-      <p class="note">${!oauth.secure?'非本机访问请配置 HTTPS。':location.origin!==new URL(oauth.redirect).origin?'请访问 '+e(new URL(oauth.redirect).origin)+' 完成授权。':'应用需允许所填回调地址。也可继续使用 ADHUB_LOCAL_TOKEN 和 ADHUB_AD_TOKEN。'}</p></div>`);
+    if(op==='setup')return setup();
+    if(op==='accounts'){
+      modal.close();
+      if(state.space!=='live')switchSpace('live');
+      if(location.hash==='#accounts')return refresh(true);
+      location.hash='#accounts';return;
+    }
     if(op==='url')return copy(oauth.redirect);
     if(op==='link'&&oauth.stored)return verify('重新授权','授权成功后，原来的巨量登录绑定会被替换。请一并勾选需要保留的账户。','link','继续授权');
     if(op==='link'||op==='do-link'){const result=await api('oauth/begin',{});location.assign(result.url);return}

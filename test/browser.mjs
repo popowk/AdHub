@@ -48,15 +48,63 @@ try{
   const click=selector=>page.locator(selector).first().click();
   const heading=async s=>page.locator('h1').filter({hasText:s}).first().waitFor();
   const width=async()=>{
-    const m=await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth]);
+    // Compare the zero-margin body to the scrollable document. innerWidth
+    // includes the reserved desktop scrollbar gutter on classic scrollbars.
+    const m=await page.evaluate(()=>[document.body.clientWidth,document.documentElement.scrollWidth]);
     assert.equal(m[0],m[1],'layout '+m.join('/'));
   };
+  const spriteRequests=[];
+  page.on('request',r=>{if(new URL(r.url()).pathname==='/icons.svg')spriteRequests.push(r.url())});
   await page.goto(origin);
   await page.fill('input[name=password]',password);
   await page.click('form button');
   await heading('投放总览');
   await page.waitForSelector('#trend svg path[stroke-width]');
   await width();
+  // The sidebar overflows in short windows. Navigation must not recreate it.
+  await page.setViewportSize({width:1280,height:720});
+  const shell=await page.evaluateHandle(()=>{
+    const side=document.querySelector('.side');
+    side.scrollTop=100;
+    const icons=[...document.querySelectorAll('.side a svg, .top svg')];
+    return {side,offset:side.scrollTop,icons,positions:icons.map(el=>{const {x,y}=el.getBoundingClientRect();return {x,y}})};
+  });
+  const assertStable=async()=>{
+    const result=await page.evaluate(({side,offset,icons,positions})=>{
+      const current=[...document.querySelectorAll('.side a svg, .top svg')];
+      return {scrolled:offset===100&&side.scrollTop===offset,
+        stable:icons.length===current.length&&icons.every((el,i)=>{
+          const {x,y}=el.getBoundingClientRect();
+          return el===current[i]&&x===positions[i].x&&y===positions[i].y;
+        }),
+        drawn:icons.every(el=>el.querySelector('use')?.getAttribute('href').startsWith('#')&&el.getBBox().width>0)};
+    },shell);
+    assert.deepEqual(result,{scrolled:true,stable:true,drawn:true});
+  };
+  await click('.side a[href="#changes"]');await heading('调整与效果');
+  assert.equal(await page.locator('.side [aria-current=page]').getAttribute('href'),'#changes');
+  await assertStable();
+  await byAction('refresh').click();await page.locator('#notice').filter({hasText:'已刷新'}).waitFor();
+  await assertStable();
+  await click('.side a[href="#data"]');await heading('数据来源');await assertStable();
+  await shell.dispose();
+  await byAction('manage-setup').click();
+  assert.equal(await page.locator('#ocean-callback').textContent(),origin+'/oauth/ocean/callback');
+  const guide=page.locator('.ocean-guide');
+  for(const term of ['巨量本地推','自定义报表','ADHUB_OCEAN_APP_ID','读取授权账户'])
+    assert((await guide.textContent()).includes(term));
+  assert(!(await guide.textContent()).includes('local-test-app-only'));
+  await page.setViewportSize({width:360,height:780});
+  assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await byAction('close').click();
+  await page.locator('button[data-act=import][data-value=ad]').click();
+  assert.equal(await page.inputValue('#input-platform'),'ad');
+  await byAction('close').click();
+  await page.setViewportSize({width:1440,height:920});
+  await click('.side a[href="#home"]');await heading('投放总览');
+  await page.waitForSelector('#trend svg path[stroke-width]');
+  assert.deepEqual(spriteRequests,[]);
+  console.log('Passed: persistent navigation, scroll position, inline SVGs, mobile setup guide and platform import');
   // Desktop cancellation must clear the DOM, including a partially typed password.
   const passwordButton=page.getByRole('button',{name:'修改密码',exact:true});
   await passwordButton.click();
@@ -221,6 +269,9 @@ try{
   await page.goto(callback);await heading('数据来源');
   await page.getByText('已绑定 OAuth',{exact:true}).first().waitFor();
   assert(!page.url().includes('auth_code'));
+  await byAction('manage-accounts').click();await heading('账户管理');
+  assert.equal(await page.inputValue('#space'),'live');
+  assert(await byAction('ac-discover').isVisible());
   const info=await page.evaluate(async()=>await (await fetch('/api/info')).json());
   assert(!JSON.stringify(info).includes('private-credential'));
   assert(!JSON.stringify(info).includes('local-test-app-only'));
@@ -284,13 +335,19 @@ try{
   // Run this after a hot install and rollback to verify the packaged browser code.
   await page.locator('.top [data-act=menu]').click();
   await passwordButton.click();
-  const form=page.locator('#password-form'),nextPassword='AdHub # '+randomBytes(18).toString('hex');
+  const form=page.locator('#password-form'),nextPassword=randomBytes(3).toString('hex');
   const oldField=form.locator('[name=currentPassword]'),newField=form.locator('[name=newPassword]');
   const confirm=form.locator('[name=confirmPassword]'),save=form.locator('[type=submit]');
   assert(await page.locator('.password-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await oldField.fill('wrong');
-  await newField.fill('short');await confirm.fill('short');await save.click();
-  await form.getByRole('alert').filter({hasText:'12 至 256'}).waitFor();
+  for(const input of [newField,confirm]){
+    assert.equal(await input.getAttribute('minlength'),null);
+    assert.equal(await input.getAttribute('maxlength'),null);
+    await input.fill('🌱'.repeat(600));
+    assert.equal(await input.inputValue(),'🌱'.repeat(600));
+  }
+  await newField.fill('  ');await confirm.fill('  ');await save.click();
+  await form.getByRole('alert').filter({hasText:'全为空格'}).waitFor();
   await newField.fill(nextPassword);await save.click();
   await form.getByRole('alert').filter({hasText:'两次输入'}).waitFor();
   await confirm.fill(nextPassword);await form.locator('#show-new-password').check();
@@ -314,6 +371,7 @@ try{
   assert.equal((await current()).hasPassword,true);
   assert((await tool('list_suggestions',{})).items);
   console.log('Passed: desktop cancellation, 360px change password, revoke, re-login, unchanged MCP access');
+  assert.deepEqual(spriteRequests,[]);
   assert.deepEqual(errors,[]);
   console.log('Passed: login, isolation, responsive navigation, CSV import, XLSX feedback, HTTP MCP, review decisions, setup, theme');
 }finally{

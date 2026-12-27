@@ -5,7 +5,7 @@ import {check} from './domain.mjs';
 const derive=promisify(scrypt);
 const params={N:32768,r:8,p:3,maxmem:64*1024*1024};
 const equal=(a,b)=>a.length===b.length&&timingSafeEqual(a,b);
-const format=/^scrypt1:([0-9a-f]{32}):([0-9a-f]{64}):([0-9a-f]{32}):([0-9a-f]{64})$/;
+const format=/^scrypt1(?:-wide)?:([0-9a-f]{32}):([0-9a-f]{64}):([0-9a-f]{32}):([0-9a-f]{64})$/;
 const hex=s=>Buffer.from(s,'hex');
 async function verifier(password){
   const salt=randomBytes(16);
@@ -27,7 +27,6 @@ export function webPassword(store,bootstrap,token){
     if(invalid||typeof value!=='string'||!value||!value.isWellFormed())return false;
     const entry=saved;
     if(!entry)return !!bootstrap&&equal(Buffer.from(value),Buffer.from(bootstrap));
-    if(value.length>512)return false;
     const key=await derive(value,hex(entry[3]),32,params);
     return saved===entry&&equal(key,hex(entry[4]));
   }
@@ -42,8 +41,7 @@ export function webPassword(store,bootstrap,token){
   }
   async function change({currentPassword,newPassword,confirmPassword},stillSignedIn){
     check(typeof newPassword==='string'&&newPassword.isWellFormed()&&newPassword.trim()&&
-      !/[\x00-\x1f\x7f]/.test(newPassword)&&newPassword.length<=512&&
-      [...newPassword].length>=12&&[...newPassword].length<=256,'新密码需为 12 至 256 个字符，不能全为空格或包含控制字符');
+      !/[\x00-\x1f\x7f]/.test(newPassword),'新密码不能为空、全为空格或包含控制字符');
     check(newPassword===confirmPassword,'两次输入的新密码不一致');
     check(newPassword!==currentPassword,'新密码不能与当前密码相同');
     check(newPassword!==token&&newPassword!==bootstrap,'请换用独立的新密码，不能使用初始密码或 MCP 令牌');
@@ -51,7 +49,11 @@ export function webPassword(store,bootstrap,token){
     const marker=saved?saved[1]+':'+saved[2]:await verifier(bootstrap);
     const next=await verifier(newPassword);
     check(stillSignedIn(),'登录已失效，请重新登录');
-    commit('scrypt1:'+marker+':'+next);
+    // 0.5.2 rejects login inputs over 512 UTF-16 units before verifying them.
+    // Tag only those records so a rollback cannot lock the user out.
+    const scheme=newPassword.length>512?'scrypt1-wide':'scrypt1';
+    commit(scheme+':'+marker+':'+next);
   }
-  return {matches,loggedIn,change,get enabled(){return !!bootstrap||raw!==undefined},get changed(){return raw!==undefined}};
+  return {matches,loggedIn,change,get enabled(){return !!bootstrap||raw!==undefined},get changed(){return raw!==undefined},
+    get requiresWideInput(){return raw?.startsWith('scrypt1-wide:')===true}};
 }

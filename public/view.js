@@ -1,6 +1,6 @@
 export const $=sel=>document.querySelector(sel);
 export const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export const icon=n=>`<svg aria-hidden="true" class="icon"><use href="/icons.svg#${n}"></use></svg>`;
+export const icon=n=>`<svg aria-hidden="true" class="icon" viewBox="0 0 24 24"><use href="#adhub-icon-${n}"></use></svg>`;
 export const btn=(act,text,symbol,css='btn',extra='')=>`<button type="button" class="${css}" data-act="${act}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 export const ghost=(action,label,symbol)=>btn(action,'',symbol,'ghost',`aria-label="${label}" title="${label}"`);
 export const options=(map,value)=>Object.entries(map).map(([k,v])=>`<option value="${e(k)}" ${k===value?'selected':''}>${e(v)}</option>`).join('');
