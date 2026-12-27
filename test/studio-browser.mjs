@@ -5,8 +5,6 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
   const screen=async name=>{
     await page.waitForSelector('#notice',{state:'hidden'});
     await page.screenshot({path:name+'.png',fullPage:true});
-    const preview=await page.screenshot({type:'jpeg',quality:76});
-    for(const line of preview.toString('base64').match(/.{1,4000}/g))console.log('IMAGE '+name+' '+line);
   };
   await click('.side a[href="#library"]');await heading('素材库');
   await page.waitForSelector('.st-card');await width();
