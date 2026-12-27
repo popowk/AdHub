@@ -37,7 +37,7 @@ test('MCP unit cost drivers split price, clicks and conversion or lead quality, 
 test('account budget conserves fractional cents, caps moves and freezes provisional leads',t=>{
   const db=setup(t,[row,second,pending,{...row,platform:'ad',cost:7000},{...row,level:'material',cost:9000}]);
   const before=db.review(q);
-  const r=db.allocate({...q,budgetCents:100001});
+  const r=db.allocate({...q,goal:'projectCost',budgetCents:100001});
   assert.equal(r.total,3);assert.equal(r.eligible,2);assert.equal(r.moved,20);
   assert.equal(r.items.find(x=>x.objectId==='3').delta,0);
   assert.equal(r.items.find(x=>x.objectId==='2').suggested,220);
@@ -59,18 +59,18 @@ test('account and plan goal limits reserve excess, incomplete goal history preve
   const spec={...q,start:today,end:today,op:'save',metric:'projectCost',target:10,title:'预算',budget:500};
   db.planning.change(spec);
   db.planning.change({...spec,objectId:'2',budget:50});
-  const r=db.allocate({...q,budgetCents:60000});
+  const r=db.allocate({...q,goal:'projectCost',budgetCents:60000});
   assert.equal(r.assigned,383.33);assert.equal(r.reserved,216.67);assert.equal(r.moved,0);
   const capped=r.items.find(x=>x.objectId==='2');
   assert.equal(capped.suggested,50);assert.match(capped.reason,/额度/);
   db.planning.change({...spec,objectId:'1',start:prior,budget:5000});
-  const next=db.allocate(q);
+  const next=db.allocate({...q,goal:'projectCost'});
   assert.equal(next.reserved,550);
   assert.equal(next.items.find(x=>x.objectId==='1').suggested,0);
 });
 test('matching unit costs, sparse coverage and unconfirmed samples never produce forced transfers',t=>{
   const db=setup(t,[row,{...row,day:prior},second,{...row,objectId:'4',cost:401},{...row,objectId:'4',day:prior}]);
-  const r=db.allocate({...q,start:prior});
+  const r=db.allocate({...q,goal:'projectCost',start:prior});
   assert.equal(r.moved,0);assert.equal(r.eligible,2);
   assert.match(r.items.find(x=>x.objectId==='2').reason,/不全/);
   assert.equal(r.items.filter(x=>x.delta).length,0);

@@ -24,7 +24,7 @@ export function createWeb(shared,updates){
   const {local,password,token}=validateAccess(shared,env);
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   const same=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -114,6 +114,8 @@ export function createWeb(shared,updates){
         if(path==='/api/accounts')return ok(store.accounts.list());
         if(path==='/api/allocation')return ok(store.allocate(q));
         if(path==='/api/jobs')return ok({schedules:store.jobs.list(),pending:store.jobs.tasks(100),recent:store.jobs.tasks(10,0,true)});
+        if(path==='/api/cpa')return ok(store.cpa.read(q));
+        if(path==='/api/creative-review')return ok(store.creativeReview.read(q));
         if(path==='/api/sales')return ok(store.sales(q));
         if(path==='/api/review')return ok(store.review(q,true,q.pending==='1'));
         if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space),batch:store.batches(space)[0]?.id??0,revision:store.revision(),today:dayNow()});

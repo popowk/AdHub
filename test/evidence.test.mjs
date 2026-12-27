@@ -97,7 +97,7 @@ test('strategy, goal, allocation and dimension changes invalidate only the refer
   const k=db.knowledge.change(manual);
   const linked=submit(db,query,{goalId:g.id,goalSnapshot:db.planning.list({id:g.id}).items[0].snapshot,
     strategyId:k.id,strategySnapshot:db.knowledge.list({id:k.id}).items[0].snapshot});
-  const {allocation,allocationSnapshot}=db.allocate(query);
+  const {allocation,allocationSnapshot}=db.allocate({...query,goal:'projectCost'});
   const budget=submit(db,query,{allocation,allocationSnapshot});
   const detail=bucket=>{
     const data={space:'live',dimension:'hour',rows:[{...row(),bucket}]};
@@ -123,7 +123,7 @@ test('strategy, goal, allocation and dimension changes invalidate only the refer
 test('a page reuses live evidence without reusing verdicts for older submissions or unrelated changes',t=>{
   const db=setup(t);
   const trial=()=>{
-    const {allocation,allocationSnapshot}=db.allocate(query);
+    const {allocation,allocationSnapshot}=db.allocate({...query,goal:'projectCost'});
     return submit(db,query,{allocation,allocationSnapshot});
   };
   const first=trial();

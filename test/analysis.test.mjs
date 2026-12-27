@@ -15,7 +15,7 @@ const call=(db,name,args)=>rpc(db,{jsonrpc:'2.0',method:'tools/call',id:1,params
 const get=(db,name,args)=>{const r=call(db,name,args);if(r.isError)throw Error(r.content[0].text);return r.structuredContent};
 const split=(rows,dimension='province')=>({space:'live',dimension,rows});
 const preview=(db,v)=>({...v,snapshot:db.analysis.preview(v).snapshot});
-const suggestion=r=>({query:r.query,snapshot:r.snapshot,analysisDimension:r.dimension,analysisSnapshot:r.analysisSnapshot,source:'AdHub test',
+const suggestion=r=>({query:r.query,snapshot:r.snapshot,analysisDimension:r.dimension,...r.analysisFocus?{analysisFocus:r.analysisFocus}:{},analysisSnapshot:r.analysisSnapshot,source:'AdHub test',
   suggestions:[{priority:'medium',title:'核对同口径明细',action:'确认首投时间',evidence:'已导入日报',verify:'复核获客效果'}]});
 
 test('dedicated breakdown parser keeps exact identifiers, reads single-hour timestamps, rejects mixed axes and avoids contact fields',()=>{
@@ -110,8 +110,15 @@ test('lifecycle uses only facts known by the selected end, with paired spend, CR
     }
   }
   db.importRows(facts);
-  const q={platform:'ad',account:'123',start:day,end:shift(day,2),dimension:'lifecycle'};
+  const q={platform:'ad',account:'123',start:day,end:shift(day,2),dimension:'lifecycle',focus:'all'};
   const report=get(db,'get_analysis',q);
+  const {focus,...ads}=q;
+  const adOnly=get(db,'get_analysis',ads);
+  assert.equal(adOnly.analysisFocus,'ads');
+  assert(adOnly.items.every(i=>i.metric==='cpa'));
+  assert.equal(adOnly.items.find(i=>i.objectId==='pending').stage,'fatigue');
+  assert.equal(adOnly.items.find(i=>i.objectId==='small').stage,'fatigue');
+  assert.notEqual(adOnly.analysisSnapshot,report.analysisSnapshot);
   const stages=Object.fromEntries(report.items.map(r=>[r.objectId,r.stage]));
   assert.deepEqual(stages,{fatigue:'fatigue',rising:'rising',improved:'improved',pending:'waiting',small:'sample',missing:'gap',
     zero:'quiet',fresh:'new',resume:'resumed',idle:'idle',stable:'steady'});

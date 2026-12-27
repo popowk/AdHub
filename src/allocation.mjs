@@ -18,9 +18,13 @@ export function allocate(view,params,policy,goals,today=dayNow(),todayView){
   check(query.end<today&&days<=30,'请选择 1 至 30 个已结束的自然日');
   check(!view.freshness?.blocked,'历史日报同步异常，请先补齐后再试算');
   check(!todayView?.freshness?.blocked,'今日消耗同步异常，请先补齐后再试算');
+  // An active goal may have started before this trial's history. Check its
+  // whole period before using any account or plan allowance as a cap.
+  const syncDays=[...new Set(goals.flatMap(g=>g.progress.syncDays??[]))].sort();
+  check(!syncDays.length,`目标周期的日报同步未完成（${syncDays.slice(0,3).join('、')}），请到「账户管理」核对后再试算`);
   check(totals.days===days,'账户日报缺失，请补齐所选日期后再试算');
   const limitPct=num(params.limitPct??10,'调整上限',30);
-  const goal=pick(params.goal??'projectCost',['projectCost','cpa'],'分配指标');
+  const goal=pick(params.goal??'cpa',['projectCost','cpa'],'分配指标');
   const unit=goal==='projectCost'?'qualified':'conversions';
   const min=unit==='qualified'?policy.minProjects:policy.minConversions;
   const average=Math.round(cents(totals.cost)/days);

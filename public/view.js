@@ -48,21 +48,21 @@ function spark(daily,key,color){
   const d=pointsToPath(pts);
   return `<svg aria-hidden="true" viewBox="0 0 100 34" preserveAspectRatio="none" class="spark" style="color:${color}"><defs><linearGradient id="sp-${key}" x1="0" x2="0" y1="0" y2="1"><stop stop-color="currentColor" stop-opacity=".20"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs><path d="${d}L100 34H0Z" fill="url(#sp-${key})"/><path d="${d}" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.6" vector-effect="non-scaling-stroke"/></svg>`;
 }
-export function kpis(v,active){
+export function kpis(v,active,projects=false){
   const list=[['cost','Wallet','var(--violet)'],['conversions','MousePointerClick','var(--teal)'],['cpa','Crosshair','#e3a04c'],
-    v.totals.crmRows?['projectCost','BadgeCheck','#648ee9']:['ctr','ChartNoAxesCombined','#648ee9']];
+    projects&&v.totals.crmRows?['projectCost','BadgeCheck','#648ee9']:['ctr','ChartNoAxesCombined','#648ee9']];
   const s=v.comparisonStatus;
   const note=!s?.comparable?(s?.reason||'两期数据完整性尚未确认')+'，暂不计算环比。':
-    v.totals.crmRows&&!s.projectComparable?(s.projectReason||'项目样本不足')+'，暂不比较有效项目成本。':'';
+    projects&&v.totals.crmRows&&!s.projectComparable?(s.projectReason||'项目样本不足')+'，暂不比较有效项目成本。':'';
   return `<div class="cards">${list.map(([k,i,c])=>`<button data-act="metric" data-value="${k}" aria-pressed="${active===k}" class="panel kpi ${active===k?'is-on':''}">
     <span class="krow">${icon(i)}${metrics[k]}${k==='projectCost'&&v.totals.provisional?' · 暂计':''}</span>
     <span class="amount">${fmt(k,v.totals.rowCount?v.totals[k]:null)}</span><span class="kbase">${change(k,v)}</span>${spark(v.daily,k,c)}</button>`).join('')}</div>${note?`<p class="note">${e(note)}</p>`:''}`;
 }
 const hue=k=>k==='local'?'var(--violet)':'var(--teal)';
 const activeChannels=v=>['local','ad'].filter(k=>v.daily.some(d=>d[k].rowCount));
-export function chart(v,key,id='trend'){
+export function chart(v,key,id='trend',choices=metrics){
   return `<section class="panel chartwrap"><div class="between wrap"><h2>投放趋势</h2>
-  ${id==='trend'?`<label class="select">${metrics[key]} ${icon('ChevronDown')}<select aria-label="趋势指标" id="chart-key">${options(metrics,key)}</select></label>`:`<small>${metrics[key]}</small>`}</div>
+  ${id==='trend'?`<label class="select">${metrics[key]} ${icon('ChevronDown')}<select aria-label="趋势指标" id="chart-key">${options(choices,key)}</select></label>`:`<small>${metrics[key]}</small>`}</div>
   <div class="legend">${activeChannels(v).map(platform).join('')}</div><div id="${id}" class="plot"></div></section>`;
 }
 const get=(day,k,m)=>day[k].rowCount?day[k][m]:null;

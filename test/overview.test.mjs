@@ -14,7 +14,7 @@ const both=[1,2,3,4].map(n=>row(n));
 function render(rows,freshness,today='2026-01-05'){
   const view={...summarize(q,rows),freshness};
   const status=comparisonStatus(view,rows,today);
-  return {status,html:kpis({...view,comparisonStatus:status},'cost')};
+  return {status,html:kpis({...view,comparisonStatus:status},'cost',true)};
 }
 
 test('KPI deltas require closed days, matching accounts and complete daily coverage per account',()=>{

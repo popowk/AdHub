@@ -58,6 +58,24 @@ try{
   await page.waitForSelector('#trend svg path[stroke-width]');
   await width();
   await page.screenshot({path:'desktop.png',fullPage:true});
+  assert(await page.isVisible('.kpi[data-value=ctr]'));
+  assert.equal(await page.locator('#chart-key option[value=projectCost]').count(),0);
+  await byAction('cpa').click();await page.waitForSelector('#cpa-rows tbody tr');
+  assert(await page.isEnabled('#cpa-ask'));
+  await page.selectOption('#cpa-account','1');
+  await page.waitForSelector('#cpa-rows tbody tr');
+  await page.fill('#cpa-search','not-a-real-object');
+  assert(await page.isDisabled('#cpa-export'));
+  await page.fill('#cpa-search','');
+  await page.selectOption('#cpa-filter','up');
+  await page.selectOption('#cpa-filter','all');
+  const [csvCPA]=await Promise.all([page.waitForEvent('download'),page.click('#cpa-export')]);
+  assert.match(csvCPA.suggestedFilename(),/demo-CPA-plan/);
+  await page.setViewportSize({width:360,height:800});
+  assert(await page.locator('.cpa-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+  await byAction('close').click();
+  await page.setViewportSize({width:1440,height:920});
+  console.log('Passed: advertising-first home, CPA account selection, contribution search, export and 360px dialog');
   await click('.side a[href="#compare"]');await heading('平台对比');
   await page.waitForSelector('.ix-row.ix-header');await width();
   await page.screenshot({path:'comparison.png',fullPage:true});
@@ -78,6 +96,8 @@ try{
   await click('.reco .effect-line');await page.waitForSelector('dialog .effect-review');
   await byAction('close').click();
   await click('.side a[href="#material"]');await heading('素材复盘');
+  await click('[data-act=columns][data-value=crm]');
+  await page.selectOption('#chart-key','projectCost');
   await byAction('sales').click();
   await page.waitForSelector('#sales-table tbody tr');
   await page.click('[data-order=won]');
@@ -97,6 +117,7 @@ try{
   await page.setViewportSize({width:1440,height:920});
   console.log('Passed: sales dates, search, sort, desktop export, mobile and empty cohort');
   await click('[data-act=columns][data-value=diagnosis]');
+  assert.equal(await page.inputValue('#chart-key'),'cost');
   await page.waitForSelector('.ix-material');await width();
   await page.screenshot({path:'materials.png',fullPage:true});
   await click('[data-act=ix-edit]');await page.fill('#ix-scene','<img onerror=alert(1)>');
@@ -168,6 +189,7 @@ try{
   assert.equal(updated.qualified,3);
   assert.equal(updated.projectCost,66.67);
   assert.equal(updated.cost,200);
+  await click('[data-act=columns][data-value=crm]');
   await byAction('sales').click();
   await page.waitForSelector('#sales-table tbody tr');
   assert.match(await page.locator('#sales-table').innerText(),/33\.33%/);
@@ -176,6 +198,7 @@ try{
   assert.equal(outcome.totals.winRate,33.33);
   assert.equal(outcome.totals.winCost,200);
   await byAction('close').click();
+  await click('[data-act=columns][data-value=base]');
   await checkClients(join(dir,'test.sqlite'),origin,token);
   await click('a[href="#data"]');await heading('数据来源');
   await checkFeedback({page,click,byAction,heading,tool});

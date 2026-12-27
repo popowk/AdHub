@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 
 export async function checkStudio({page,origin,tool,click,byAction,heading,width}){
   const act=a=>byAction('st-'+a).click();
@@ -10,6 +11,37 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
   await page.waitForSelector('.st-card');await width();
   assert.equal(await page.locator('.st-card').count(),12);
   await screen('library');
+  await act('asset');
+  const launch=page.locator('[data-act=st-creative-review]');
+  await launch.waitFor();
+  const creativeId=Number(await launch.getAttribute('data-id'));
+  const creativeResponse=page.waitForResponse(r=>r.url().includes('/api/creative-review?'));
+  await launch.click();
+  const data=await (await creativeResponse).json();
+  await page.waitForSelector('#cr-results tbody tr');
+  assert.equal(data.creativeId,creativeId);
+  const comparison=await tool('get_creative_review',{space:'demo',id:creativeId,start:data.query.start,end:data.query.end});
+  assert.equal(comparison.creativeSnapshot,data.creativeSnapshot);
+  assert.equal(comparison.items.length,await page.locator('#cr-results tbody tr').count());
+  assert.match(await page.innerText('#cr-results'),/平台转化/);
+  assert.doesNotMatch(await page.innerText('#cr-results'),/项目成本|销售回访|已成交/);
+  await page.click('[data-cr-mode=matched]');
+  assert.equal(await page.getAttribute('[data-cr-mode=matched]','aria-pressed'),'true');
+  await page.click('[data-cr-mode=full]');
+  const [csv]=await Promise.all([page.waitForEvent('download'),page.click('#cr-export')]);
+  assert(csv.suggestedFilename().includes('creative-'+creativeId+'-full'));
+  const contents=readFileSync(await csv.path(),'utf8');
+  assert(contents.includes(data.items[0].account));
+  assert.match(contents,/转化成本/);
+  assert.doesNotMatch(contents,/已报价|有效项目|已成交/);
+  await page.setViewportSize({width:360,height:800});
+  assert(await page.locator('.cr-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+  await page.click('dialog [data-act=st-asset]');
+  await page.waitForSelector('dialog .st-script');
+  assert.equal(await launch.getAttribute('data-id'),String(creativeId));
+  await byAction('close').click();
+  await page.setViewportSize({width:1440,height:920});
+  console.log('Passed: creative account comparison via UI and MCP, aligned dates, CSV, mobile and return to asset');
   await page.fill('#st-search','车牌识别');await page.press('#st-search','Enter');
   await page.waitForSelector('[data-act=st-clear]');
   assert.equal(await page.locator('.st-card').count(),2);
@@ -68,6 +100,7 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
   await page.locator('.st-study').filter({hasText:'待回访'}).waitFor();
   await screen('experiments');
   await act('new-study');
+  assert.equal(await page.inputValue('#st-goal'),'cpa');
   await page.fill('#st-title','测试对照组');await page.fill('#st-variable','前 3 秒');
   await page.fill('#st-hypothesis','测试其他条件不变时的有效项目成本');
   await page.selectOption('#st-a','ad/8002/8010');await page.selectOption('#st-b','ad/8002/8011');

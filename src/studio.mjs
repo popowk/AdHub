@@ -312,6 +312,7 @@ export function studioStore(db,{write,rules,journal}){
     check(item.snapshot===input.experimentSnapshot,'实验快照已变化，请重新读取实验');
     check(digest(item.query)===digest(view.query),'报表和实验范围不一致');
     check(input.suggestions.every(s=>s&&[item.spec.a.key,item.spec.b.key].includes(s.target)),'建议须明确指向实验 A 或 B 对应的素材');
+    return item.spec.goal;
   }
   function seed(){
     const targets=listTargets('demo');

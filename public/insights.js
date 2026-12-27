@@ -46,7 +46,7 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
     const first=alerts.find(a=>!a.resolvedAt);
     return `<div class="ix-brief between wrap"><a href="#alerts" class="flex">${icon('Bell')}${badge(first?.priority||'good',open+' 条待处理预警')}
       ${coverage?badge('medium','日报同步缺口'):''}${first?`<span>${e(first.name)} · ${e(first.title)}</span>`:''}${icon('ChevronRight')}</a>
-      <a class="link" href="#compare">平台对比 ${icon('ArrowRight')}</a></div>`;
+      <div class="tools">${btn('cpa','成本拆解','ChartColumnBig','link')}<a class="link" href="#compare">平台对比 ${icon('ArrowRight')}</a></div></div>`;
   }
   const driverMap=new Map(v.insights.drivers.map(d=>[d.alertId,d]));
   function contributions(r,expand=false){
@@ -86,7 +86,7 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
     if(state.columns==='groups'){
       const dim=state.dimension;
       const list=groups.filter(r=>r.dimension===dim);
-      const keys=['cost','ctr','conversions','cpa','qualified','projectCost','won'];
+      const keys=['cost','impressions','clicks','ctr','conversions','cvr','cpa'];
       return `<div class="list-h ix-tags">${seg('ix-dim',label,dim)}<span class="note">按平台与账户分别汇总，点击标签筛选素材。</span></div>
         <div class="scroll"><table><thead><tr><th>${label[dim]}</th><th>平台</th><th>账户</th><th>素材数</th>${keys.map(k=>`<th>${metrics[k]}</th>`).join('')}</tr></thead>
         <tbody>${list.map((r,i)=>`<tr><td>${btn('ix-filter',e(r.tag||'未标注'),null,'link',value(i))}</td><td>${platform(r.platform)}</td><td>${e(r.account)}</td><td>${r.count}</td>${keys.map(k=>`<td>${display(k,r)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -98,7 +98,7 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
       return `<article class="ix-material"><div class="ix-identity"><div class="flex wrap">${platform(o.platform)}${detailBtn(o.key,o.name)}</div>
         <div class="flex wrap">${[m.tags.scene,m.tags.opening].filter(Boolean).map(t=>badge('',t)).join('')}${btn('ix-edit','编辑标签',null,'link',value(o.key))}</div></div>
         <div class="ix-copy">${badge(cls(m.kind),m.title)}<p>${e(m.evidence)}</p><p class="note">${e(m.action)}</p></div>
-        <div class="ix-figures"><small>消耗 ${fmt('cost',o.cost)}</small><b>${o.qualified==null?'平台转化 '+o.conversions:'有效项目 '+o.qualified+(o.provisional?' *':'')}</b></div></article>`;
+        <div class="ix-figures"><small>消耗 ${fmt('cost',o.cost)}</small><b>平台转化 ${o.conversions} · ${fmt('cpa',o.cpa)}</b></div></article>`;
     }).join('')||empty('Search','未找到匹配素材')}${count(data.length,page,'page')}</div>`;
   }
   function detail(o){

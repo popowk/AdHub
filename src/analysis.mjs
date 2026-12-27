@@ -177,10 +177,14 @@ export function analysisStore(db,{write,records,review,rules,catalog,journal}){
     let report,signature;
     if(axis==='lifecycle'){
       check(query.level==='material','生命周期仅适用于素材层级');
-      report=lifecycle(db,view,data,p,today);
+      const focus=pick(q.focus??'ads',['ads','all'],'分析口径');
+      const gaps=journal.problems({...query,start:view.prevStart}).filter(r=>r.axis==='daily');
+      report=lifecycle(db,view,data,p,today,focus==='ads',new Set(gaps.map(r=>r.platform+'/'+r.account)));
+      if(gaps.length)report.coverage={syncIssues:gaps.length};
+      if(focus==='ads')report.analysisFocus='ads';
     }else ({report,signature}=segments(query,data,axis,p,today));
     const analysisSnapshot=digest([axis,view.snapshot,report,signature]);
-    return {query,snapshot:view.snapshot,dimension:axis,analysisSnapshot,...report};
+    return {query,snapshot:view.snapshot,dimension:axis,analysisSnapshot,...(axis==='lifecycle'?{analysisFocus:report.analysisFocus||'all'}:{}),...report};
   }
   function read(q={},web=false){
     const axis=pick(q.dimension,dimensions,'分析维度');
@@ -189,12 +193,13 @@ export function analysisStore(db,{write,records,review,rules,catalog,journal}){
     return {...result,total:result.items.length,offset,items:result.items.slice(offset,offset+limit)};
   }
   function validate(v,view){
-    if(v.analysisDimension==null){check(v.analysisSnapshot==null,'缺少分析维度');return null}
-    const result=calculate({dimension:v.analysisDimension},view);
+    if(v.analysisDimension==null){check(v.analysisSnapshot==null&&v.analysisFocus==null,'缺少分析维度');return null}
+    const result=calculate({dimension:v.analysisDimension,focus:v.analysisFocus},view);
     check(!result.coverage?.syncIssues,'所选明细未完成同步，请先补跑');
     check(result.items.some(o=>o.rowCount!==0),'所选维度没有可用数据');
     check(result.analysisSnapshot===v.analysisSnapshot,'维度明细、规则或素材历史已变化，请重新分析');
-    return {analysisDimension:result.dimension,analysisSnapshot:result.analysisSnapshot};
+    return {analysisDimension:result.dimension,analysisSnapshot:result.analysisSnapshot,
+      ...(result.dimension==='lifecycle'?{analysisFocus:result.analysisFocus||'all'}:{})};
   }
   function seed(){
     const rows=db.prepare("SELECT * FROM facts WHERE space='demo' ORDER BY day,platform,account,objectId").all();

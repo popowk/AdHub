@@ -1,3 +1,5 @@
+import { creativeReviewService } from './creative-review.mjs';
+import { cpaService } from './cpa.mjs';
 import { salesReview } from './sales.mjs';
 import { dailyImportStore } from './daily-import.mjs';
 import { comparisonStatus,pendingIdeas } from './overview.mjs';
@@ -88,7 +90,7 @@ export function openStore(filename=defaultDB, demo=true) {
   const accounts=accountStore(db,{write:changed,catalog,jobs});
   const journal=syncJournal(db,{write:changed,records,ingest,accounts});
   const studio=studioStore(db,{write:fn=>within(db,fn),rules,journal});
-  const planning=planningStore(db,{write:fn=>within(db,fn),records,catalog});
+  const planning=planningStore(db,{write:fn=>within(db,fn),records,catalog,journal});
   const knowledge=knowledgeStore(db,{write:fn=>within(db,fn),studio,idea});
   const allocation=allocationService({review,rules,planning,catalog});
   const daily=dailyImportStore(db,{write:changed,ingest:(rows,source)=>{
@@ -100,7 +102,9 @@ export function openStore(filename=defaultDB, demo=true) {
   const reports=reportStore(db,{write:fn=>within(db,fn),review,quality,records});
   const analysis=analysisStore(db,{write:changed,records,review,rules,catalog,journal});
   const adjustments=adjustmentStore(db,{write:changed,records,rules,readIdea,knowledge,journal});
-  const evidence=evidenceService({review,planning,knowledge,allocation,analysis,reports,studio});
+  const cpa=cpaService({records,review,rules});
+  const creativeReview=creativeReviewService(db,{journal,rules,review});
+  const evidence=evidenceService({cpa,creativeReview,review,planning,knowledge,allocation,analysis,reports,studio});
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
     ON CONFLICT DO UPDATE SET name=excluded.name,cents=excluded.cents,impressions=excluded.impressions,
     clicks=excluded.clicks,conversions=excluded.conversions,leads=COALESCE(excluded.leads,facts.leads),
@@ -214,7 +218,7 @@ export function openStore(filename=defaultDB, demo=true) {
         view.pendingIdeas=pendingIdeas(db,query).map(it=>({...it,stale:evidence.inspect(idea(space,it.id),cache).stale}));
       }
       const cleared=new Map(db.prepare('SELECT id,ts FROM resolved_alerts WHERE space=?').all(space).map(v=>[v.id,v.ts]));
-      view.insights=analyze(view,rows,rules(space),cleared,undefined,journal);
+      view.insights=analyze(view,rows,rules(space),cleared,undefined,journal,q.focus==='ads');
     }
     return view;
   }
@@ -249,10 +253,12 @@ export function openStore(filename=defaultDB, demo=true) {
       check(!view.freshness.stale.some(a=>enabled.includes(a)),'复盘任务的明细同步未完成，请先补跑');
     }
     check(snapshot===view.snapshot,'报表已更新或查询不一致，请重新读取后提交');
-    studio.validateExperiment(input,view);
+    const experimentGoal=studio.validateExperiment(input,view);
+    const creative=creativeReview.validate(input,view),costs=cpa.validate(input,view);
     const report=reports.validate(input,view),slice=analysis.validate(input,view);
     const goal=planning.validate(input,view),strategy=knowledge.validate(input,view);
     const budget=allocation.validate(input,view);
+    if(creative||costs)check([goal?.goal,strategy?.goal,budget?.goal,experimentGoal].every(v=>!v||v==='cpa'),'素材对照或转化成本拆解与关联指标不一致');
     check(!budget||[goal,strategy].every(g=>!g||g.goal===budget.goal),'试算指标与目标或策略不一致');
     check(!goal||!strategy||goal.goal===strategy.goal,'投放目标与策略的考核指标不一致');
     const add=db.prepare('INSERT OR IGNORE INTO ideas(space,ts,hash,payload) VALUES(?,?,?,?)');
@@ -266,7 +272,7 @@ export function openStore(filename=defaultDB, demo=true) {
         verify:word(s.verify,800,'验证方法'),days:num(s.days??7,'复盘天数',90),
         baseline:t??view.totals};
       if(input.experimentId!=null)Object.assign(payload,{experimentId:input.experimentId,experimentSnapshot:input.experimentSnapshot});
-      Object.assign(payload,goal,strategy,report,slice,budget);
+      Object.assign(payload,goal,strategy,report,slice,budget,creative,costs);
       if(s.goal!=null)payload.goal=scoringGoal(s.goal,payload.baseline);
       check(payload.days>0,'复盘天数不能为 0');
       const h=digest(payload);
@@ -303,7 +309,7 @@ export function openStore(filename=defaultDB, demo=true) {
     }
     if(status==='applied'){
       if(change)event.change={...adjustmentFields(change),share:false};
-      event.goal=scoringGoal(goal??item.goal,item.baseline);
+      event.goal=scoringGoal(goal??item.goal??'cpa',item.baseline);
       event.minimum=event.goal==='projectCost'?rules(space).minProjects:rules(space).minConversions;
     }
     history.push(event);
@@ -369,6 +375,7 @@ export function openStore(filename=defaultDB, demo=true) {
   }
   reports.update();
   return {
+    cpa,creativeReview,
     sales:q=>salesReview({review,rules,journal},q),
     catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),

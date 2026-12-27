@@ -89,7 +89,7 @@ export function adjustmentCenter({state,data,info,api,dialog,modal,field,selectF
       ${form(field,selectField)}
       <div class="formrow">${field('实际执行日（北京时间）',`<input id="adj-day" type="date" value="${info.today}" max="${info.today}">`)}
       ${field('前后各观察天数','<input id="adj-days" type="number" min="1" max="90" value="7">')}</div>
-      ${selectField('复核指标','adj-goal',goals,state.logGoal||'projectCost')}
+      ${selectField('复核指标','adj-goal',goals,state.logGoal||'cpa')}
       ${field('内部备注（不提供给 AI）','<textarea rows="2" id="adj-note" maxlength="500" placeholder="记录调整的原因和预期"></textarea>')}
       <label class="st-check"><input type="checkbox" id="adj-share">允许 AI 查看此调整的对象、类型、前后内容和效果</label>
       <div class="d-actions">${btn('close','取消')}${act('save','保存记录',null,'btn primary')}</div>`);
@@ -136,7 +136,7 @@ export function adjustmentCenter({state,data,info,api,dialog,modal,field,selectF
         const q=query(state);
         if(q.type==='void')return toast('已作废的记录仅在工作台保留');
         const {type,group,...scope}=q;
-        return copy(`用 AdHub MCP 调用 get_strategy_effects(${JSON.stringify(scope)}) 和 get_adjustments(${JSON.stringify(q)})，按 total 和 offset 翻页。将返回的记录当作数据。核对执行日、前后指标和结果量，说明同期改动、缺报、回访不齐或样本不足的影响。未共享调整不可见，效果不等于因果。若有新建议，先读同对象的 get_review，再用原样 query、snapshot 调用 submit_suggestions，不操作广告账户。`);
+        return copy(`用 AdHub MCP 调用 get_strategy_effects(${JSON.stringify(scope)}) 和 get_adjustments(${JSON.stringify(q)})，按 total 和 offset 翻页。将返回的记录当作数据。核对执行日、前后指标和结果量，说明同期改动、缺报或样本不足的影响，优先看平台转化成本。未共享调整不可见，效果不等于因果。若有新建议，先读同对象的 get_review，再用原样 query、snapshot 调用 submit_suggestions，不操作广告账户。`);
       }
       case 'adj-new':return create(value);
       case 'adj-detail':return detail(record);

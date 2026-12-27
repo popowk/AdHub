@@ -5,7 +5,7 @@ const rounded=n=>n==null?null:Math.round(n*10)/10;
 const pct=n=>(n>0?'+':'')+n+'%';
 
 // Only observed spend establishes a creative's age. Missing rows never imply a pause.
-export function lifecycle(db,view,rows,p,today=dayNow()){
+export function lifecycle(db,view,rows,p,today=dayNow(),adsOnly=false,gaps=new Set()){
   const {query:q,objects}=view,days=span(q.start,q.end);
   const where=["space=?","level='material'","day<=?"],args=[q.space,q.end];
   for(const k of ['platform','account','objectId'])if(q[k]&&(k!=='platform'||q[k]!=='all')){
@@ -26,7 +26,7 @@ export function lifecycle(db,view,rows,p,today=dayNow()){
       if(trace[i].day!==shift(q.end,-zeroDays)||trace[i].cents)break;
       zeroDays++;
     }
-    const metric=o.crmRows||b.crmRows?'projectCost':'cpa';
+    const metric=!adsOnly&&(o.crmRows||b.crmRows)?'projectCost':'cpa';
     const count=metric==='cpa'?'conversions':'qualified';
     const unit=metric==='cpa'?'转化成本':'项目成本';
     const min=metric==='cpa'?p.minConversions:p.minProjects;
@@ -39,6 +39,7 @@ export function lifecycle(db,view,rows,p,today=dayNow()){
       cost:o.cost,ctr:o.ctr,conversions:o.conversions,qualified:o.qualified,metric,unitCost:o[metric],
       previousUnitCost:b[metric],provisional:metric==='projectCost'&&o.provisional,trend,costDelta:null,clickDelta:null};
     const stage=(code,label,reason,action)=>({...result,stage:code,label,reason,action});
+    if(gaps.has(o.platform+'/'+o.account))return stage('gap','日报未更新','本期或对比期的日报同步未完成。','请在账户管理中补跑后再判断素材趋势。');
     if(q.end>=today)return stage('open','周期未结束','所选日期含今天或未来日期。','选择已结束的日期后再判断变化。');
     if(o.days!==days&&(!firstSpend||firstSpend<q.start||trace.at(-1).day!==q.end))
       return stage('gap','当期缺报',`仅有 ${o.days}/${days} 天记录。`,'核对缺失日期，不能据此判定停投。');
@@ -57,7 +58,7 @@ export function lifecycle(db,view,rows,p,today=dayNow()){
     const evidence=unit+' '+pct(result.costDelta)+(result.clickDelta!=null?'，点击率 '+pct(result.clickDelta):'，点击率暂无可比数据')+'。';
     if(costDelta>=p.changePct-1e-9&&result.clickDelta!=null&&clickDelta<=-p.changePct+1e-9)
       return stage('fatigue','疑似疲劳',evidence,'核对受众、版位与出价变动，再用替换开场的版本做对照。');
-    if(costDelta>=p.changePct-1e-9)return stage('rising','成本走高',evidence,'核对流量成本、表单和回访质量，尚不能确定素材疲劳。');
+    if(costDelta>=p.changePct-1e-9)return stage('rising','成本走高',evidence,'核对流量成本、点击转化率与投放时段，尚不能确定素材疲劳。');
     if(costDelta<=-p.changePct+1e-9)return stage('improved','成本改善',evidence,'核对结果量是否同时下降，保留当前版本用于对照。');
     return stage('steady','成本平稳',evidence,'继续观察转化量和人群变化。');
   });

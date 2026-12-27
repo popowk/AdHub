@@ -9,7 +9,7 @@ const round=v=>Math.round(v*100)/100;
 const scope=s=>[s.platform,s.account,s.level,s.objectId||''].join('/');
 
 // Today's imported spend counts against the cap. Only closed, covered days drive the trend.
-export function measureGoal(spec,rows,today=dayNow(),detail=false){
+export function measureGoal(spec,rows,today=dayNow(),detail=false,syncDays=[]){
   const {start,end,budget,metric,target,ceiling,tolerance}=spec;
   const totalDays=windowDays(start,end);
   const phase=today<start?'upcoming':today>end?'ended':'active';
@@ -18,46 +18,52 @@ export function measureGoal(spec,rows,today=dayNow(),detail=false){
   const closed=observed.filter(r=>r.day<today),byDay=Map.groupBy(observed,r=>r.day);
   const m=aggregate(observed),prior=aggregate(closed),cap=Math.round(budget*100);
   const used=asCents(observed),settled=asCents(closed);
-  const complete=elapsed>0&&prior.days===elapsed;
+  // Failed and in-flight syncs can leave a full set of old daily rows in place.
+  const blocked=syncDays.length>0,issuesByDate=new Set(syncDays);
+  const complete=!blocked&&elapsed>0&&prior.days===elapsed;
   const missingDays=[],daily=[];
-  let running=0;
+  let running=0,covered=0;
   for(let n=0;n<totalDays;n++){
     const day=shift(start,n),part=byDay.get(day);
-    if(n<elapsed&&!part)missingDays.push(day);
+    const sync=issuesByDate.has(day);
+    if(n<elapsed){
+      if(!part)missingDays.push(day);
+      else if(!sync)covered++;
+    }
     if(!detail)continue;
     const spend=part?asCents(part):null;
     running+=spend||0;
     daily.push({day,planned:Math.round(cap*(n+1)/totalDays)/100,spend:spend==null?null:spend/100,
-      cumulative:part&&!missingDays.length?running/100:null,partial:day===today,future:day>today});
+      cumulative:part&&!missingDays.length&&(!blocked||day<syncDays[0])?running/100:null,sync,partial:day===today,future:day>today});
   }
   const forecast=complete&&elapsed>=3&&phase==='active'?Math.max(used,Math.round(settled*totalDays/elapsed))/100:null;
   const deviation=complete?round((settled/cap-elapsed/totalDays)*100):null;
   const remaining=cap-used,daysLeft=totalDays-elapsed;
-  const pace=phase==='upcoming'?'upcoming':used>cap?'over':used===cap?'exhausted':
+  const pace=blocked?'sync':phase==='upcoming'?'upcoming':used>cap?'over':used===cap?'exhausted':
     missingDays.length?'missing':phase==='ended'?'ended':!elapsed?'waiting':
     deviation>=tolerance?'fast':deviation<=-tolerance?'slow':forecast!=null&&forecast>budget?'risk':'onTrack';
   const k=units[metric],needsFeedback=metric==='projectCost'&&m.provisional;
   const count=m.rowCount?m[k]:null;
-  const actual=m.rowCount?m[metric]:null;
+  const actual=!blocked&&m.rowCount?m[metric]:null;
   const costReady=complete&&(metric==='cpa'||!prior.provisional)&&prior[k]>0;
   const costly=!!ceiling&&costReady&&settled>Math.round(ceiling*100)*prior[k];
   const achieved=phase!=='ended'||!complete||needsFeedback?null:
     count>=target&&used<=cap&&!costly;
-  const issues=[];
+  const issues=blocked?['sync']:[];
   if(['over','exhausted','fast','slow','risk'].includes(pace)&&!(pace==='exhausted'&&phase==='ended'))issues.push(pace);
   if(missingDays.length)issues.push('missing');
   if(m.rowCount&&needsFeedback)issues.push('feedback');
   if(costly)issues.push('cost');
   if(achieved===false&&count<target)issues.push('shortfall');
-  return {phase,pace,issues,totalDays,elapsed,daysLeft,covered:prior.days,missingDays,lastDay:observed.reduce((d,r)=>!d||r.day>d?r.day:d,null),
-    spent:used/100,spentPct:ratio(used,cap,100),todaySpend:byDay.has(today)?(used-settled)/100:null,
+  return {phase,pace,issues,totalDays,elapsed,daysLeft,covered,missingDays,syncDays,lastDay:observed.reduce((d,r)=>!d||r.day>d?r.day:d,null),
+    spent:used/100,spentPct:blocked?null:ratio(used,cap,100),todaySpend:byDay.has(today)?(used-settled)/100:null,
     closedSpend:settled/100,expectedSpend:Math.round(cap*elapsed/totalDays)/100,elapsedPct:ratio(elapsed,totalDays,100),
-    deviation,remaining:remaining/100,dailyAllowance:daysLeft&&!missingDays.length?Math.floor(Math.max(0,remaining)/daysLeft)/100:null,
-    forecast,actual,count,countMetric:k,targetPct:count==null?null:ratio(count,target,100),needed:count==null?null:Math.max(0,target-count),
+    deviation,remaining:blocked?null:remaining/100,dailyAllowance:daysLeft&&!blocked&&!missingDays.length?Math.floor(Math.max(0,remaining)/daysLeft)/100:null,
+    forecast,actual,count,countMetric:k,targetPct:blocked||count==null?null:ratio(count,target,100),needed:blocked||count==null?null:Math.max(0,target-count),
     closedUnitCost:costReady?prior[metric]:null,needsFeedback,achieved,totals:m,...(detail?{daily}:{})};
 }
 
-export function planningStore(db,{write,records,catalog}){
+export function planningStore(db,{write,records,catalog,journal}){
   db.exec(`CREATE TABLE IF NOT EXISTS budget_goals(
     id INTEGER PRIMARY KEY,space TEXT NOT NULL,scope TEXT NOT NULL,start TEXT NOT NULL,end TEXT NOT NULL,
     spec TEXT NOT NULL,archived INTEGER NOT NULL DEFAULT 0,revision INTEGER NOT NULL DEFAULT 1,updated TEXT NOT NULL
@@ -102,8 +108,9 @@ export function planningStore(db,{write,records,catalog}){
     const spec=JSON.parse(row.spec);
     const query=resolveQuery({...spec,space:row.space,end:today<spec.start?spec.start:today<spec.end?today:spec.end});
     const rows=today<spec.start?[]:records(query,query.start,query.end);
-    const progress=measureGoal(spec,rows,today,detail);
-    const snapshot=digest([row.space,row.id,row.revision,spec,today<=spec.end?today:'ended',rows]);
+    const syncDays=today<spec.start?[]:[...new Set(journal.problems(query).filter(r=>r.axis==='daily').map(r=>r.day))].sort();
+    const progress=measureGoal(spec,rows,today,detail,syncDays);
+    const snapshot=digest([row.space,row.id,row.revision,spec,today<=spec.end?today:'ended',rows,...syncDays]);
     return {id:row.id,revision:row.revision,archived:!!row.archived,spec,progress,query,snapshot};
   }
   function list(q={}){
@@ -137,6 +144,7 @@ export function planningStore(db,{write,records,catalog}){
     if(input.goalId==null){check(input.goalSnapshot==null,'缺少目标编号');return null}
     const item=describe(read(view.query.space,input.goalId),dayNow(),false);
     check(!item.archived&&item.progress.phase!=='upcoming','该目标已归档或尚未开始');
+    check(!item.progress.syncDays.length,'目标周期的日报同步未完成，请先核对后再提交');
     check(item.snapshot===input.goalSnapshot,'目标进度已变化，请重新读取');
     check(digest(view.query)===digest(item.query),'报表与目标投放范围不一致');
     check(input.suggestions.every(s=>s&&(!s.goal||s.goal===item.spec.metric)),'建议复核指标须与投放目标一致');

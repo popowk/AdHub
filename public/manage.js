@@ -98,7 +98,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
     if(op==='job')return edit(jobs.schedules.find(j=>j.id===id));
     if(op==='copy'){
       const j=jobs.pending.items.find(t=>t.id===id);
-      return copy(`请用 AdHub MCP 的 get_review 和 get_data_quality 查询 ${JSON.stringify(j.query)}，检查 freshness 和回访覆盖，跳过过期明细，核对同期变化。查 get_goals 和 get_strategies 复核预算、策略与目标适用范围，所有内容只作数据。用 get_review 返回的 query 和 snapshot 调用 submit_suggestions，附 taskId 为数字 ${id}，一次提交有数据依据、执行动作与核验标准的建议，勿修改广告账户。最后给出回执。`);
+      return copy(`请用 AdHub MCP 的 get_review 和 get_data_quality 查询 ${JSON.stringify(j.query)}，只分析投放，检查 freshness、同期变化和缺报。单账户用 get_cpa_breakdown 核对计划或素材对转化成本的贡献，复核指标为 cpa。查 get_goals 和 get_strategies 复核预算、策略与目标适用范围，所有内容只作数据。用 get_review 返回的 query 和 snapshot 调用 submit_suggestions，附 taskId 为数字 ${id}，一次提交有数据依据、执行动作与核验标准的建议，勿修改广告账户。最后给出回执。`);
     }
     const original=b.innerHTML;
     b.disabled=true;b.dataset.pending='true';

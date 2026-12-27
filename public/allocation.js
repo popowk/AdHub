@@ -12,11 +12,11 @@ export function budgetDialog({state,info,dialog,modal,field,selectField,dateFiel
     return dateFields(a.start>shift(end,-6)&&a.start<=end?a.start:shift(end,-6),end);
   }
   dialog('预算分配试算',`<div class="formrow">${selectField('计划账户','al-account',labels,String(index))}
-      ${selectField('优先降低','al-goal',{projectCost:'有效项目成本',cpa:'平台转化成本'},'projectCost')}</div>
+      ${selectField('优先降低','al-goal',{cpa:'平台转化成本',projectCost:'有效项目成本'},'cpa')}</div>
     <div id="al-dates">${dates(index)}</div>
     <div class="formrow">${field('今日总预算（元）','<input id="al-budget" type="number" step=".01" min=".01" placeholder="默认按历史日均消耗">')}
       ${field('剩余额度最多调整（%）','<input id="al-limit" type="number" min="1" max="30" step="1" value="10">')}</div>
-    <div class="between wrap"><span class="note">先扣除今日已报消耗，仅调配剩余额度。不会修改广告。</span><button class="btn primary" type="button" id="al-run">试算分配</button></div>
+    <div class="between wrap"><span class="note">先扣除今日已报消耗，仅调配剩余额度。目标周期内日报同步未完成时暂停试算。不会修改广告。</span><button class="btn primary" type="button" id="al-run">试算分配</button></div>
     <div class="stack" id="al-result" aria-live="polite"></div>`,'wide al-dialog');
   const slot=$('#al-result'),run=$('#al-run'),err=modal.querySelector('.error');
   let seq=0;
@@ -49,13 +49,26 @@ export function budgetDialog({state,info,dialog,modal,field,selectField,dateFiel
         </tbody></table></div><details><summary>查看分配口径</summary>
           <p class="note">仅比较每天有报表、消耗不少于 ${cash(r.policy.minSpend)} 且至少有 ${r.minimum} 个${metrics[r.unit]}的计划。按有效项目成本分配时，需全量回访并完成核实。今日总预算先扣除已报消耗，剩余部分受账户目标的剩余日均额度限制。按历史消耗占比分给计划，并应用各计划的剩余日均额度。仅对限额后的余额调配，从高于整体单位成本的计划调给低于整体的计划。试算日总额等于今日已报消耗加可追加金额。缺少今日记录时显示横线，已报金额可能低于实时消耗。请核对各计划的实际预算、投放状态和转化目标。</p></details>
         <div class="d-actions wrap"><button class="btn" type="button" id="al-export">导出试算</button><button class="btn" type="button" id="al-copy">复制 AI 复核指令</button>${btn('close','完成',null,'btn primary')}</div>`;
-      $('#al-copy').onclick=()=>copy(`用 AdHub MCP 的 get_allocation 查询 ${JSON.stringify({...r.query,...r.allocation})}，按 total 和 offset 读完计划。核对 get_goals、get_data_quality 和 get_insights 的 drivers。若 allocationSnapshot 不等于 ${r.allocationSnapshot} 请说明数据已变化并重算。核对今日已报消耗、可追加金额、目标限额、暂留和试算日总额。未上报不代表零消耗，请提示核实实时消耗。若已超预算则不再追加。todayOnly 为真的计划不在历史范围，不对其提交单独建议。用返回的 query、snapshot、allocation、allocationSnapshot 调用 submit_suggestions，写明依据、调配金额、回退条件，仅提交建议，不执行。演示空间只用于测试。`);
-      $('#al-export').onclick=()=>download('AdHub-'+r.query.space+'-预算试算-'+r.today+'.csv',[
-        ['空间','平台','账户 ID','历史开始','历史结束','试算日期','计划 ID',...headers,'依据','账户日预算','账户暂留','账户超额','核对提示'],
-        ...r.items.map((o,i)=>[r.query.space,channels[platform],account,r.query.start,r.query.end,r.today,o.objectId,o.name,
-          o.unitCost,o.todaySpend,o.baseline,o.initial,o.delta,o.additional,o.suggested,o.reason,
-          ...(i?['','','','']:[r.budget,r.reserved,r.overBudget,r.warnings.join(' ')])])
-      ]);
+      $('#al-copy').onclick=()=>copy(`用 AdHub MCP 的 get_allocation 查询 ${JSON.stringify({...r.query,...r.allocation})}，按 total 和 offset 读完计划。核对 get_goals、get_data_quality 和 get_insights 的 drivers。若 allocationSnapshot 不等于 ${r.allocationSnapshot} 请说明数据已变化并重算。若目标的 progress.syncDays 非空，先补齐日报，暂停调配建议。核对今日已报消耗、可追加金额、目标限额、暂留和试算日总额。未上报不代表零消耗，请提示核实实时消耗。若已超预算则不再追加。todayOnly 为真的计划不在历史范围，不对其提交单独建议。用返回的 query、snapshot、allocation、allocationSnapshot 调用 submit_suggestions，写明依据、调配金额、回退条件，仅提交建议，不执行。演示空间只用于测试。`);
+      const exportBtn=$('#al-export');
+      exportBtn.onclick=async()=>{
+        exportBtn.disabled=true;
+        try{
+          // The panel can stay open while a scheduled sync or another operator
+          // changes an allowance. Never export an unverified allocation.
+          const latest=await api('allocation?'+new URLSearchParams(params));
+          if(key!==seq||!slot.isConnected)return;
+          if(latest.allocationSnapshot!==r.allocationSnapshot)throw Error('消耗、目标或规则已变化，请重新试算后再导出。');
+          download('AdHub-'+r.query.space+'-预算试算-'+r.today+'.csv',[
+            ['空间','平台','账户 ID','历史开始','历史结束','试算日期','计划 ID',...headers,'依据','账户日预算','账户暂留','账户超额','核对提示'],
+            ...r.items.map((o,i)=>[r.query.space,channels[platform],account,r.query.start,r.query.end,r.today,o.objectId,o.name,
+              o.unitCost,o.todaySpend,o.baseline,o.initial,o.delta,o.additional,o.suggested,o.reason,
+              ...(i?['','','','']:[r.budget,r.reserved,r.overBudget,r.warnings.join(' ')])])
+          ]);
+        }catch(ex){
+          if(key===seq&&slot.isConnected){reset();err.hidden=false;err.textContent=ex.message}
+        }finally{exportBtn.disabled=false}
+      };
     }catch(ex){if(key===seq){slot.replaceChildren();err.hidden=false;err.textContent=ex.message}}
     finally{if(key===seq)run.disabled=false}
   };

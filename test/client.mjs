@@ -16,7 +16,7 @@ export async function checkClients(db,origin,token){
     }));
     for(const c of [local,remote]){
       const {tools}=await c.listTools();
-      assert.deepEqual(tools.map(x=>x.name).sort(),['get_adjustments','get_allocation','get_analysis','get_assets','get_catalog','get_data_quality','get_experiments','get_goals','get_insights','get_report','get_review','get_sales_review','get_strategies','get_strategy_effects','list_review_tasks','list_suggestions','submit_suggestions']);
+      assert.deepEqual(tools.map(x=>x.name).sort(),['get_adjustments','get_allocation','get_analysis','get_assets','get_catalog','get_cpa_breakdown','get_creative_review','get_data_quality','get_experiments','get_goals','get_insights','get_report','get_review','get_sales_review','get_strategies','get_strategy_effects','list_review_tasks','list_suggestions','submit_suggestions']);
     }
     const read=async(c,name,args={})=>{
       const response=await c.callTool({name,arguments:args});
@@ -29,6 +29,11 @@ export async function checkClients(db,origin,token){
     assert.equal(sales.items.length,2);
     assert.deepEqual(await read(remote,'get_sales_review',salesArgs),sales);
     assert.equal((await read(remote,'get_review',sales.query)).snapshot,sales.snapshot);
+    const inputCPA={space:'demo',platform:'ad',account:'8002',level:'plan',limit:2};
+    const breakdown=await read(local,'get_cpa_breakdown',inputCPA);
+    assert.deepEqual(breakdown,await read(remote,'get_cpa_breakdown',inputCPA));
+    assert.equal(breakdown.items.length,2);
+    assert(breakdown.comparable);
     const scopeBudget={space:'demo',platform:'ad',account:'8002',goal:'cpa',budgetCents:125001,limitPct:10};
     const simulated=await read(local,'get_allocation',scopeBudget);
     assert.equal(simulated.budget,1250.01);
@@ -46,6 +51,11 @@ export async function checkClients(db,origin,token){
     assert(experiment);
     const file=(await read(remote,'get_assets',{space:'demo',id:experiment.spec.a.creative.id})).items[0];
     assert(file.script&&!file.media);
+    const videoScope={space:'demo',id:experiment.spec.a.creative.id};
+    const placement=await read(remote,'get_creative_review',videoScope);
+    assert.deepEqual(placement,await read(local,'get_creative_review',videoScope));
+    assert.equal(placement.creativeId,videoScope.id);
+    console.log('Passed: CPA contribution and creative source evidence via both MCP transports');
     const review=await read(remote,'get_review',experiment.query);
     const linked=await read(local,'submit_suggestions',{source:'MCP SDK',query:review.query,snapshot:review.snapshot,
       experimentId:experiment.id,experimentSnapshot:experiment.snapshot,suggestions:[{target:experiment.spec.a.key,priority:'low',title:'继续观察开场',

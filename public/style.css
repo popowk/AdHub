@@ -593,3 +593,51 @@ dialog.sales-dialog{width:min(1100px,96vw)}
   .sales-dialog .tools{display:flex;flex-wrap:wrap}
   .sales-dialog .d-body{padding:15px}
 }
+
+dialog.cr-dialog{width:min(1090px,96vw)}
+.cr-dialog .d-body>*{min-width:0}
+.cr-dialog .cr-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));box-shadow:none}
+.cr-dialog .cr-stats>div+div{border-left:1px solid var(--rule)}
+.cr-dialog .list-h{padding:12px 17px}
+.cr-dialog th,.cr-dialog td{padding-inline:11px;font-variant-numeric:tabular-nums}
+.cr-dialog td:first-child{min-width:155px;max-width:230px;white-space:normal;overflow-wrap:anywhere}
+.cr-dialog td small,.cr-dialog td .chip{display:block;margin-top:4px}
+.cr-dialog details{font-size:12px;margin-top:5px}
+.cr-dialog summary{color:var(--accent)}
+.cr-dialog details p{margin-top:4px;color:var(--muted)}
+@media(max-width:745px){
+  .cr-dialog .cr-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cr-dialog .cr-stats>div:nth-child(3){border-left:0}
+  .cr-dialog .cr-stats>div:nth-child(n+3){border-top:1px solid var(--rule)}
+  .cr-dialog table,.cr-dialog tbody{display:block}
+  .cr-dialog thead{display:none}
+  .cr-dialog tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--rule);gap:10px;padding:13px 16px}
+  .cr-dialog td:first-child{grid-column:1/-1;max-width:none}
+  .cr-dialog td,.cr-dialog td:last-child{display:block;padding:0;text-align:left;white-space:normal;overflow-wrap:anywhere;border:none}
+  .cr-dialog td[data-label]::before{content:attr(data-label);display:block;font-size:11.5px;color:var(--muted)}
+}
+
+dialog.cpa-dialog{width:min(1080px,96vw)}
+.cpa-dialog .d-body>*,.cpa-dialog label,.cpa-dialog select,#cpa-rows{min-width:0;max-width:100%}
+.cpa-dialog label{display:grid;grid-template-columns:auto minmax(0,1fr)}
+.cpa-dialog .rp-stat{padding:14px}
+.cpa-dialog .rp-stat strong{font-variant-numeric:tabular-nums}
+.cpa-dialog .scroll{max-height:45vh}
+.cpa-dialog th{position:sticky;top:0;z-index:1}
+.cpa-dialog th:nth-child(4){text-align:center}
+.cpa-dialog td:first-child b{display:block;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cpa-dialog td:first-child small{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.cpa-dialog .cost-track{position:relative;min-width:120px;height:16px;background:linear-gradient(to right,transparent calc(50% - .5px),var(--line) calc(50% - .5px),var(--line) calc(50% + .5px),transparent calc(50% + .5px))}
+.cpa-dialog .cost-track i{position:absolute;top:5px;height:6px;border-radius:3px}
+.cpa-dialog .cost-track i.up{left:50%;background:var(--bad,#d16b59)}
+.cpa-dialog .cost-track i.down{right:50%;background:var(--good)}
+.cpa-dialog .cost-net{font-weight:550;font-variant-numeric:tabular-nums}
+.cpa-dialog .cost-net.up{color:var(--bad,#d16b59)}
+.cpa-dialog .cost-net.down{color:var(--good)}
+@media(max-width:745px){
+  .cpa-dialog .d-body{padding:14px}
+  .cpa-dialog .tools,.cpa-dialog .listfoot{flex-wrap:wrap}
+  .cpa-dialog .cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .cpa-dialog .rp-stat{padding:10px}
+  .cpa-dialog .rp-stat strong{font-size:18px}
+}

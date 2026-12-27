@@ -16,7 +16,7 @@ function cached(cache,key,read){
   return cache.get(k);
 }
 
-export function evidenceService({review,planning,knowledge,allocation,analysis,reports,studio}){
+export function evidenceService({cpa,creativeReview,review,planning,knowledge,allocation,analysis,reports,studio}){
   function inspect(item,cache=new Map()){
     const {query:q}=item,{space}=q;
     const staleReasons=[],current={};
@@ -41,20 +41,28 @@ export function evidenceService({review,planning,knowledge,allocation,analysis,r
       if(different)staleReasons.push(reason);
       return different;
     }
+    if(item.creativeId)changed('creative',[q,item.creativeId],()=>{
+      const data=creativeReview.read({space,id:item.creativeId,platform:q.platform,start:q.start,end:q.end},view);
+      return {snapshot:data.creativeSnapshot,unavailable:!data.canSubmit};
+    },'视频关联账户、素材档案或投放对照已变化，请重新核对同一视频。');
+    if(item.cpaSnapshot)changed('cpa',[q],()=>{
+      const data=cpa.read(q,view);
+      return {snapshot:data.cpaSnapshot,unavailable:!data.comparable};
+    },'账户转化成本拆解或比较门槛已变化，请重新读取。');
     if(item.experimentId)changed('experiment',[space,item.experimentId],()=>{
       const s=studio.studies({space,id:item.experimentId}).items[0];
       return {snapshot:s.snapshot,unavailable:s.status==='draft'};
     },'关联实验的状态或结果已变化，请重新读取实验。');
     const goalChanged=!!item.goalId&&changed('goal',[space,item.goalId],()=>{
       const g=planning.list({space,id:item.goalId}).items[0];
-      return {snapshot:g.snapshot,unavailable:g.archived||g.progress.phase==='upcoming'};
+      return {snapshot:g.snapshot,unavailable:g.archived||g.progress.phase==='upcoming'||!!g.progress.syncDays?.length};
     },'投放目标或进度已变化，请重新核对目标。');
     const strategyChanged=!!item.strategyId&&changed('strategy',[space,item.strategyId],()=>{
       const s=knowledge.list({space,id:item.strategyId},true).items[0];
       return {snapshot:s.snapshot,unavailable:s.archived||!s.share||s.stale,latest:s.latest?.snapshot};
     },'引用策略已更新、停止共享或依据失效，请重新核对策略。');
-    if(item.analysisDimension)changed('analysis',[q,item.analysisDimension],()=>{
-      const a=analysis.read({...q,dimension:item.analysisDimension,limit:1});
+    if(item.analysisDimension)changed('analysis',[q,item.analysisDimension,item.analysisFocus],()=>{
+      const a=analysis.read({...q,dimension:item.analysisDimension,focus:item.analysisFocus||'all',limit:1});
       return {snapshot:a.analysisSnapshot,unavailable:!!a.coverage?.syncIssues};
     },'维度明细、素材历史或分析规则已变化，请重新分析。');
     if(item.reportPeriod)changed('report',[q,item.reportPeriod],()=>
