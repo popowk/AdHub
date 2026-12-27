@@ -1,14 +1,26 @@
 services:
   adhub:
-    build: .
+    image: ${ADHUB_IMAGE:-ghcr.io/popowk/adhub:latest}
+    build:
+      context: .
+      args:
+        ADHUB_REVISION: ${ADHUB_REVISION:-}
     restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    user: "${ADHUB_DOCKER_USER:-node}"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     ports:
-      - "127.0.0.1:8787:8787"
+      - "${ADHUB_BIND:-127.0.0.1}:${ADHUB_PORT:-8787}:8787"
     volumes:
-      - adhub-data:/app/data
+      - "${ADHUB_MOUNT:-adhub-data}:/app/data"
     environment:
-      ADHUB_ORIGIN: ${ADHUB_ORIGIN:-http://127.0.0.1:8787}
-      ADHUB_PASSWORD: ${ADHUB_PASSWORD:?set a unique dashboard password}
+      ADHUB_ORIGIN: "${ADHUB_ORIGIN:-http://127.0.0.1:${ADHUB_PORT:-8787}}"
+      ADHUB_PASSWORD: ${ADHUB_PASSWORD:?set a unique dashboard password of at least 12 characters}
       ADHUB_MCP_TOKEN: ${ADHUB_MCP_TOKEN:-}
       ADHUB_LOCAL_TOKEN: ${ADHUB_LOCAL_TOKEN:-}
       ADHUB_AD_TOKEN: ${ADHUB_AD_TOKEN:-}
@@ -16,5 +28,10 @@ services:
       ADHUB_OCEAN_SECRET: ${ADHUB_OCEAN_SECRET:-}
       ADHUB_OCEAN_SCOPE: ${ADHUB_OCEAN_SCOPE:-}
       ADHUB_DISABLE_UPDATES: ${ADHUB_DISABLE_UPDATES:-0}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 volumes:
   adhub-data:
