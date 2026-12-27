@@ -16,7 +16,7 @@ export async function checkClients(db,origin,token){
     }));
     for(const c of [local,remote]){
       const {tools}=await c.listTools();
-      assert.deepEqual(tools.map(x=>x.name).sort(),['get_catalog','get_review','list_suggestions','submit_suggestions']);
+      assert.deepEqual(tools.map(x=>x.name).sort(),['get_catalog','get_review','list_review_tasks','list_suggestions','submit_suggestions']);
     }
     const read=async(c,name,args={})=>{
       const response=await c.callTool({name,arguments:args});

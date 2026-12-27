@@ -26,7 +26,7 @@ test('stdio exchanges JSON-RPC with independently open Web database',t=>{
     {method:'server/discover',id:4}
   ]);
   assert.equal(legacy.result.protocolVersion,'2025-11-25');
-  assert.equal(list.result.tools.length,4);
+  assert.equal(list.result.tools.length,5);
   assert(discovery.result.supportedVersions.includes('2026-07-28'));
   const {query,snapshot,objects}=view.result.structuredContent;
   assert.equal(objects.length,2);

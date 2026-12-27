@@ -20,12 +20,14 @@ function tool(name,description,inputSchema,readOnlyHint=true){
   return {name,description,inputSchema,annotations:{readOnlyHint,destructiveHint:false,idempotentHint:true,openWorldHint:false}};
 }
 export const tools=[
+  tool('list_review_tasks','查询正式空间待复盘任务。用任务 query 调用 get_review，提交建议时带上 taskId 即可完成该任务。',obj({...paging})),
   tool('get_catalog','查询可用的平台、账户、层级、数据范围及回访覆盖。',obj({space})),
   tool('get_review','查询同口径总览、前一等长周期、按消耗降序的对象及趋势。默认最近有数据的 7 日。定位对象需平台和账户。',obj({
     ...queryProps,...paging,includeDaily:{type:'boolean',description:'默认提供不超过 31 日的趋势。超过时可显式打开'}
   })),
   tool('list_suggestions','查询历史建议及人工处理状态。已执行建议附基准指标 baseline 和执行后观察期 observationQuery，可直接传给 get_review。',obj({space,status:choice(statuses,'处理状态'),...paging})),
   tool('submit_suggestions','将结构化建议写入待处理列表。不会执行调投。相同请求自动去重，数据变化后需重新读取。',obj({
+    taskId:{type:'integer',minimum:1,maximum:100000000000,description:'仅处理定时复盘任务时提供该任务 ID'},
     source:str('提交建议的 AI 或客户端名称，如 Codex',48),
     query:obj(queryProps,['space','level','platform','start','end']),snapshot:str('get_review 返回的原始快照标识',64),
     suggestions:{type:'array',items:suggestion,minItems:1,maxItems:10}
@@ -57,6 +59,7 @@ function invoke(store,name,a,transport){
   const offset=num(a.offset??0,'偏移',1e7),limit=num(a.limit??20,'数量',100);
   const result=(()=>{
     switch(name){
+      case 'list_review_tasks':return {space:'live',...store.jobs.tasks(limit,offset)};
       case 'get_catalog':return {space,accounts:store.catalog(space),guide};
       case 'get_review':{
         const {objects,daily,...view}=store.review(a);

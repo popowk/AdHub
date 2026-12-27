@@ -1,9 +1,10 @@
+import meta from '../package.json' with {type:'json'};
 import { createHash } from 'node:crypto';
 export class BadInput extends Error {}
 export function check(condition, message) {
   if (!condition) throw new BadInput(message);
 }
-export const version = '0.1.0';
+export const version = meta.version;
 export const platforms = ['local', 'ad'];
 export const levels = ['plan', 'material'];
 export const statuses = ['new', 'accepted', 'applied', 'dismissed'];

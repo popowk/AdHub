@@ -1,3 +1,4 @@
+import { management } from './manage.js';
 import { $,e,icon,btn,ghost,options,channels,names,metrics,levels,states,tags,badge,platform,number,fmt,shift,dateTime,short,
   empty,seg,values,statusNote,kpis,chart,draw } from './view.js';
 import { readFile,parseRows,template,download } from './import.js';
@@ -6,7 +7,7 @@ const app=$('#app'),modal=$('#modal');
 const state={space:'demo',level:'plan',route:'home',platform:'all',account:'',start:'',end:'',metric:'cost',sort:'cost',dir:-1,
   page:0,search:'',columns:'base',status:'all',ideaPage:0};
 const pageSize=15;
-let info,v,ideas={items:[]},batches=[],seq=0,timer,observer;
+let info,v,jobs,ideas={items:[]},batches=[],seq=0,timer,observer;
 const ideaLabels={all:'全部',...states};
 const theme=()=>document.documentElement.dataset.theme;
 document.documentElement.dataset.theme=localStorage.adhubTheme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
@@ -60,7 +61,13 @@ async function start(){
   const selected=localStorage.adhubSpace;
   switchSpace(['live','demo'].includes(selected)?selected:info.live.length?'live':'demo');
   await refresh();
+  const outcome=new URLSearchParams(location.search).get('oauth');
+  if(outcome){
+    history.replaceState(null,'','/'+location.hash);
+    toast(outcome==='ok'?'巨量授权成功':'未能完成授权，请检查配置与登录状态');
+  }
 }
+const manage=()=>management({info,state,jobs,api,heading,field,selectField,dialog,refresh,modal,copy,toast,switchSpace});
 async function refresh(loadInfo=false) {
   const generation=++seq;
   if(loadInfo)info=await api('info');
@@ -69,13 +76,14 @@ async function refresh(loadInfo=false) {
   const results=await Promise.all([
     api('review?'+new URLSearchParams(activeQuery())),
     api('suggestions?space='+space+selected+'&limit=30&offset='+(route==='ideas'?ideaPage*30:0)),
-    route==='data'?api('batches?space='+space):[]
+    route==='data'?api('batches?space='+space):[],
+    route==='jobs'&&space==='live'?api('jobs'):null
   ]);
   if(seq!==generation)return;
-  [v,ideas,batches]=results;
+  [v,ideas,batches,jobs]=results;
   render();
 }
-const nav=[['home','LayoutGrid'],['plan','ChartNoAxesColumn'],['material','Clapperboard'],['ideas','Sparkles'],['data','Database'],['mcp','Plug']];
+const nav=[['home','LayoutGrid'],['plan','ChartNoAxesColumn'],['material','Clapperboard'],['ideas','Sparkles'],['data','Database'],['jobs','Clock3'],['mcp','Plug'],['updates','Settings2']];
 function sidebar(){
   const link=([k,i])=>`<a href="#${k}" class="${state.route===k?'active':''}">${icon(i)}${names[k]}${k==='ideas'&&ideas.unread?`<span class="count">${ideas.unread}</span>`:''}</a>`;
   return `<button data-act="menu" class="scrim" aria-label="收起导航"></button><aside class="side">
@@ -89,7 +97,7 @@ function sidebar(){
     <div class="sidefoot"><div class="account"><div class="avatar">AH</div><div class="grow"><b>AdHub</b><div class="note">${info.hasPassword?'已登录':'本机工作台'}</div></div>${info.hasPassword?ghost('logout','退出登录','LogOut'):''}</div></div></aside>`;
 }
 function topbar(){
-  return `<header class="top"><div class="flex top-left">${ghost('menu','切换侧栏','PanelLeft')}<span class="divider"></span><span class="groupname">${['mcp','data'].includes(state.route)?'连接与数据':'工作台'}</span>${icon('ChevronRight')}<span class="current">${names[state.route]}</span></div>
+  return `<header class="top"><div class="flex top-left">${ghost('menu','切换侧栏','PanelLeft')}<span class="divider"></span><span class="groupname">${['mcp','data','jobs','updates'].includes(state.route)?'连接与数据':'工作台'}</span>${icon('ChevronRight')}<span class="current">${names[state.route]}</span></div>
     <div class="flex top-right">${state.space==='demo'?badge('demo','演示数据'):''}
     ${ghost('refresh','刷新报表与建议','RefreshCw')}<button class="btn primary" data-act="import">${icon('Upload')}导入数据</button></div></header>`;
 }
@@ -159,9 +167,7 @@ function dataPage(){
     ${data.length?`<div class="scroll"><table><thead><tr><th>平台</th><th>账户 ID</th><th>报表层级</th><th>日期范围</th><th>已回访 / 记录</th><th></th></tr></thead>
     <tbody>${data.map((r,i)=>`<tr><td>${platform(r.platform)}</td><td>${e(r.account)}</td><td>${levels[r.level]}</td><td>${r.start} — ${r.end}</td>
     <td>${r.crmRows} / ${r.records}</td><td>${btn('open-data','复盘','ChartSpline','link','data-value="'+i+'"')}</td></tr>`).join('')}</tbody></table></div>`:empty('Database','还没有正式数据','导入 XLSX、CSV 或连接巨量开放平台。',btn('import','导入数据','Upload'))}</div>
-    <section class="panel pad stack"><h2>巨量开放平台 · 只读授权</h2>${['local','ad'].map(k=>`<div class="between wrap">${platform(k)}
-      <div class="flex">${badge(info.apiEnabled[k]?'good':'',info.apiEnabled[k]?'已配置凭证':'未配置凭证')}${btn('sync','同步报表','CloudDownload','btn','data-value="'+k+'"')}</div></div>`).join('')}
-      <p class="note">启动服务时设置 ADHUB_LOCAL_TOKEN 或 ADHUB_AD_TOKEN。凭证仅用于请求官方接口，工作台不保存明文令牌。未授权时可使用文件导入。</p></section>
+    ${manage().connection()}
     <section class="panel"><div class="list-h"><h2>最近导入</h2></div>${batches.length?`<div class="scroll"><table><thead><tr><th>时间 · 北京</th><th>来源</th><th>日期范围</th><th>新增行</th><th>更新行</th></tr></thead>
     <tbody>${batches.map(b=>`<tr><td>${dateTime(b.ts)}</td><td>${e(b.source)}</td><td>${b.start} – ${b.end}</td><td>${b.records-b.updated}</td><td>${b.updated}</td></tr>`).join('')}</tbody></table></div>`:empty('History','暂无导入记录')}</section></div>`;
 }
@@ -185,7 +191,7 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"`;
     ${block('远程接入 · HTTP '+badge(info.remoteMcp?'good':'',info.remoteMcp?'已启用':'未启用'),
     '在服务端设置至少 24 位的 ADHUB_MCP_TOKEN，在客户端环境中配置同名令牌。公网仅通过 HTTPS 连接。令牌仅授权读取和提交建议。',remote)}
     ${block('给外部 AI 的指令','当前空间与筛选范围已填入。复制到已连接 AdHub 的客户端，等待回执后打开 AI 建议。',promptText())}
-    <section class="panel pad stack"><h2>可用工具</h2>${[['get_catalog','账户和数据范围'],['get_review','复盘、前一等长周期与分项数据'],['list_suggestions','查询建议与人工处理状态'],['submit_suggestions','仅回传建议，不修改广告']].map(([k,t])=>`<div class="between"><code>${k}</code><span class="muted">${t}</span></div>`).join('')}</section></div>`;
+    <section class="panel pad stack"><h2>可用工具</h2>${[['list_review_tasks','正式空间待处理的自动复盘任务'],['get_catalog','账户和数据范围'],['get_review','复盘、前一等长周期与分项数据'],['list_suggestions','查询建议与人工处理状态'],['submit_suggestions','仅回传建议，不修改广告']].map(([k,t])=>`<div class="between"><code>${k}</code><span class="muted">${t}</span></div>`).join('')}</section></div>`;
 }
 function plotNow(){
   const el=$('#trend');
@@ -194,7 +200,7 @@ function plotNow(){
 function render(){
   $('#tip').hidden=true;observer?.disconnect();
   document.title=names[state.route]+' · AdHub';
-  const content=({ideas:ideasPage,data:dataPage,mcp:mcpPage}[state.route]||reports)();
+  const content=({ideas:ideasPage,data:dataPage,mcp:mcpPage,jobs:()=>manage().jobsPage(),updates:()=>manage().updatePage()}[state.route]||reports)();
   app.innerHTML=sidebar()+`<main class="main">${topbar()}<div class="content">${content}</div></main>`;
   if($('#trend')){observer=new ResizeObserver(plotNow);observer.observe($('#trend'));plotNow()}
 }
@@ -226,7 +232,8 @@ function openSource(mode,initial){
   dialog(sync?'同步官方报表':crmOnly?'回填 CRM 汇总':'导入投放报表',
     `<div class="hint">${state.space==='demo'?'这里导入的是正式数据，成功后将切换至正式空间。':'写入正式空间。'} 同日、平台、账户、层级及对象 ID 相同的记录会更新。${crmOnly?'仅更新回访。':'未填回访时保留已有回访。'}</div>
     <div class="formrow">${selectField('平台','input-platform',{local:'巨量本地推',ad:'巨量营销'},pl)}${selectField('报表层级','input-level',levels,state.level)}</div>
-    ${field('账户 ID',`<input id="input-account" value="${e(account)}" placeholder="${sync?'填写已授权账户 ID':'文件中已有账户 ID 可留空'}">`)}
+    ${field('账户 ID',`<input id="input-account" list="account-list" value="${e(account)}" placeholder="${sync?'填写已授权账户 ID':'文件中已有账户 ID 可留空'}">`)}
+    ${manage().ids()}
     ${sync?dateFields(shift(info.today,-7),shift(info.today,-1))+'<div id="auth-note" class="hint"></div>':
       `<div class="between wrap"><b>按日明细</b>${btn('template','下载 CSV 模板','Download','link')}</div>
       <label class="pick" id="drop">${icon('FileUp')}<b id="file-name">点击选择文件，或拖放到这里</b><small>CSV、TSV 或 XLSX 首个工作表 · 最多 12 MB</small><input id="file" type="file" accept=".csv,.tsv,.xlsx,.txt" hidden></label>
@@ -243,8 +250,8 @@ function openSource(mode,initial){
     confirm.disabled=true;slot.hidden=true;parsed=null;
     if(sync){
       const ready=info.apiEnabled[settings.platform];
-      $('#auth-note').textContent=ready?'将使用服务端配置的 Token 查询报表，单次最多 30 天。':
-        '服务端未配置 '+(settings.platform==='local'?'ADHUB_LOCAL_TOKEN':'ADHUB_AD_TOKEN')+'，可先使用文件导入。';
+      $('#auth-note').textContent=ready?'通过已配置的授权读取报表，单次最多 30 天。':
+        '请先在数据来源完成巨量授权，或使用文件导入。';
       confirm.disabled=!ready||!settings.account;
       return;
     }
@@ -338,6 +345,7 @@ async function click(ev){
     const tr=ev.target.closest('tr[data-key]');if(tr)await showObject(tr.dataset.key);return;
   }
   const {act,value,id,expected}=b.dataset;
+  if(act.startsWith('manage-'))return manage().act(b);
   switch(act){
     case 'menu':document.documentElement.classList.toggle(innerWidth<=900?'menu':'collapsed');break;
     case 'theme':localStorage.adhubTheme=document.documentElement.dataset.theme=theme()==='dark'?'light':'dark';render();break;
@@ -412,7 +420,12 @@ window.addEventListener('hashchange',()=>{
 modal.addEventListener('close',()=>{$('#tip').hidden=true});
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape')document.documentElement.classList.remove('menu')});
 setInterval(async()=>{
-  if(document.hidden||!info||modal.open||!['home','mcp','ideas'].includes(state.route))return;
+  if(document.hidden||!info||modal.open)return;
+  if(state.route==='jobs'&&state.space==='live'){
+    if(!app.querySelector('[data-act="manage-run"]:disabled'))await refresh(true).catch(()=>{});
+    return;
+  }
+  if(!['home','mcp','ideas'].includes(state.route))return;
   try{
     const result=await api('suggestions?space='+state.space+'&limit=1');
     if(result.unread!==ideas.unread||result.last?.at!==ideas.last?.at)await refresh();

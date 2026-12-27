@@ -1,14 +1,29 @@
 import { createInterface } from 'node:readline';
-import { openStore } from './src/store.mjs';
-import { rpc, failure } from './src/protocol.mjs';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
+import { dbPath, readState, moduleAt, updateDir } from './runtime.mjs';
 
-const db=openStore();
+let runtime,last;
+async function refresh(){
+  const stamp=statSync(join(updateDir,'active.json'),{throwIfNoEntry:false,bigint:true});
+  const marker=stamp?String(stamp.ino)+'/'+stamp.mtimeNs:'base';
+  if(runtime&&marker===last)return;
+  const {active}=readState();
+  const {openStore}=await import(moduleAt(updateDir,active,'store'));
+  const {rpc,failure}=await import(moduleAt(updateDir,active,'protocol'));
+  const before=runtime;
+  runtime={db:openStore(dbPath),rpc,failure};
+  before?.db.close();last=marker;
+}
+await refresh();
 const input=createInterface({input:process.stdin,crlfDelay:Infinity});
-for await (const line of input){
+for await(const line of input){
   if(!line.trim())continue;
   let response;
-  try { response=rpc(db,JSON.parse(line)) }
-  catch(e){response=failure(null,e instanceof SyntaxError?-32700:-32603,'Invalid MCP request')}
+  try{
+    await refresh();
+    response=runtime.rpc(runtime.db,JSON.parse(line));
+  }catch(e){response=runtime.failure(null,e instanceof SyntaxError?-32700:-32603,'Invalid MCP request')}
   if(response)process.stdout.write(JSON.stringify(response)+'\n');
 }
-db.close();
+runtime.db.close();

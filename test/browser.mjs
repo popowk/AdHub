@@ -5,14 +5,17 @@ import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync,rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync,rmSync,cpSync } from 'node:fs';
+import { join,resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const dir=mkdtempSync(join(tmpdir(),'adhub-e2e-'));
 const token=randomBytes(24).toString('hex'), password=randomBytes(15).toString('hex');
 const origin='http://127.0.0.1:18787';
-const srv=spawn(process.execPath,['server.mjs'],{env:{
+for(const name of ['server.mjs','mcp.mjs','package.json','runtime.mjs','src','public'])
+  cpSync(name,join(dir,name),{recursive:true});
+const srv=spawn(process.execPath,['--import',resolve('test/fake-network.mjs'),'server.mjs'],{cwd:dir,env:{
+  ADHUB_OCEAN_APP_ID:'1234',ADHUB_OCEAN_SECRET:'local-test-app-only',
   PATH:process.env.PATH,ADHUB_DB:join(dir,'test.sqlite'),ADHUB_PORT:'18787',
   ADHUB_PASSWORD:password,ADHUB_MCP_TOKEN:token
 },stdio:['ignore','pipe','inherit']});
@@ -99,6 +102,60 @@ try{
   assert.equal(updated.cost,200);
   await checkClients(join(dir,'test.sqlite'),origin,token);
   await click('a[href="#data"]');await heading('数据来源');
+  const callback=await page.evaluate(async()=>{
+    const result=await fetch('/api/oauth/begin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const auth=new URL((await result.json()).url);
+    const dest=new URL(auth.searchParams.get('redirect_uri'));
+    dest.searchParams.set('state',auth.searchParams.get('state'));
+    dest.searchParams.set('auth_code','browser-fixture');
+    return dest.href;
+  });
+  await page.goto(callback);await heading('数据来源');
+  await page.getByText('已绑定 OAuth',{exact:true}).first().waitFor();
+  assert(!page.url().includes('auth_code'));
+  const info=await page.evaluate(async()=>await (await fetch('/api/info')).json());
+  assert(!JSON.stringify(info).includes('private-credential'));
+  assert(!JSON.stringify(info).includes('local-test-app-only'));
+  await click('a[href="#jobs"]');await heading('自动复盘');
+  await click('[data-act=manage-job]');
+  await page.selectOption('#job-platform','local');
+  await page.selectOption('#job-level','material');
+  await page.fill('#job-account','123');
+  await page.fill('#job-at','23:59');
+  await page.selectOption('#job-mode','sync');
+  await click('[data-act=manage-save]');
+  await click('[data-act=manage-run]');
+  await page.waitForSelector('[data-act=manage-copy]');
+  const pending=await tool('list_review_tasks',{});
+  assert.equal(pending.total,1);
+  const task=pending.items[0];
+  const read=await tool('get_review',task.query);
+  assert.equal(read.totals.cost,78.5);
+  await tool('submit_suggestions',{...payload,taskId:task.id,query:read.query,snapshot:read.snapshot,
+    suggestions:[{...payload.suggestions[0],target:read.objects[0].key,title:'复核自动任务'}]});
+  assert.equal((await tool('list_review_tasks',{})).total,0);
+  await click('[data-act=manage-pause]');
+  await page.waitForSelector('[data-act=manage-enable]');
+  await click('a[href="#updates"]');await heading('系统更新');
+  await click('[data-act=manage-check]');
+  await click('[data-act=manage-install]');
+  await click('[data-act=manage-do-install]');
+  await page.waitForSelector('[data-act=manage-rollback]');
+  const current=()=>page.evaluate(async()=>await (await fetch('/api/info')).json());
+  assert.notEqual((await current()).version,info.version);
+  assert((await current()).oauth.linked);
+  assert.equal((await tool('get_review',task.query)).totals.cost,78.5);
+  await click('[data-act=manage-rollback]');
+  await click('[data-act=manage-do-rollback]');
+  await page.waitForSelector('[data-act=manage-install]');
+  assert.equal((await current()).version,info.version);
+  assert.equal((await tool('list_suggestions',{})).items[0].title,'复核自动任务');
+  await click('a[href="#jobs"]');await heading('自动复盘');
+  await page.getByText('已回传',{exact:true}).waitFor();
+  await page.setViewportSize({width:360,height:780});await width();
+  await byAction('menu').click();await click('a[href="#data"]');await heading('数据来源');
+  await page.setViewportSize({width:1280,height:800});
+  console.log('Passed: OAuth callback, scheduled reporting, task completion, UI hot update and rollback with retained data and login');
   await click('[data-act=theme]');
   await page.setViewportSize({width:360,height:780});await width();
   assert.deepEqual(errors,[]);

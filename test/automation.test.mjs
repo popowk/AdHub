@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openStore } from '../src/store.mjs';
+import { createAuth } from '../src/auth.mjs';
+import { automation } from '../src/automation.mjs';
+import { rpc } from '../src/protocol.mjs';
+
+const authConfig={address:'http://127.0.0.1:8787',env:{
+  ADHUB_OCEAN_APP_ID:'9007199254740995',ADHUB_OCEAN_SECRET:'test-only-app-secret',ADHUB_OCEAN_SCOPE:'[1,2]'
+}};
+const start=Date.parse('2026-12-25T00:59:00Z');
+const settings={platform:'local',account:'101',level:'plan',mode:'review',at:'09:00',days:7};
+const row={day:'2026-12-24',platform:'local',account:'101',level:'plan',objectId:'301',cost:100,impressions:700,clicks:30,conversions:1};
+const tools=(db,name,args={})=>rpc(db,{jsonrpc:'2.0',method:'tools/call',id:1,params:{name,arguments:args}}).result;
+
+test('OAuth state is browser-bound, single-use, stores rotated credentials and preserves int64 ids',async t=>{
+  const db=openStore(':memory:',false);
+  t.after(()=>db.close());
+  let now=start,calls=0;
+  const request=async(url,options)=>{
+    assert.equal(options.redirect,'error');assert.equal(options.method,'POST');
+    assert(options.body.includes('"app_id":9007199254740995'));
+    assert.equal(url,'https://api.oceanengine.com/open_api/oauth2/'+(calls?'refresh_token':'access_token')+'/');
+    const body=JSON.parse(options.body);
+    if(calls)assert.equal(body.refresh_token,'refresh-'+calls);
+    else assert.equal(body.auth_code,'code');
+    calls++;
+    const data={access_token:'access-'+calls,refresh_token:'refresh-'+calls,expires_in:3600,refresh_token_expires_in:7200};
+    if(calls===1)data.advertiser_ids=['ID'];
+    return new Response(JSON.stringify({code:0,data}).replace('"ID"','9007199254740995'));
+  };
+  const config={...authConfig,clock:()=>now,request};
+  const auth=createAuth(db,config);
+  const {url,nonce}=auth.begin(),u=new URL(url);
+  assert.equal(u.searchParams.get('redirect_uri'),authConfig.address+'/oauth/ocean/callback');
+  assert.equal(u.searchParams.get('scope'),'[1,2]');
+  const params={auth_code:'code',state:u.searchParams.get('state')};
+  assert(!url.includes(authConfig.env.ADHUB_OCEAN_SECRET));
+  await assert.rejects(auth.complete(params,'different-browser'));
+  await auth.complete(params,nonce);
+  await assert.rejects(auth.complete(params,nonce));
+  assert.equal(auth.status().accounts[0],'9007199254740995');
+  assert.equal(await auth.token('local'),'access-1');
+  assert(!db.readGrant().includes('access-1'));
+  assert(!JSON.stringify(auth.status()).includes('refresh-1'));
+  now+=3400000;
+  assert.deepEqual(await Promise.all([auth.token('ad'),auth.token('local')]),['access-2','access-2']);
+  assert.equal(calls,2);
+  const restored=createAuth(db,config);
+  assert.equal(restored.status().accounts[0],'9007199254740995');
+  now+=3500000;
+  assert.equal(await restored.token('ad'),'access-3');
+  assert.equal(calls,3);
+  const other=createAuth(db,{...config,env:{...config.env,ADHUB_OCEAN_SECRET:'different'}});
+  assert(!other.canUse('ad'));
+  restored.unlink();
+  assert(!db.readGrant());
+  const expired=restored.begin();
+  now+=601000;
+  await assert.rejects(restored.complete({state:new URL(expired.url).searchParams.get('state'),auth_code:'expired'},expired.nonce));
+});
+test('Beijing schedules create one scoped task, validate snapshots, and complete on an atomic MCP receipt',async t=>{
+  const db=openStore(':memory:',false);
+  t.after(()=>db.close());
+  let now=start;
+  const jobs=automation(db,createAuth(db,authConfig),{clock:()=>now});
+  db.importRows([row]);
+  const {id}=jobs.change({...settings,op:'save'});
+  assert.throws(()=>jobs.change({...settings,op:'save'}),/配置任务/);
+  assert.throws(()=>jobs.change({...settings,mode:'sync',op:'save'}),/授权/);
+  await jobs.tick();assert.equal(db.jobs.tasks().total,0);
+  now+=60000;
+  await jobs.tick();await jobs.tick();
+  const {items,total}=tools(db,'list_review_tasks').structuredContent;
+  assert.equal(total,1);assert.equal(db.jobs.find(id).attempts,1);
+  const item=items[0];
+  assert.equal(item.query.start,'2026-12-18');assert.equal(item.query.end,'2026-12-24');
+  const view=tools(db,'get_review',item.query).structuredContent;
+  const suggestion={title:'补齐回访',priority:'high',action:'跟进',verify:'复核',evidence:'没有回访记录'};
+  const payload={source:'client',query:view.query,snapshot:view.snapshot,taskId:item.id,suggestions:[suggestion]};
+  const submit=values=>tools(db,'submit_suggestions',{...payload,...values});
+  const diff=db.review({level:'plan',platform:'all'});
+  assert(submit({query:diff.query,snapshot:diff.snapshot}).isError);
+  assert.equal(db.list().total,0);
+  db.importRows([{...row,cost:180}]);assert(submit().isError);
+  assert.equal(db.jobs.tasks().total,1);
+  payload.snapshot=db.review(item.query).snapshot;
+  assert(!submit().isError);assert(submit().structuredContent.receipts[0].duplicate);
+  assert(submit({source:'other'}).isError);
+  assert.equal(db.jobs.tasks().total,0);assert.equal(db.list().total,1);
+  await jobs.run(id);assert.equal(db.jobs.tasks().total,0);
+  jobs.change({op:'pause',id});now+=86400000;await jobs.tick();assert.equal(db.jobs.tasks().total,0);
+  jobs.change({op:'enable',id});await jobs.tick();assert.equal(db.jobs.tasks().total,1);
+  jobs.change({op:'remove',id});assert.equal(db.jobs.list().length,0);
+  assert.equal(db.jobs.tasks().total,1);
+});
+test('failed platform sync cannot queue old data, scheduled retry updates cost and retains CRM',async t=>{
+  const db=openStore(':memory:',false);
+  t.after(()=>db.close());
+  db.importRows([{...row,leads:2,qualified:1,pending:1,quoted:0,won:0}]);
+  let now=start+60000,calls=0;
+  const auth=createAuth(db,{...authConfig,env:{ADHUB_LOCAL_TOKEN:'fixed'}});
+  const jobs=automation(db,auth,{clock:()=>now,request:async(url,config)=>{
+    calls++;assert.equal(config.headers['Access-Token'],'fixed');
+    if(calls===1)return Response.json({code:40001});
+    return Response.json({code:0,data:{promotion_list:[{stat_time_day:row.day,promotion_id:'301',
+      stat_cost:125,show_cnt:750,click_cnt:24,convert_cnt:2}]}});
+  }});
+  const {id}=jobs.change({...settings,op:'save',mode:'sync'});
+  await jobs.tick();await jobs.tick();
+  assert.equal(calls,1);assert.equal(db.jobs.find(id).status,'error');
+  assert.equal(db.jobs.tasks().total,0);
+  now+=15*60000;await jobs.tick();
+  assert.equal(calls,2);assert.equal(db.jobs.tasks().total,1);
+  assert.equal(db.review().totals.projectCost,125);
+});

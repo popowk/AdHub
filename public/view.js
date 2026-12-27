@@ -4,7 +4,7 @@ export const icon=n=>`<svg aria-hidden="true" class="icon"><use href="/icons.svg
 export const btn=(act,text,symbol,css='btn',extra='')=>`<button type="button" class="${css}" data-act="${act}" ${extra}>${symbol?icon(symbol):''}${text}</button>`;
 export const ghost=(action,label,symbol)=>btn(action,'',symbol,'ghost',`aria-label="${label}" title="${label}"`);
 export const options=(map,value)=>Object.entries(map).map(([k,v])=>`<option value="${e(k)}" ${k===value?'selected':''}>${e(v)}</option>`).join('');
-export const names={home:'投放总览',plan:'计划复盘',material:'素材复盘',ideas:'AI 建议',data:'数据来源',mcp:'MCP 连接'};
+export const names={home:'投放总览',plan:'计划复盘',material:'素材复盘',ideas:'AI 建议',data:'数据来源',mcp:'MCP 连接',jobs:'自动复盘',updates:'系统更新'};
 export const channels={all:'全部平台',local:'巨量本地推',ad:'巨量营销'};
 export const states={new:'待处理',accepted:'已采纳',applied:'已执行',dismissed:'已忽略'};
 export const levels={plan:'投放计划',material:'视频素材'};

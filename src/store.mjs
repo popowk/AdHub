@@ -1,3 +1,4 @@
+import { jobStore } from './automation.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +51,7 @@ export function openStore(filename=defaultDB, demo=true) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS ideas_space ON ideas(space,id DESC);
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT;`);
+  const jobs=jobStore(db);
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
     ON CONFLICT DO UPDATE SET name=excluded.name,cents=excluded.cents,impressions=excluded.impressions,
     clicks=excluded.clicks,conversions=excluded.conversions,leads=COALESCE(excluded.leads,facts.leads),
@@ -151,9 +153,15 @@ export function openStore(filename=defaultDB, demo=true) {
     });
   }
   return {
-    catalog,review,list,
+    catalog,review,list,jobs,
+    readGrant:()=>db.prepare("SELECT v FROM meta WHERE k='oauth'").get()?.v,
+    saveGrant:value=>value?db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('oauth',?)").run(value):db.prepare("DELETE FROM meta WHERE k='oauth'").run(),
     importRows:(rows,source,crmOnly=false)=>within(db,()=>ingest(rows,source,'live',crmOnly)),
-    submit:input=>within(db,()=>propose(input)),
+    submit:input=>within(db,()=>{
+      const receipts=propose(input);
+      jobs.complete(input,receipts);
+      return receipts;
+    }),
     decide:args=>within(db,()=>decide(args)),
     batches:space=>db.prepare('SELECT * FROM batches WHERE space=? ORDER BY id DESC LIMIT 30').all(spaceOf(space)),
     touch:(space,transport)=>db.prepare('INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)').run('mcp:'+spaceOf(space),JSON.stringify({at:now(),transport})),

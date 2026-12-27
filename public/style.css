@@ -182,3 +182,18 @@ dialog.drawer{margin:0 0 0 auto;border-radius:0;max-height:100dvh;height:100dvh;
 @media(max-width:745px){.content{padding:18px 14px 35px}.top{padding:0 11px;height:51px}.top-left .groupname,.top-left>.divider,.top-left>.icon,.desktop{display:none!important}.top-left,.top-right{gap:5px}.top .btn{padding:5px 8px}.heading{align-items:flex-start;flex-direction:column}.heading>.tools{width:100%;gap:7px}.heading h1{font-size:21px}.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.grid2{grid-template-columns:100%;margin-top:12px}.amount{font-size:21px}.kpi{padding:12px}.spark{display:block;width:32%;bottom:10px}.kbase{font-size:11px}.plot{min-height:185px}.section{margin-top:13px}.list-h{padding:14px}.list-h .tools{gap:7px}.advice .ideaRow{min-height:70px}.advice{padding:16px 16px 5px}.pad,.d-body{padding:16px}.seg button{padding:5px 8px}.select{padding:6px 8px;gap:5px}.search input{max-width:175px}.reco{padding:15px}.d-head{padding:13px 16px}.listfoot{flex-wrap:wrap}.values strong{font-size:15px}.btn{min-height:35px}.obj-name{max-width:210px}input,textarea{font-size:16px}.formrow{gap:9px}.d-body .formrow input{font-size:14px}}
 @media(max-width:370px){.spark{display:none}.top .chip{display:none}.seg button{padding-inline:5px}.amount{font-size:18px}.krow{font-size:12px}.kpi{padding:10px}.chartwrap{padding:13px}.btn,.select{font-size:12px}.values{grid-template-columns:repeat(2,minmax(0,1fr))}.tools{gap:6px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.setting-line{border-top:1px solid var(--rule);padding-top:14px;gap:10px;overflow-wrap:anywhere}
+.release{display:flex;gap:14px;align-items:center}
+.release img{width:40px;height:40px}
+.setting-line .tools,.panel.pad .tools{flex-wrap:wrap}
+.setup .setting-line .note{margin-top:4px}
+.setting-line .flex,.release>div{min-width:0}
+.setting-line b{overflow-wrap:anywhere}
+#account-list{display:none}
+@media(max-width:640px){
+  .setting-line .tools{gap:7px}
+  .setting-line .btn{padding:5px 8px}
+  .d-body .formrow>*{min-width:0}
+  .panel.pad .tools{justify-content:flex-start}
+}
