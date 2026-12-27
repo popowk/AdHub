@@ -149,8 +149,14 @@ export async function checkFeedback({page,click,byAction,heading,tool}){
   const report=await tool('get_report',scope);
   await tool('submit_suggestions',{source:'Fixture',query:report.query,snapshot:report.reviewSnapshot,reportPeriod:report.period,
     reportSnapshot:report.snapshot,suggestions:[{priority:'low',title:'核对跨层差额',action:'核对导出范围',evidence:'模拟归因',verify:'检查汇总'}]});
-  const written=await page.evaluate(async row=>(await fetch('/api/import',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({rows:[row]})})).ok,
+  const written=await page.evaluate(async row=>{
+    const request={rows:[row],source:'CSV',space:'live'};
+    const post=(path,data)=>fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const preview=await post('/api/import/preview',request);
+    if(!preview.ok)return false;
+    const {snapshot}=await preview.json();
+    return (await post('/api/import',{...request,snapshot})).ok;
+  },
     {platform,account,level:'plan',day:date,objectId:'1001',name:'归因核对',cost:211,impressions:1200,clicks:65,conversions:3});
   assert(written);
   const revised=await tool('get_report',scope);
@@ -160,6 +166,8 @@ export async function checkFeedback({page,click,byAction,heading,tool}){
   await click('.side a[href="#ideas"]');await heading('AI 建议');
   await page.locator('.reco').filter({hasText:'核对跨层差额'}).click();
   await page.locator('dialog .hint.alert').filter({hasText:'质量检查结果已变化'}).waitFor();
+  assert(await page.isDisabled('[data-value=accepted][data-act=decision]'));
+  assert(await page.isVisible('#recheck-idea'));
   await page.click('#origin-report');
   await heading('日报与周报');
   await page.waitForSelector('.rp-paper');
@@ -168,6 +176,29 @@ export async function checkFeedback({page,click,byAction,heading,tool}){
   assert.equal(await page.inputValue('#platform'),platform);
   await page.locator('.rp-paper [data-act=idea]').filter({hasText:'数据已更新'}).waitFor();
   console.log('Passed: cross-layer changes invalidate report advice in both the suggestion drawer and originating report');
+  await byAction('import').click();
+  await page.selectOption('#input-platform',platform);
+  await page.selectOption('#input-level','material');
+  const checked=page.waitForResponse(r=>r.url().endsWith('/api/import/preview'));
+  await page.setInputFiles('#file',{name:'revised.csv',mimeType:'text/csv',buffer:Buffer.from([
+    '日期,账户ID,素材ID,名称,消耗(元),展示,点击,转化数,去重留资,有效项目,待核实,已报价,已成交,电话',
+    [date,account,objects[0].objectId,'回传测试素材',200,1100,58,3,0,0,0,0,0,'PRIVATE'].join(',')
+  ].join('\n'))});
+  const response=await checked;
+  assert.doesNotMatch(response.request().postData(),/PRIVATE/);
+  const view=await response.json();
+  assert.equal(view.counts.crmConflict,1);
+  await page.waitForSelector('#replace-crm');
+  assert(!await page.isChecked('#replace-crm'));
+  const applied=page.waitForResponse(r=>r.url().endsWith('/api/import'));
+  await page.click('#commit');
+  const saved=await applied;
+  assert.equal(saved.request().postDataJSON().snapshot,view.snapshot);
+  assert.equal((await saved.json()).preservedCRM,1);
+  await heading('素材复盘');
+  const preserved=(await tool('get_review',{level:'material'})).totals;
+  for(const key of ['leads','qualified','pending','quoted','won'])assert.equal(preserved[key],updated[key]);
+  console.log('Passed: daily reimport preserves sales outcomes by default and excludes contact details');
   await click('a[href="#data"]');await heading('数据来源');
   console.log('Passed: local lead deduplication, privacy, skip and replace confirmations, attribution and exception export');
 }

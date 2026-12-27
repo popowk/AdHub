@@ -133,5 +133,5 @@ export function reportStore(db,{write,review,quality,records}){
     check(report.snapshot===input.reportSnapshot,'报告或数据质量已变化，请重新读取');
     return {reportPeriod:p,reportSnapshot:report.snapshot};
   }
-  return {update,read,flush,validate};
+  return {update,read,flush,validate,snapshot:(query,period)=>calculate(query,period,dayNow()).snapshot};
 }

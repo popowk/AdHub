@@ -4,7 +4,7 @@ import { download } from './import.js';
 const criteria={minSpend:'最低消耗（元）',minImpressions:'最低展示量',minConversions:'最低转化数',minLeads:'最低留资数',
   minProjects:'最低有效项目数',changePct:'变化幅度（%）',pendingPct:'待核实占比（%）'};
 const label={scene:'应用场景',opening:'开场形式'};
-const scoreLabels={lower:'成本降低',higher:'成本升高',flat:'成本平稳',observing:'观察中',incomplete:'报表不全',feedback:'回访未齐',sample:'样本不足',mix:'对象有变化',overlap:'同期有其他调整'};
+const scoreLabels={lower:'成本降低',higher:'成本升高',flat:'成本平稳',observing:'观察中',sync:'日报同步缺口',incomplete:'报表不全',feedback:'回访未齐',sample:'样本不足',mix:'对象有变化',overlap:'同期有其他调整'};
 const compareKeys=['cost','impressions','clicks','ctr','cpc','conversions','cpa','leads','pending','qualified','qualifiedRate','projectCost','quoted','won'];
 const cls=kind=>['unconverted','quality','cpa','higher'].includes(kind)?'high':
   ['lower','reference'].includes(kind)?'good':['ctr','spend','overlap','missing','pending','above','noProjects'].includes(kind)?'medium':'';
@@ -40,10 +40,12 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
   const detailBtn=(key,name)=>btn('detail',e(name),'ChevronRight','link ix-name',value(key));
   const count=(total,page,act)=>`<div class="listfoot between"><span>共 ${total} 条</span>${pager(page,total,pageSize,act)}</div>`;
   const tools=()=>`<div class="tools">${btn('ask','复制分析指令','Sparkles')}${btn('ix-rules','预警设置','SlidersHorizontal')}</div>`;
+  const {current,previous}=v.insights.excluded;
+  const coverage=[current&&`${current} 个账户本期暂停预警`,previous&&`${previous} 个账户暂停环比预警`].filter(Boolean).join('，');
   function brief(){
     const first=alerts.find(a=>!a.resolvedAt);
     return `<div class="ix-brief between wrap"><a href="#alerts" class="flex">${icon('Bell')}${badge(first?.priority||'good',open+' 条待处理预警')}
-      ${first?`<span>${e(first.name)} · ${e(first.title)}</span>`:''}${icon('ChevronRight')}</a>
+      ${coverage?badge('medium','日报同步缺口'):''}${first?`<span>${e(first.name)} · ${e(first.title)}</span>`:''}${icon('ChevronRight')}</a>
       <a class="link" href="#compare">平台对比 ${icon('ArrowRight')}</a></div>`;
   }
   const driverMap=new Map(v.insights.drivers.map(d=>[d.alertId,d]));
@@ -65,6 +67,7 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
     const visible=rows.slice(page*pageSize,(page+1)*pageSize);
     return heading(`${v.query.start} 至 ${v.query.end} · 比较 ${short(v.prevStart)} – ${short(v.prevEnd)}`,filters())+
       `<div class="stack"><div class="between wrap">${seg('ix-alerts',{open:'待处理 '+open,done:'已处理 '+(alerts.length-open)},state.alertTab)}${tools()}</div>
+      ${coverage?`<div class="hint alert">${coverage}。请到<a class="link" href="#accounts">账户管理</a>补跑日报。</div>`:''}
       <div class="panel">${visible.map(a=>`<article class="ix-alert">
         <div class="flex wrap">${badge(a.resolvedAt?'good':a.priority,a.title)}${platform(a.platform)}${detailBtn(a.target,a.name)}<small>${e(a.account)} · ${e(a.objectId)}</small></div>
         <div class="between wrap"><div class="ix-copy"><b>${e(a.evidence)}</b><p>${e(a.action)}</p>${contributions(driverMap.get(a.id))}${a.resolvedAt?`<small>处理时间 ${dateTime(a.resolvedAt)}</small>`:''}</div>

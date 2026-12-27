@@ -31,8 +31,10 @@ export function statusNote(view){
   return !t.rowCount?'暂无记录':!t.crmComplete?`回访覆盖 ${t.crmRows}/${t.rowCount} 行。未回填记录不计作无效，回访不全时隐藏项目成本。`:
     t.pending?`尚有 ${t.pending} 条线索待核实，有效项目成本按当前回访结果暂计。`:'回访数据已齐。项目成本按总消耗除以去重有效项目数计算。';
 }
-function change(m,a,b){
-  if(!a.rowCount||!b.rowCount||a.days!==b.days||a[m]==null||!b[m])return '<span>暂无可比数据</span>';
+function change(m,{totals:a,previous:b,comparisonStatus:s}){
+  if(!s?.comparable||m==='projectCost'&&!s.projectComparable)return '<span>暂停环比</span>';
+  if(!a?.rowCount||!b?.rowCount||!Number.isFinite(a[m])||!Number.isFinite(b[m]))return '<span>暂无可比数据</span>';
+  if(b[m]===0)return '<span>上期为零</span>';
   const value=100*(a[m]/b[m]-1);
   if(Math.abs(value)<0.05)return '<span>较上期持平</span>';
   const good=(value>0)!==cash.has(m);
@@ -49,9 +51,12 @@ function spark(daily,key,color){
 export function kpis(v,active){
   const list=[['cost','Wallet','var(--violet)'],['conversions','MousePointerClick','var(--teal)'],['cpa','Crosshair','#e3a04c'],
     v.totals.crmRows?['projectCost','BadgeCheck','#648ee9']:['ctr','ChartNoAxesCombined','#648ee9']];
+  const s=v.comparisonStatus;
+  const note=!s?.comparable?(s?.reason||'两期数据完整性尚未确认')+'，暂不计算环比。':
+    v.totals.crmRows&&!s.projectComparable?(s.projectReason||'项目样本不足')+'，暂不比较有效项目成本。':'';
   return `<div class="cards">${list.map(([k,i,c])=>`<button data-act="metric" data-value="${k}" aria-pressed="${active===k}" class="panel kpi ${active===k?'is-on':''}">
     <span class="krow">${icon(i)}${metrics[k]}${k==='projectCost'&&v.totals.provisional?' · 暂计':''}</span>
-    <span class="amount">${fmt(k,v.totals.rowCount?v.totals[k]:null)}</span><span class="kbase">${change(k,v.totals,v.previous)}</span>${spark(v.daily,k,c)}</button>`).join('')}</div>`;
+    <span class="amount">${fmt(k,v.totals.rowCount?v.totals[k]:null)}</span><span class="kbase">${change(k,v)}</span>${spark(v.daily,k,c)}</button>`).join('')}</div>${note?`<p class="note">${e(note)}</p>`:''}`;
 }
 const hue=k=>k==='local'?'var(--violet)':'var(--teal)';
 const activeChannels=v=>['local','ad'].filter(k=>v.daily.some(d=>d[k].rowCount));

@@ -20,7 +20,7 @@ function tally(counts,f){
 const sameScope=(a,b)=>a.level===b.level&&['platform','account','objectId'].every(k=>
   !a[k]||!b[k]||k==='platform'&&(a[k]==='all'||b[k]==='all')||a[k]===b[k]);
 
-export function adjustmentStore(db,{write,records,rules,readIdea,knowledge}){
+export function adjustmentStore(db,{write,records,rules,readIdea,knowledge,journal}){
   db.exec(`CREATE TABLE IF NOT EXISTS adjustments(
     id INTEGER PRIMARY KEY,space TEXT NOT NULL,day TEXT NOT NULL,stamp TEXT NOT NULL,
     signature TEXT NOT NULL,body TEXT NOT NULL,voidAt TEXT,voidReason TEXT
@@ -79,6 +79,16 @@ export function adjustmentStore(db,{write,records,rules,readIdea,knowledge}){
     const q=idea.observationQuery;
     const data=records(q,shift(q.start,-idea.days-1),q.end);
     const f=evaluate(idea,data);
+    // The execution day belongs to neither window. Failed breakdowns do not
+    // affect daily costs, but a failed daily refresh can leave old rows intact.
+    const gaps=journal.problems({...q,start:f.beforeQuery.start})
+      .filter(p=>p.axis==='daily'&&(p.day<=f.beforeQuery.end||p.day>=q.start));
+    if(gaps.length){
+      const before=gaps.some(p=>p.day<=f.beforeQuery.end),after=gaps.some(p=>p.day>=q.start);
+      const period=before&&after?'执行前后期':before?'执行前期':'执行后期';
+      return {...f,status:'sync',score:null,changePct:null,volumeChangePct:null,
+        reason:period+'日报同步未完成，现有记录可能未更新，补齐后再复核。'};
+    }
     if(f.score==null)return f;
     const overlap=(all||events(q.space)).some(o=>!o.voidAt&&o.id!==(id||'ai-'+idea.id)&&
       o.day>=f.beforeQuery.start&&o.day<=q.end&&sameScope(q,o.query));

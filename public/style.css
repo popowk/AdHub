@@ -573,3 +573,23 @@ dialog.al-dialog{width:min(880px,95vw)}
 .ix-part .minus{background:var(--good)}
 @media(max-width:1050px){.ac-row{grid-template-columns:16px minmax(0,1fr) auto}.ac-history{grid-column:2/-1}.ac-row>.tools{grid-area:1/3}}
 @media(max-width:640px){.ac-row{grid-template-columns:16px minmax(0,1fr);padding:14px 12px;gap:10px}.ac-row>.tools{grid-area:auto;grid-column:2;justify-content:flex-start}.al-totals{grid-template-columns:1fr 1fr}.ix-part{gap:6px;grid-template-columns:minmax(100px,1fr) 15% auto}.ix-driver{padding:10px}}
+
+dialog.sales-dialog{width:min(1100px,96vw)}
+.sales-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));box-shadow:none}
+.sales-stats>.rp-stat+.rp-stat{border-left:1px solid var(--rule)}
+.sales-stats>.rp-stat:last-child strong{color:var(--good)}
+.sales-dialog .d-body>*{min-width:0}
+#sales-table td:first-child{max-width:255px;white-space:normal;overflow-wrap:anywhere}
+#sales-table td:first-child b{display:block;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}
+#sales-table td .chip{margin-top:5px;white-space:normal}
+#sales-table td,#sales-table th{padding-inline:10px}
+#sales-table td{font-variant-numeric:tabular-nums}
+#preview{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
+#preview:empty{display:none}
+@media(max-width:745px){
+  .sales-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sales-stats>.rp-stat:nth-child(3){border-left:none}
+  .sales-stats>.rp-stat:nth-child(n+3){border-top:1px solid var(--rule)}
+  .sales-dialog .tools{display:flex;flex-wrap:wrap}
+  .sales-dialog .d-body{padding:15px}
+}

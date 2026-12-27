@@ -4,7 +4,7 @@ import { $,e,icon,btn,options,channels,metrics,states,badge,platform,fmt,number,
 const size=12;
 const assetTabs={active:'已建档',unfiled:'待建档',archived:'已归档'};
 const studyTabs={all:'全部',draft:'草稿',active:'观察中',closed:'已结案'};
-const stages={observing:'周期未结束',missing:'待补报表',feedback:'待回访',sample:'样本不足',close:'差异较小',direction:'达到门槛'};
+const stages={sync:'日报待同步',observing:'周期未结束',missing:'待补报表',feedback:'待回访',sample:'样本不足',close:'差异较小',direction:'达到门槛'};
 const outcomes={a:'选用 A 组',b:'选用 B 组',inconclusive:'暂不选用'};
 const goals={projectCost:'有效项目成本',cpa:'平台转化成本'};
 const url=q=>new URLSearchParams(q).toString();
@@ -74,13 +74,16 @@ export function studio({info,state,work,v,api,heading,dialog,modal,field,selectF
   }
   function studyCard(o){
     const {spec:s,result:r,lastDecision:last}=o;
+    const summary=r.status==='sync'?badge('medium',stages.sync):
+      o.status==='closed'?badge(last.changed?'medium':'good',outcomes[last.decision]+(last.changed?' · 数据有变化':'')):
+      o.status==='active'?badge(r.leader?'good':'medium',lowerCost(r)):badge('','未开始');
     return `<button class="panel st-study" data-act="st-study" ${ref(o)}>
       <span class="between wrap"><span class="flex wrap">${stamp(o)}<strong>${e(s.title)}</strong>${badge('',s.variable)}</span>
       <small>${s.start} 至 ${s.end}　${icon('ChevronRight')}</small></span>
       <span class="st-pair"><span class="st-arms">${['a','b'].map(k=>`<span><b class="st-letter ${k}">${k.toUpperCase()}</b>${e(s[k].name)}</span>`).join('')}</span>
-      <span>${costs(r,s.goal)}</span></span>
+      <span>${r.status==='sync'?'<small>'+r.syncDays.length+' 天素材日报待核对</small>':costs(r,s.goal)}</span></span>
       <span class="between wrap">${platform(o.query.platform)}<small>${goals[s.goal]} · 共同日期 ${r.common.length}/${r.days} 天${r.improvement==null?'':' · '+difference(r)}</small>
-      <span class="grow"></span>${o.status==='closed'?badge(last.changed?'medium':'good',outcomes[last.decision]+(last.changed?' · 数据有变化':'')):o.status==='active'?badge(r.leader?'good':'medium',lowerCost(r)):badge('','未开始')}</span>
+      <span class="grow"></span>${summary}</span>
     </button>`;
   }
   function page(){
@@ -218,14 +221,15 @@ export function studio({info,state,work,v,api,heading,dialog,modal,field,selectF
   function compareResults(r,goal){
     const keys=['cost','impressions','clicks','ctr','conversions','cpa','leads','qualified','projectCost','pending','quoted','won'];
     return `<div class="st-summary"><div class="between wrap"><h3>${goals[goal]}</h3>${badge(r.leader?'good':'medium',lowerCost(r))}</div>
-      ${costs(r,goal)}<p>${difference(r)?difference(r)+'。':''}${e(r.reason)}</p><small>共同日期 ${r.common.length}/${r.days} 天　A 组 ${r.coverage.a} 天　B 组 ${r.coverage.b} 天</small></div>
+      ${r.status==='sync'?'':costs(r,goal)}<p>${difference(r)?difference(r)+'。':''}${e(r.reason)}</p><small>共同日期 ${r.common.length}/${r.days} 天　A 组 ${r.coverage.a} 天　B 组 ${r.coverage.b} 天</small></div>
       <div class="scroll"><table><thead><tr><th>指标</th><th>A · 对照</th><th>B · 测试</th></tr></thead>
       <tbody>${keys.map(k=>`<tr class="${k===goal?'st-focus':''}"><td>${metrics[k]}</td>${[r.a,r.b].map(t=>`<td>${pair(t,k)}${k==='projectCost'&&t.projectCost!=null&&t.provisional?' *':''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   async function showStudy(id){
     const o=await getStudy(id),{spec:s,result:r,lastDecision:last}=o;
-    const draft=o.status==='draft',active=o.status==='active';
+    const draft=o.status==='draft',active=o.status==='active',blocked=r.status==='sync';
     const actions=draft?action('discard','删除草稿',null,ref(o))+action('edit-study','编辑条件',null,ref(o))+primary('start','开始观察','Activity',ref(o)):
+      blocked?action('study','刷新实验','RefreshCw',ref(o))+(active?'':action('reopen','重新观察','RefreshCw',ref(o))):
       action('ask-study','复制实验分析指令','Copy',ref(o))+(active?primary('finish','记录结论','CircleCheck',ref(o)+' data-value="'+o.snapshot+'"'):action('reopen','重新观察','RefreshCw',ref(o)));
     dialog(s.title,`<div class="between wrap"><div class="flex">${stamp(o)}${platform(o.query.platform)}<small>${e(o.query.account)}</small></div><small>${s.start} 至 ${s.end}</small></div>
       <div><h3>${e(s.variable)}</h3><p>${e(s.hypothesis)}</p></div>
@@ -234,7 +238,8 @@ export function studio({info,state,work,v,api,heading,dialog,modal,field,selectF
         ${s[k].creative?action('asset','查看档案','FolderOpen','data-id="'+s[k].creative.id+'"','link'):''}</div>`).join('')}</div>
       <div class="hint">每组至少 ${s.minimum} ${s.goal==='projectCost'?'个有效项目':'次转化'}，B 相对 A 的成本差异至少 ${s.margin}%。仅比较双方均有报表的完整日期，差异不代表因果关系。${draft?'开始观察后锁定条件。':''}</div>
       <div class="d-actions">${o.status==='closed'&&!last?.changed&&['direction','close'].includes(r.status)?btn('pl-source','整理为策略','Lightbulb','btn','data-kind="experiment" data-id="'+o.id+'"'):''}${actions}</div>
-      ${last?.changed?'<div class="hint alert">上次结案后数据发生变化。当前展示重新计算的指标，原始结论和当时数据在下方保留。</div>':''}
+      ${blocked?`<div class="hint alert between wrap" role="status"><span>${o.status==='closed'?'原结论已保留，暂停引用为策略。':draft?'请先核对实验期间的素材日报。':'日报同步完成前暂停结案。'}</span><a class="link" href="#accounts">核对同步记录</a></div>`:
+        last?.changed?'<div class="hint alert">上次结案后数据发生变化。当前展示重新计算的指标，原始结论和当时数据在下方保留。</div>':''}
       ${compareResults(r,s.goal)}
       <div class="note">星号表示回访尚未核实完毕，缺失报表不按零计算。</div>
       ${suggestionList(o.suggestions)}
@@ -243,6 +248,7 @@ export function studio({info,state,work,v,api,heading,dialog,modal,field,selectF
   }
   async function finish(id,snapshot){
     const o=await getStudy(id);
+    if(o.result.status==='sync')return showStudy(id);
     if(o.snapshot!==snapshot)throw Error('报表已更新，请重新打开实验核对');
     dialog('记录实验结论',`<h3>${e(o.spec.title)}</h3>${costs(o.result,o.spec.goal)}
       <p>${e(o.result.reason)}</p>${selectField('人工结论','st-decision',o.result.status==='direction'?outcomes:{inconclusive:outcomes.inconclusive},'inconclusive')}

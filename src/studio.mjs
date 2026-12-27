@@ -42,7 +42,7 @@ export function assess(spec,rows,today=dayNow()){
   return result('direction',outcome.leader.toUpperCase()+' 组单位成本较低。请同时核实结果数量、受众和同期其他调整。');
 }
 
-export function studioStore(db,{write,rules}){
+export function studioStore(db,{write,rules,journal}){
   db.exec(`CREATE TABLE IF NOT EXISTS creatives (
     id INTEGER PRIMARY KEY,space TEXT NOT NULL,title TEXT NOT NULL,product TEXT NOT NULL,variant TEXT NOT NULL,
     script TEXT NOT NULL,share INTEGER NOT NULL,archived INTEGER NOT NULL DEFAULT 0,
@@ -231,8 +231,15 @@ export function studioStore(db,{write,rules}){
     const query=resolveQuery({space:row.space,level:'material',platform,account,start:spec.start,end:spec.end});
     const rows=rowsFor.all(row.space,platform,account,a,b,spec.start,spec.end);
     const result=assess(spec,rows);
+    const syncDays=[...new Set(journal.problems(query).filter(p=>p.axis==='daily').map(p=>p.day))].sort();
+    if(syncDays.length){
+      const dates=syncDays.slice(0,3).join('、')+(syncDays.length>3?' 等 '+syncDays.length+' 天':'');
+      Object.assign(result,{status:'sync',leader:null,improvement:null,syncDays,
+        reason:dates+' 的素材日报同步未完成，现有记录可能未更新。补齐后再比较两组成本。'});
+    }
     // A new human decision invalidates pending analysis but leaves the evidence comparison unchanged.
-    const evidence=digest([spec,rows,result.status,result.common]);
+    // Preserve existing healthy snapshots, including after a retry with identical data.
+    const evidence=digest([spec,rows,result.status,result.common,...syncDays]);
     const snapshot=digest([evidence,row.id,row.space,row.status,row.revision]);
     return {id:row.id,revision:row.revision,status:row.status,updated:row.updated,spec,query,snapshot,result,evidence};
   }
@@ -266,6 +273,7 @@ export function studioStore(db,{write,rules}){
       }else if(op==='close'){
         check(row.status==='active','仅观察中的实验可以结案');
         const live=studyResult(row);
+        check(live.result.status!=='sync','实验期间的素材日报同步未完成，请补齐后再结案');
         check(v.snapshot===live.snapshot,'实验数据已变化，请重新核对后再结案');
         const decision=pick(v.decision,decisions,'结论');
         check(decision==='inconclusive'||live.result.status==='direction','数据或差异不足，只可记录暂不选用');

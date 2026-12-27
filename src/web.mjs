@@ -3,7 +3,7 @@ import { upload,serve,remove } from './media.mjs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { openStore, spaceOf } from './store.mjs';
-import { BadInput, check, version, dayNow, pick } from './domain.mjs';
+import { BadInput, check, version, dayNow } from './domain.mjs';
 import { failure, rpc, protocolOf, supported, modern } from './protocol.mjs';
 import { createAuth } from './auth.mjs';
 import { automation } from './automation.mjs';
@@ -19,7 +19,7 @@ export function createWeb(shared,updates){
   if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   const same=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -105,7 +105,8 @@ export function createWeb(shared,updates){
         if(path==='/api/accounts')return ok(store.accounts.list());
         if(path==='/api/allocation')return ok(store.allocate(q));
         if(path==='/api/jobs')return ok({schedules:store.jobs.list(),pending:store.jobs.tasks(100),recent:store.jobs.tasks(10,0,true)});
-        if(path==='/api/review')return ok(store.review(q,true));
+        if(path==='/api/sales')return ok(store.sales(q));
+        if(path==='/api/review')return ok(store.review(q,true,q.pending==='1'));
         if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space),batch:store.batches(space)[0]?.id??0,revision:store.revision(),today:dayNow()});
         if(path==='/api/batches')return ok(store.batches(space));
       }
@@ -114,7 +115,7 @@ export function createWeb(shared,updates){
       const chunks=[];let bytes=0;
       for await(const buf of req){
         bytes+=buf.length;
-        if(bytes>(['/api/import','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:'请求过大，请分批导入'});
+        if(bytes>(['/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:'请求过大，请分批导入'});
         chunks.push(buf);
       }
       let body;
@@ -148,7 +149,8 @@ export function createWeb(shared,updates){
       if(path==='/api/adjustments')return ok(store.adjustments.change(body));
       if(path==='/api/feedback/preview')return ok(store.feedback.preview(body));
       if(path==='/api/feedback/apply')return ok(store.feedback.apply(body));
-      if(path==='/api/import')return ok(store.importRows(body.rows,body.crmOnly?'CRM':pick(body.source??'CSV',['CSV','XLSX'],'来源'),body.crmOnly===true));
+      if(path==='/api/import/preview')return ok(store.daily.preview(body));
+      if(path==='/api/import')return ok(store.daily.apply(body));
       if(path==='/api/alerts/rules')return ok(store.saveRules(body));
       if(path==='/api/alerts/resolve')return ok(store.resolveAlert(body));
       if(path==='/api/goals')return ok(store.planning.change(body));

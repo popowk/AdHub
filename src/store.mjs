@@ -1,3 +1,7 @@
+import { salesReview } from './sales.mjs';
+import { dailyImportStore } from './daily-import.mjs';
+import { comparisonStatus,pendingIdeas } from './overview.mjs';
+import { evidenceService } from './evidence.mjs';
 import { syncJournal } from './sync-log.mjs';
 import { allocationService } from './allocation.mjs';
 import { accountStore } from './accounts.mjs';
@@ -73,22 +77,28 @@ export function openStore(filename=defaultDB, demo=true) {
     CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) STRICT;`);
   const jobs=jobStore(db);
   const feedback=feedbackStore(db,{write:fn=>within(db,fn),ingest});
-  const studio=studioStore(db,{write:fn=>within(db,fn),rules});
-  const planning=planningStore(db,{write:fn=>within(db,fn),records,catalog});
-  const knowledge=knowledgeStore(db,{write:fn=>within(db,fn),studio,idea});
   const revision=db.prepare("SELECT v FROM meta WHERE k='operations-revision'");
   const changed=fn=>within(db,()=>{
     const result=fn();
     db.exec("INSERT INTO meta VALUES('operations-revision','1') ON CONFLICT(k) DO UPDATE SET v=CAST(v AS INTEGER)+1");
     return result;
   });
-  const allocation=allocationService({review,rules,planning,catalog});
   const accounts=accountStore(db,{write:changed,catalog,jobs});
   const journal=syncJournal(db,{write:changed,records,ingest,accounts});
+  const studio=studioStore(db,{write:fn=>within(db,fn),rules,journal});
+  const planning=planningStore(db,{write:fn=>within(db,fn),records,catalog});
+  const knowledge=knowledgeStore(db,{write:fn=>within(db,fn),studio,idea});
+  const allocation=allocationService({review,rules,planning,catalog});
+  const daily=dailyImportStore(db,{write:changed,ingest:(rows,source)=>{
+    const result=ingest(rows,source,'live',false);
+    journal.confirmed(rows);
+    return result;
+  }});
   const quality=qualityStore(db,{catalog,records,journal});
   const reports=reportStore(db,{write:fn=>within(db,fn),review,quality,records});
   const analysis=analysisStore(db,{write:changed,records,review,rules,catalog,journal});
-  const adjustments=adjustmentStore(db,{write:changed,records,rules,readIdea,knowledge});
+  const adjustments=adjustmentStore(db,{write:changed,records,rules,readIdea,knowledge,journal});
+  const evidence=evidenceService({review,planning,knowledge,allocation,analysis,reports,studio});
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
     ON CONFLICT DO UPDATE SET name=excluded.name,cents=excluded.cents,impressions=excluded.impressions,
     clicks=excluded.clicks,conversions=excluded.conversions,leads=COALESCE(excluded.leads,facts.leads),
@@ -168,7 +178,7 @@ export function openStore(filename=defaultDB, demo=true) {
     }
     return db.prepare('SELECT '+fields+' FROM facts WHERE '+where.join(' AND ')+' ORDER BY day,platform,account,objectId').all(...args);
   }
-  function review(q={},includeInsights=false) {
+  function review(q={},includeInsights=false,showPending=false) {
     const space=spaceOf(q.space);
     const last=catalog(space).find(c=>c.level===(q.level??'plan') && (!q.platform||q.platform==='all'||q.platform===c.platform) && (!q.account||q.account===c.account));
     const query=resolveQuery(q,last?.end),{level,start,end}=query;
@@ -195,9 +205,14 @@ export function openStore(filename=defaultDB, demo=true) {
       }
       if(creatives.length)view.snapshot=digest([view.snapshot,creatives]);
     }
+    view.comparisonStatus=comparisonStatus(view,rows);
     if(includeInsights){
+      if(showPending){
+        const cache=new Map();
+        view.pendingIdeas=pendingIdeas(db,query).map(it=>({...it,stale:evidence.inspect(idea(space,it.id),cache).stale}));
+      }
       const cleared=new Map(db.prepare('SELECT id,ts FROM resolved_alerts WHERE space=?').all(space).map(v=>[v.id,v.ts]));
-      view.insights=analyze(view,rows,rules(space),cleared);
+      view.insights=analyze(view,rows,rules(space),cleared,undefined,journal);
     }
     return view;
   }
@@ -218,27 +233,7 @@ export function openStore(filename=defaultDB, demo=true) {
     const row=db.prepare('SELECT id,ts,status,payload,history FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
     check(row,'建议不存在');return withEffect(row);
   }
-  function checkAllocation(result){
-    if(result.allocation){
-      try{
-        const trial=allocation.read({...result.query,...result.allocation});
-        result.allocationChanged=trial.allocationSnapshot!==result.allocationSnapshot;
-      }catch(err){if(!(err instanceof BadInput))throw err;result.allocationChanged=true}
-    }
-    return result;
-  }
-  function detailIdea(space,id){
-    const result=checkAllocation(idea(space,id));
-    if(result.goalId){
-      const g=planning.list({space,id:result.goalId}).items[0];
-      if(g.archived||g.snapshot!==result.goalSnapshot)result.goalChanged=true;
-    }
-    if(result.strategyId){
-      const k=knowledge.list({space,id:result.strategyId},true).items[0];
-      if(k.archived||!k.share||k.stale||k.snapshot!==result.strategySnapshot)result.strategyChanged=true;
-    }
-    return result;
-  }
+  function detailIdea(space,id){return evidence.inspect(idea(space,id))}
   function propose(input) {
     const {query,snapshot,suggestions}=input;
     check(query && typeof query==='object' && query.space && query.start && query.end,'需原样传回复盘查询条件');
@@ -284,24 +279,27 @@ export function openStore(filename=defaultDB, demo=true) {
     const filter=' FROM ideas WHERE space=?'+(status?' AND status=?':'');
     const data=db.prepare('SELECT id,ts,status,payload,history'+filter+' ORDER BY id DESC LIMIT ? OFFSET ?')
       .all(...args,num(limit,'数量',200),num(offset,'偏移',1e7));
-    const checked=new Map();
-    const items=data.map(withEffect);
-    for(const item of items)if(item.allocation){
-      const key=item.allocationSnapshot;
-      if(!checked.has(key))checked.set(key,checkAllocation(item).allocationChanged);
-      item.allocationChanged=checked.get(key);
-    }
+    const cache=new Map(),items=data.map(r=>evidence.inspect(withEffect(r),cache));
     return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items};
   }
-  function decide({id,space,status,note,expected,goal,change}) {
+  function decide({id,space,status,note,expected,goal,change,staleSnapshot}) {
     const row=db.prepare('SELECT status,history,payload FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
     check(row,'找不到该建议');check(row.status===expected,'建议状态已变化，请刷新');
     pick(status,statuses,'状态');
     check({new:['accepted','dismissed'],accepted:['applied','new','dismissed'],dismissed:['new'],applied:['accepted']}[row.status].includes(status),'不支持此状态切换');
     const history=JSON.parse(row.history);
     const event={ts:now(),status,note:note?word(note,500,'操作记录'):''};
+    const item=JSON.parse(row.payload);
+    if((row.status==='new'&&status==='accepted')||status==='applied'){
+      const result=evidence.inspect({...item,id:Number(id)});
+      if(result.stale){
+        check(status==='applied','建议依据已变化，请重新分析后再采纳');
+        check(result.staleSnapshot===staleSnapshot&&event.note.trim(),'建议依据已变化，请刷新、核对并填写实际执行说明');
+        event.staleReasons=result.staleReasons;
+        event.staleSnapshot=result.staleSnapshot;
+      }
+    }
     if(status==='applied'){
-      const item=JSON.parse(row.payload);
       if(change)event.change={...adjustmentFields(change),share:false};
       event.goal=scoringGoal(goal??item.goal,item.baseline);
       event.minimum=event.goal==='projectCost'?rules(space).minProjects:rules(space).minConversions;
@@ -369,7 +367,8 @@ export function openStore(filename=defaultDB, demo=true) {
   }
   reports.update();
   return {
-    catalog,review,list,jobs,journal,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
+    sales:q=>salesReview({review,rules,journal},q),
+    catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
     readGrant:()=>db.prepare("SELECT v FROM meta WHERE k='oauth'").get()?.v,

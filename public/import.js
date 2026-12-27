@@ -119,28 +119,38 @@ function dateCell(v) {
   const m=v.match(/^(20\d\d)[\-/.年]?(\d{1,2})[\-/.月]?(\d{1,2})日?(?:[ T]00:00:00)?$/);
   return m?[m[1],m[2].padStart(2,'0'),m[3].padStart(2,'0')].join('-'):v;
 }
+function matchColumns(row,aliases){
+  const names=row.map(canonical),columns={};
+  for(const [field,options] of Object.entries(aliases)){
+    const keys=new Set(options.map(canonical));
+    const hits=names.flatMap((s,i)=>keys.has(s)?[i]:[]);
+    if(hits.length>1)fail('发现重复的「'+options[0]+'」列，请先保留一列');
+    if(hits.length)columns[field]=hits[0];
+  }
+  return columns;
+}
 export function parseRows(matrix,{platform,level,account,crmOnly}){
-  const aliases={...headers,...ids[level]};
+  if(!['local','ad'].includes(platform)||!Object.hasOwn(ids,level))fail('请选择投放平台和层级');
+  const aliases={...headers,...ids[level],space:['数据空间','空间','space'],platform:crmAliases.platform,level:crmAliases.level};
   const start=matrix.slice(0,15).findIndex(row=>row.some(c=>aliases.day.map(canonical).includes(canonical(c))));
   if(start<0)fail('未找到日期列。请使用按天导出的报表');
-  const names=matrix[start].map(canonical);
-  const matched={};
-  for(const [field,options] of Object.entries(aliases)){
-    const index=options.map(canonical).map(v=>names.indexOf(v)).find(i=>i!==-1);
-    if(index!=null)matched[field]=index;
-  }
+  const matched=matchColumns(matrix[start],aliases);
   const crm=['leads','qualified','pending','quoted','won'];
   const required=['day','objectId',...(!trim(account)?['account']:[]),...(crmOnly?[]:['cost','impressions','clicks','conversions'])];
   if(crmOnly || crm.some(k=>matched[k]!=null&&k!=='leads'))required.push(...crm);
   const missing=required.filter(k=>matched[k]==null);
   if(missing.length)fail('缺少列 '+missing.map(k=>aliases[k][0]).join('、')+'，请核对报表层级或下载模板');
   const output=[];
-  for(const row of matrix.slice(start+1)){
+  for(let i=start+1;i<matrix.length;i++){
+    const row=matrix[i];
     if(!row.some(c=>trim(c)))continue;
-    const read=f=>trim(row[matched[f]]);
+    const read=f=>trim(row[matched[f]]),error=s=>fail('第 '+(i+1)+' 行'+s);
     if(/^(?:合计|总计|汇总|总计行)$/.test(read('day'))||/^(合计|总计|汇总)$/.test(read('objectId')))continue;
+    if(read('space')&&read('space').toLowerCase()!=='live')error('不是正式数据，演示数据不能导入正式空间');
+    if(read('platform')&&mapped(read('platform').toLowerCase(),crmPlatform)!==platform)error('平台与选择不一致');
+    if(read('level')&&mapped(read('level').toLowerCase(),crmLevel)!==level)error('投放层级与选择不一致');
     const r={day:dateCell(read('day')),account:read('account')||trim(account),platform,level,objectId:read('objectId'),name:read('name')};
-    if(account && r.account!==trim(account))fail('文件中的账户 ID 与填写值不一致');
+    if(trim(account)&&r.account!==trim(account))error('账户 ID 与填写值不一致');
     for(const field of required.filter(k=>!['day','objectId','account'].includes(k)))r[field]=read(field).replace(/[,，¥￥\s]/g,'');
     if(level==='material'&&!crmOnly)for(const k of ['scene','opening'])if(read(k))r[k]=read(k);
     output.push(r);
@@ -188,13 +198,7 @@ export function feedbackTemplate(kind='summary'){
 export function parseFeedback(matrix,defaults={}){
   const start=matrix.slice(0,15).findIndex(r=>r.some(v=>crmAliases.day.map(canonical).includes(canonical(v))));
   if(start<0)fail('未找到获客日期，请按获客日提供回访数据');
-  const names=matrix[start].map(canonical),columns={};
-  for(const [field,aliases] of Object.entries(crmAliases)){
-    const keys=new Set(aliases.map(canonical));
-    const hits=names.flatMap((s,i)=>keys.has(s)?[i]:[]);
-    if(hits.length>1)fail('发现重复的「'+aliases[0]+'」列，请先保留一列');
-    if(hits.length)columns[field]=hits[0];
-  }
+  const columns=matchColumns(matrix[start],crmAliases);
   const detail=columns.leadId!=null&&columns.stage!=null;
   if(detail&&resultFields.some(f=>columns[f]!=null))fail('逐条线索和回访汇总请分开导入');
   if(!detail&&!resultFields.every(f=>columns[f]!=null))fail('请提供完整的回访五列，或同时提供线索 ID 和回访结果');

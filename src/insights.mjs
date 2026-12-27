@@ -49,14 +49,14 @@ function driversFor(r,metric,p){
   return {...common,parts:parts.map(({cents,...d})=>({...d,contribution:cents/100}))};
 }
 
-function signals(view,r,p,hasCRM,until){
-  const results=[],q=view.query,b=r.previous;
+function signals(q,r,p,hasCRM,until,previousBlocked){
+  const results=[],b=r.previous;
   function add(code,priority,title,evidence,action,metric,now,before=null){
     const id=digest([q.space,q.level,q.start,q.end,r.key,code,p,now,before,evidence]);
     results.push({id,code,priority,title,evidence,action,metric,current:now,prior:before,
       target:r.key,name:r.name,platform:r.platform,account:r.account,objectId:r.objectId,cost:r.cost});
   }
-  const days=span(q.start,q.end),closed=q.end<until,whole=!view.freshness?.previousBlocked&&closed&&r.days===days&&b.days===days;
+  const days=span(q.start,q.end),closed=q.end<until,whole=!previousBlocked&&closed&&r.days===days&&b.days===days;
   if(r.cost>=p.minSpend&&closed&&!r.conversions){
     add('unconverted','high','有消耗，无转化',`已记录 ${r.days} 天，消耗 ${yuan(r.cost)}，平台转化为 0。`,
       '先核对转化回传、表单链路和归因延迟，确认数据后再判断是否调整。','conversions',0);
@@ -135,9 +135,27 @@ function diagnose(r,alerts,peer,p,complete){
   return note('typical','接近对照',evidence,'保留现有版本，继续观察转化量和回访质量。');
 }
 
-export function analyze(view,rows,p,resolved,today=dayNow()){
+function blockedAccounts({freshness,query,prevStart,objects},journal){
+  const current=new Set(),previous=new Set();
+  if(freshness?.blocked||freshness?.previousBlocked){
+    // The API includes only a preview of sync issues. Inspect the full range if truncated.
+    const issues=freshness.issues?.length===freshness.issueCount?freshness.issues:
+      journal?.problems({...query,start:prevStart});
+    for(const issue of issues??[]){
+      if(issue.axis==='daily')(issue.day<query.start?previous:current).add(accountKey(issue));
+    }
+    // Keep the conservative behavior if no account-level evidence is available.
+    if(freshness.blocked&&!current.size)for(const o of objects)current.add(accountKey(o));
+    if(freshness.previousBlocked&&!previous.size)for(const o of objects)previous.add(accountKey(o));
+  }
+  return {current,previous};
+}
+
+export function analyze(view,rows,p,resolved,today=dayNow(),journal){
   const {query,objects}=view,days=span(query.start,query.end);
   const alerts=[],materials=[],groups=[],drivers=[];
+  const gaps=blockedAccounts(view,journal);
+  const excluded={current:gaps.current.size,previous:gaps.previous.size};
   const current=rows.filter(r=>r.day>=query.start);
   const common=new Set(view.daily.filter(d=>d.local.rowCount&&d.ad.rowCount).map(d=>d.day));
   const comparison={days,commonDates:[...common],matched:{},full:{}};
@@ -146,17 +164,18 @@ export function analyze(view,rows,p,resolved,today=dayNow()){
     comparison.matched[k]=aggregate(channel.filter(r=>common.has(r.day)));
     comparison.full[k]=view.byPlatform[k]?.totals??aggregate([]);
   }
-  for(const items of Map.groupBy(objects,accountKey).values()){
+  for(const [key,items] of Map.groupBy(objects,accountKey)){
+    const blocked=gaps.current.has(key),previousBlocked=gaps.previous.has(key);
     const hasCRM=items.some(r=>r.crmRows),all=pool(items,days);
     for(const o of items){
-      const flags=view.freshness?.blocked?[]:signals(view,o,p,hasCRM,today);
+      const flags=blocked?[]:signals(query,o,p,hasCRM,today,previousBlocked);
       for(const f of flags){
         f.resolvedAt=resolved.get(f.id)??null;
         alerts.push(f);
         if(['quality','cpa'].includes(f.code))drivers.push({...driversFor(o,f.metric,p),alertId:f.id});
       }
       if(query.level!=='material')continue;
-      const diagnosis=view.freshness?.blocked?{kind:'partial',title:'日报未更新',evidence:'当前报表有同步缺口',action:'请在账户管理中补跑。'}:diagnose(o,flags,benchmark(o,all,days),p,o.days===days&&query.end<today);
+      const diagnosis=blocked?{kind:'partial',title:'日报未更新',evidence:'当前报表有同步缺口',action:'请在账户管理中补跑。'}:diagnose(o,flags,benchmark(o,all,days),p,o.days===days&&query.end<today);
       materials.push({target:o.key,name:o.name,platform:o.platform,account:o.account,objectId:o.objectId,
         cost:o.cost,cpa:o.cpa,projectCost:o.projectCost,provisional:o.provisional,tags:o.tags??{},...diagnosis});
     }
@@ -174,7 +193,7 @@ export function analyze(view,rows,p,resolved,today=dayNow()){
   alerts.sort((a,b)=>Number(!!a.resolvedAt)-Number(!!b.resolvedAt)||a.priority.localeCompare(b.priority)||b.cost-a.cost||a.id.localeCompare(b.id));
   materials.sort((a,b)=>b.cost-a.cost||a.target.localeCompare(b.target));
   groups.sort((a,b)=>b.cost-a.cost||a.tag.localeCompare(b.tag));
-  return {policy:p,defaults,comparison,alerts,drivers,materials,groups,open:alerts.filter(f=>!f.resolvedAt).length};
+  return {policy:p,defaults,comparison,alerts,drivers,materials,groups,excluded,open:alerts.filter(f=>!f.resolvedAt).length};
 }
 
 
