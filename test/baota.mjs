@@ -1,7 +1,8 @@
 // Exercise BaoTa's two launch modes without installing anything in a real panel.
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
-import {mkdtempSync,existsSync,cpSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,existsSync,cpSync,mkdirSync,readFileSync,statSync,writeFileSync,rmSync} from 'node:fs';
+import {parseEnv} from 'node:util';
 import {request} from 'node:http';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -79,9 +80,28 @@ async function stopNpm(){
 }
 try{
   mkdirSync(project,{recursive:true});
-  for(const file of ['package.json','app.js','server.mjs','mcp.mjs','runtime.mjs','ecosystem.config.cjs','src','public'])
+  for(const file of ['package.json','app.js','bt.mjs','server.mjs','mcp.mjs','runtime.mjs','ecosystem.config.cjs','src','public'])
     cpSync(file,join(project,file),{recursive:true});
   writeFileSync(join(tmp,'.env'),'ADHUB_PORT=invalid\n');
+  const setup=(...args)=>exec(process.execPath,[join(project,'bt.mjs'),...args],{stdio:'pipe'});
+  const settings=join(project,'.env'),inside=join(project,'data');
+  assert.throws(()=>setup('https://ads.example.test/wrong-path'));
+  assert(!existsSync(settings));
+  const message=setup(origin);
+  const initial=readFileSync(settings,'utf8'),vars=parseEnv(initial);
+  assert.equal(vars.ADHUB_ORIGIN,origin);
+  assert.equal(vars.ADHUB_DATA_DIR,undefined);
+  assert(vars.ADHUB_PASSWORD.length>=12&&vars.ADHUB_MCP_TOKEN.length>=24&&vars.ADHUB_MCP_TOKEN!==vars.ADHUB_PASSWORD);
+  assert(!message.includes(vars.ADHUB_MCP_TOKEN)&&!message.includes(vars.ADHUB_PASSWORD));
+  assert.equal(statSync(settings).mode&0o007,0);
+  assert.equal(statSync(inside).mode&0o077,0);
+  assert(message.includes(join(inside,'adhub.sqlite')));
+  setup(origin);
+  assert.throws(()=>setup('https://another.example.test'));
+  assert.equal(readFileSync(settings,'utf8'),initial);
+  assert(!existsSync(join(inside,'adhub.sqlite')));
+  rmSync(inside,{recursive:true});
+  console.log('Passed: single-root BaoTa setup, private config, preserved credentials and idempotent checks');
   writeFileSync(join(project,'.env'),[
     'ADHUB_HOST=127.0.0.1','PORT=18788','ADHUB_DATA_DIR=../../store','ADHUB_ORIGIN='+origin,
     'ADHUB_PASSWORD='+password,'ADHUB_MCP_TOKEN='+token
@@ -106,6 +126,29 @@ try{
   const stdio=exec(process.execPath,[join(project,'mcp.mjs')],{input});
   assert.equal(JSON.parse(stdio).result.structuredContent.accounts[0].account,'888');
   console.log('Passed: npm start, proxy host and HTTPS login, health, custom data folder and STDIO from a different cwd');
+  // Prove a stopped installation migrates as a unit with no credential changes.
+  const oldConfig=readFileSync(settings,'utf8');
+  writeFileSync(join(data,'updates','example.txt'),'update');
+  mkdirSync(join(data,'media'),{recursive:true});
+  writeFileSync(join(data,'media','video.mp4'),'video');
+  assert.throws(()=>setup('--merge-data',project));
+  mkdirSync(inside);
+  assert.throws(()=>setup('--merge-data',data));
+  assert.equal(readFileSync(settings,'utf8'),oldConfig);
+  assert(existsSync(join(data,'adhub.sqlite')));
+  rmSync(inside,{recursive:true});
+  writeFileSync(settings,oldConfig+'\nADHUB_PORT=invalid\n');
+  assert.throws(()=>setup('--merge-data',data));
+  assert(!existsSync(inside)&&existsSync(join(data,'adhub.sqlite')));
+  writeFileSync(settings,oldConfig);
+  setup('--merge-data',data);
+  assert(!existsSync(data));
+  assert.equal(readFileSync(settings,'utf8'),oldConfig.replace('ADHUB_DATA_DIR=../../store\n',''));
+  assert.equal(readFileSync(join(inside,'media','video.mp4'),'utf8'),'video');
+  assert.equal(readFileSync(join(inside,'updates','example.txt'),'utf8'),'update');
+  const migrated=exec(process.execPath,[join(project,'mcp.mjs')],{input});
+  assert.equal(JSON.parse(migrated).result.structuredContent.accounts[0].account,'888');
+  console.log('Passed: migrate database, media and updates, reject conflicts, roll back failed probes and verify MCP');
   started=true;
   pm('start',join(project,'ecosystem.config.cjs'));
   assert.equal((await verify()).accounts[0].account,'888');
