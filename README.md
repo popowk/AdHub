@@ -6,6 +6,54 @@ AdHub 不内置模型，不需要模型密钥，不提供调价、建计划或�
 
 ![AdHub 投放总览，图中均为演示数据](docs/overview.jpg)
 
+## 宝塔 Node 项目
+
+只需管理一个目录 `/www/wwwroot/AdHub`。配置在项目根目录的 `.env`，数据库、视频原片和热更新文件都在项目内的 `data`。备份时请包含隐藏文件，项目目录不可作为静态网站对外开放。
+
+### 首次安装
+
+1. 在[宝塔 Node 项目](https://docs.bt.cn/user-guide/site/nodejs)的版本管理器中安装 Node.js 26.x，命令行版本也选 26.x。
+2. 在宝塔终端以 root 运行以下命令，换成自己的 HTTPS 访问地址。
+
+```sh
+git clone --depth 1 https://github.com/popowk/AdHub.git /www/wwwroot/AdHub
+cd /www/wwwroot/AdHub
+node bt.mjs https://ads.example.com
+```
+
+脚本会创建 `data`，让 `www` 可以读写数据，生成独立的网页登录密码和远程 MCP 令牌，再按运行用户检查 SQLite 和目录权限。通过宝塔文件管理器查看 `.env` 中的 `ADHUB_PASSWORD` 和 `ADHUB_MCP_TOKEN`。再次运行会保留原配置。无需远程 MCP 时可清空令牌。手工安装也可以从 `.env.example` 复制配置。
+
+3. 在「网站 → Node 项目 → 添加项目」填写下表。已有反代时沿用现有入口，避免同时启动多个实例。无需运行 `npm install` 或前端构建。
+
+| 宝塔设置 | 填写内容 |
+| --- | --- |
+| 项目模式 | 默认项目 |
+| 项目目录 | 含 `package.json` 和 `app.js` 的根目录 |
+| Node 版本 | 26.x |
+| 启动选项 | `start`，也可用自定义命令 `node app.js` |
+| 项目端口 | 默认 `8787`，需与实际监听端口一致 |
+| 运行用户 | `www` |
+| 外网映射 | 域名根路径转发至 `http://127.0.0.1:8787`，保留访问时的 Host 和非默认端口，启用 HTTPS |
+| 进程 | 单实例，开启开机自启，关闭文件监听重启 |
+
+项目目录不作为静态站点发布，保持数据、更新和配置目录不对外提供文件。反代请保留 `Authorization` 头供 `/mcp` 使用。巨量授权回调地址为访问域名加 `/oauth/ocean/callback`。若上传原片时由代理返回 413，请核对网站请求体大小限制。
+
+使用[宝塔 PM2 项目](https://docs.bt.cn/practical-tutorials/nodejs-pm2-deployment)时，可选择 `ecosystem.config.cjs`，也可直接指定 `app.js`，采用 fork 模式、1 个实例并关闭 watch。两种托管方式只选一种，以免重复执行定时同步。配置文件使用当前 PM2 进程的 Node 解释器，请选用 Node 26 下的 PM2。
+
+在项目目录以实际运行用户执行 `npm run check:bt`，可检查版本、访问配置、数据与更新目录权限、SQLite WAL 支持。自检使用临时数据库，不会启动投放任务或写入业务报表。启动后可通过 `curl -fsS http://127.0.0.1:8787/healthz` 检查服务就绪状态，正常返回 `{"ok":true}`。在「系统更新」可核对实际 Node 版本、端口和访问方式。
+
+### 将原来独立的数据目录并入项目
+
+仅用于之前在 `.env` 中设置 `ADHUB_DATA_DIR=/www/adhub-data` 的安装。**先停止宝塔项目和独立运行的 MCP 进程，备份原数据目录和配置。** 在原项目中执行以下命令。
+
+```sh
+cd /www/wwwroot/AdHub
+git pull --ff-only
+node bt.mjs --merge-data /www/adhub-data
+```
+
+脚本核对原路径，整体移动数据并自检，成功后移除 `.env` 中的旧目录设置。检查失败时会把数据移回原位。项目内已有 `data`、自定义了 `ADHUB_DB`、路径不匹配或跨磁盘时不会覆盖原库。若曾在面板中额外设置数据路径，启动前也要清除对应变量。重启后核对正式空间报表、建议与视频。已使用项目内 `data` 的部署无需迁移。
+
 ## Docker 部署
 
 支持 Linux AMD64 和 ARM64。镜像自带 Node.js 26，宿主机只需安装 Docker 和带 `--wait` 的 Compose v2。宝塔可在终端运行以下命令，已有 Node 项目请先阅读[迁移说明](#迁移与备份)。
@@ -62,32 +110,6 @@ macOS 也可双击项目中的 `start.command`。它会尝试加载本目录的 
 打开 [本机工作台](http://127.0.0.1:8787)。默认仅监听本机，适合单人使用。共享电脑请设置 `ADHUB_PASSWORD`。默认数据库在项目下的 `data/adhub.sqlite`。Web 服务与本机 MCP 必须指向同一个数据库。
 
 首次打开会看到演示空间。使用左上角的选择器切换至正式空间。导入与平台同步始终写入正式空间。演示建议为模拟内容，正式空间中所有建议来自实际 MCP 调用。
-
-## 宝塔 Node 项目
-
-使用[宝塔默认 Node 项目](https://docs.bt.cn/user-guide/site/nodejs)。现有部署升级前先停止旧实例，保留 `data`、`.env`、自定义数据库及原片目录。本次 Web 和 MCP 基础启动文件已更新，旧安装需要一次完整代码更新并切换到 Node 26，之后仍可在工作台安装兼容热更新。
-
-1. 在「网站 → Node 项目 → Node 版本管理器」安装 26.x。项目和终端可分别选择版本。用终端启动或自检时，先用 `node -v` 核实当前命令行也是 26.x。
-2. 将代码放在项目目录，例如 `/www/wwwroot/AdHub`。复制 `.env.example` 为该目录下的 `.env`。填入实际的 HTTPS 域名 `ADHUB_ORIGIN` 和至少 12 位的独立密码 `ADHUB_PASSWORD`。需要远程 MCP 时，另设至少 24 位的独立 `ADHUB_MCP_TOKEN`。
-3. 让项目运行用户可以读取代码和配置，只需对数据目录授予写权限。新部署可预先创建 `/www/adhub-data`，把目录所有者设为 `www` 并填写 `ADHUB_DATA_DIR=/www/adhub-data`。迁移旧部署时请先移入原有数据，或保持目录设置不变。
-4. 在「网站 → Node 项目 → 添加项目」填写下表。已有反代时沿用现有入口，避免同时启动多个实例。无需运行 `npm install` 或前端构建。
-
-| 宝塔设置 | 填写内容 |
-| --- | --- |
-| 项目模式 | 默认项目 |
-| 项目目录 | 含 `package.json` 和 `app.js` 的根目录 |
-| Node 版本 | 26.x |
-| 启动选项 | `start`，也可用自定义命令 `node app.js` |
-| 项目端口 | 默认 `8787`，需与实际监听端口一致 |
-| 运行用户 | `www` |
-| 外网映射 | 域名根路径转发至 `http://127.0.0.1:8787`，保留访问时的 Host 和非默认端口，启用 HTTPS |
-| 进程 | 单实例，开启开机自启，关闭文件监听重启 |
-
-项目目录不作为静态站点发布，保持数据、更新和配置目录不对外提供文件。反代请保留 `Authorization` 头供 `/mcp` 使用。巨量授权回调地址为访问域名加 `/oauth/ocean/callback`。若上传原片时由代理返回 413，请核对网站请求体大小限制。
-
-使用[宝塔 PM2 项目](https://docs.bt.cn/practical-tutorials/nodejs-pm2-deployment)时，可选择 `ecosystem.config.cjs`，也可直接指定 `app.js`，采用 fork 模式、1 个实例并关闭 watch。两种托管方式只选一种，以免重复执行定时同步。配置文件使用当前 PM2 进程的 Node 解释器，请选用 Node 26 下的 PM2。
-
-在项目目录以实际运行用户执行 `npm run check:bt`，可检查版本、访问配置、数据与更新目录权限、SQLite WAL 支持。自检使用临时数据库，不会启动投放任务或写入业务报表。启动后可通过 `curl -fsS http://127.0.0.1:8787/healthz` 检查服务就绪状态，正常返回 `{"ok":true}`。在「系统更新」可核对实际 Node 版本、端口和访问方式。
 
 ## 热更新
 
