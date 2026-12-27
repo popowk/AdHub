@@ -1,3 +1,4 @@
+import { checkReports,checkFeedback } from './reports-browser.mjs';
 import { checkPlanning } from './planning-browser.mjs';
 import { checkStudio } from './studio-browser.mjs';
 import { createInterface } from 'node:readline';
@@ -87,6 +88,7 @@ try{
   await click('[data-act=columns][data-value=base]');
   await checkStudio({page,origin,tool,click,byAction,heading,width});
   await checkPlanning({page,tool,click,byAction,heading,width});
+  await checkReports({page,click,byAction,heading,width});
   await click('.side a[href="#home"]');await heading('投放总览');
   console.log('Passed: common dates, CSV comparison, alerts, rules, score, tags, grouped creatives, HTML escaping');
   await page.setViewportSize({width:390,height:844});
@@ -135,6 +137,7 @@ try{
   await click('[data-act=crm]');
   await page.setInputFiles('#file',{name:'CRM.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     buffer:Buffer.from(await book.xlsx.writeBuffer())});
+  await page.check('#fb-replace');
   await page.click('#commit');
   await heading('素材复盘');
   const updated=(await tool('get_review',{level:'material'})).objects[0];
@@ -143,6 +146,7 @@ try{
   assert.equal(updated.cost,200);
   await checkClients(join(dir,'test.sqlite'),origin,token);
   await click('a[href="#data"]');await heading('数据来源');
+  await checkFeedback({page,click,byAction,heading,tool});
   const callback=await page.evaluate(async()=>{
     const result=await fetch('/api/oauth/begin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
     const auth=new URL((await result.json()).url);

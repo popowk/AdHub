@@ -18,7 +18,7 @@ export function createWeb(shared,updates){
   if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   const same=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -77,6 +77,9 @@ export function createWeb(shared,updates){
       }
       if(get){
         const space=spaceOf(q.space);
+        if(path==='/api/quality')return ok(store.quality.list(q));
+        if(path==='/api/quality/export')return ok(store.quality.exportRows(q));
+        if(path==='/api/reports')return ok(store.reports.read(q,true));
         if(path==='/api/goals')return ok(store.planning.list(q));
         if(path==='/api/strategies')return ok(store.knowledge.list(q,true));
         if(path==='/api/strategies/source')return ok(store.knowledge.candidate(q));
@@ -98,7 +101,7 @@ export function createWeb(shared,updates){
       const chunks=[];let bytes=0;
       for await(const buf of req){
         bytes+=buf.length;
-        if(bytes>(path==='/api/import'?16:1)*1024*1024)return send(413,{error:'请求过大，请分批导入'});
+        if(bytes>(['/api/import','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:'请求过大，请分批导入'});
         chunks.push(buf);
       }
       let body;
@@ -127,6 +130,8 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',cookie(s,43200));return ok({ok:true});
       }
       if(path==='/api/logout'){sessions.delete(keyOf(req));res.setHeader('Set-Cookie',cookie('',0));return ok({ok:true})}
+      if(path==='/api/feedback/preview')return ok(store.feedback.preview(body));
+      if(path==='/api/feedback/apply')return ok(store.feedback.apply(body));
       if(path==='/api/import')return ok(store.importRows(body.rows,body.crmOnly?'CRM':pick(body.source??'CSV',['CSV','XLSX'],'来源'),body.crmOnly===true));
       if(path==='/api/alerts/rules')return ok(store.saveRules(body));
       if(path==='/api/alerts/resolve')return ok(store.resolveAlert(body));

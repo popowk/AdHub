@@ -165,3 +165,88 @@ export function download(name,rows){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),3000);
 }
+
+// The browser retains any lead identifiers used for same-file deduplication.
+// Only the allowlisted attribution fields and the five counters leave the page.
+const resultFields=['leads','qualified','pending','quoted','won'];
+const crmAliases={
+  space:['数据空间'],
+  day:[...headers.day,'获客日期','获客时间','留资日期','线索日期','线索创建时间','留资时间'],
+  platform:['平台','投放平台','platform'],account:headers.account,level:['投放层级','层级','level'],
+  planId:ids.plan.objectId.slice(0,-2),materialId:ids.material.objectId.slice(0,-2),objectId:['对象ID','objectId'],
+  planName:ids.plan.name.slice(0,-3),materialName:ids.material.name.slice(0,-3),name:['对象名称','投放对象名称'],
+  leadId:['线索ID','商机ID','lead_id'],stage:['回访结果','回访状态','跟进状态','stage'],
+  ...Object.fromEntries(resultFields.map(f=>[f,headers[f]]))
+};
+const crmLevel={plan:'plan',material:'material',计划:'plan',投放计划:'plan',素材:'material',视频素材:'material'};
+const crmPlatform={local:'local',本地推:'local',巨量本地推:'local',ad:'ad',巨量营销:'ad',巨量广告:'ad'};
+const crmStage={待核实:'pending',待回访:'pending',未联系:'pending',无效:'invalid',无效线索:'invalid',有效项目:'qualified',已报价:'quoted',已成交:'won'};
+const mapped=(value,map)=>!value?'':Object.hasOwn(map,value)?map[value]:'unknown';
+export function feedbackTemplate(kind='summary'){
+  return [['获客日期','平台','账户ID','投放层级','对象ID','对象名称',...(kind==='detail'?['线索ID','回访结果']:['去重留资','有效项目','待核实','已报价','已成交'])]];
+}
+export function parseFeedback(matrix,defaults={}){
+  const start=matrix.slice(0,15).findIndex(r=>r.some(v=>crmAliases.day.map(canonical).includes(canonical(v))));
+  if(start<0)fail('未找到获客日期，请按获客日提供回访数据');
+  const names=matrix[start].map(canonical),columns={};
+  for(const [field,aliases] of Object.entries(crmAliases)){
+    const keys=new Set(aliases.map(canonical));
+    const hits=names.flatMap((s,i)=>keys.has(s)?[i]:[]);
+    if(hits.length>1)fail('发现重复的「'+aliases[0]+'」列，请先保留一列');
+    if(hits.length)columns[field]=hits[0];
+  }
+  const detail=columns.leadId!=null&&columns.stage!=null;
+  if(detail&&resultFields.some(f=>columns[f]!=null))fail('逐条线索和回访汇总请分开导入');
+  if(!detail&&!resultFields.every(f=>columns[f]!=null))fail('请提供完整的回访五列，或同时提供线索 ID 和回访结果');
+  if(!['objectId','name','planId','materialId','planName','materialName'].some(k=>columns[k]!=null))
+    fail('需要投放对象 ID 或计划、素材名称。请先核对视频 ID 对应的投放素材 ID');
+  let duplicates=0,sourceCount=0,empty=0;
+  const seen=new Map(),groups=new Map(),rows=[],lines=[];
+  for(let i=start+1;i<matrix.length;i++){
+    const row=matrix[i],read=k=>trim(row[columns[k]]);
+    if(!row.some(c=>trim(c))||/^(合计|总计|汇总|总计行)$/.test(read('day')))continue;
+    if(read('space')&&read('space')!=='live')fail('演示清单不能写入正式空间');
+    if(++sourceCount>30000)fail('单次最多导入 30000 行');
+    const rawDay=read('day').replace(/[ T]\d\d:\d\d(?::\d\d)?$/,'');
+    const day=dateCell(/^\d{5}\.\d+$/.test(rawDay)?rawDay.split('.')[0]:rawDay);
+    const plan=!!(read('planId')||read('planName')),material=!!(read('materialId')||read('materialName'));
+    const inferred=plan&&!material?'plan':material&&!plan?'material':'';
+    const explicit=mapped(read('level').toLowerCase(),crmLevel);
+    const level=explicit||defaults.level||inferred;
+    if(plan&&material&&!level)fail('第 '+(i+1)+' 行同时包含计划和素材，请选择唯一归因层级');
+    if(explicit&&defaults.level&&explicit!==defaults.level||inferred&&level!==inferred)
+      fail('第 '+(i+1)+' 行的投放层级相互矛盾，请核实来源');
+    const platform=mapped(read('platform').toLowerCase(),crmPlatform)||defaults.platform||'';
+    const account=read('account')||trim(defaults.account);
+    if(defaults.account&&account!==trim(defaults.account)||defaults.platform&&platform!==defaults.platform)
+      fail('第 '+(i+1)+' 行与指定账户或平台不一致');
+    const id=level?read(level+'Id'):'',name=level?read(level+'Name'):'';
+    if(id&&read('objectId')&&id!==read('objectId'))fail('第 '+(i+1)+' 行存在不同的对象 ID');
+    const base={day,platform,account,level,objectId:id||read('objectId'),name:name||read('name')};
+    if(!detail){
+      if(resultFields.every(f=>!read(f))){empty++;continue}
+      for(const f of resultFields)base[f]=read(f).replace(/[,，]/g,'');
+      rows.push(base);lines.push(i+1);continue;
+    }
+    const lead=read('leadId'),stage=mapped(read('stage'),crmStage);
+    if(!lead||/^\d+\.?\d*e[+-]?\d+$/i.test(lead))fail('第 '+(i+1)+' 行缺少可用的文本线索 ID');
+    if(!stage||stage==='unknown')fail('第 '+(i+1)+' 行状态应为待核实、无效、有效项目、已报价或已成交');
+    const key=JSON.stringify(base),prior=seen.get(lead);
+    if(prior){
+      if(prior.key!==key||prior.stage!==stage)fail('第 '+prior.line+' 和 '+(i+1)+' 行为同一线索，但来源或状态有冲突，请保留最终记录');
+      duplicates++;continue;
+    }
+    seen.set(lead,{line:i+1,key,stage});
+    if(!groups.has(key)){
+      const item={...base,leads:0,qualified:0,pending:0,quoted:0,won:0};
+      rows.push(item);lines.push(i+1);groups.set(key,item);
+    }
+    const item=groups.get(key);
+    item.leads++;
+    if(stage==='pending')item.pending++;
+    if(['qualified','quoted','won'].includes(stage))item.qualified++;
+    if(stage==='quoted'||stage==='won')item[stage]++;
+  }
+  if(!rows.length)fail('没有可回填的数据。未回访请填待核实数量，已确认无留资请填五个 0');
+  return {detail,sourceCount,duplicates,empty,rows,lines};
+}

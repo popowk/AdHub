@@ -115,6 +115,7 @@ export function automation(store,auth,{request=fetch,clock=Date.now}={}){
     if(stopped||ticking)return;
     ticking=true;
     try{
+      store.reports.update();
       await auth.maintain().catch(()=>{});
       for(const {id,enabled} of jobs.list()){
         if(stopped)break;
