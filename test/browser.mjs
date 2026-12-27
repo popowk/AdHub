@@ -46,12 +46,6 @@ try{
     const m=await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth]);
     assert.equal(m[0],m[1],'layout '+m.join('/'));
   };
-  async function preview(name){
-    const jpeg=await page.screenshot({type:'jpeg',quality:78});
-    console.log('::group::Synthetic sample '+name);
-    for(const line of jpeg.toString('base64').match(/.{1,4000}/g))console.log('IMAGE '+name+' '+line);
-    console.log('::endgroup::');
-  }
   await page.goto(origin);
   await page.fill('input[name=password]',password);
   await page.click('form button');
@@ -59,10 +53,9 @@ try{
   await page.waitForSelector('#trend svg path[stroke-width]');
   await width();
   await page.screenshot({path:'desktop.png',fullPage:true});
-  await preview('overview');
   await click('.side a[href="#compare"]');await heading('平台对比');
   await page.waitForSelector('.ix-row.ix-header');await width();
-  await page.screenshot({path:'comparison.png',fullPage:true});await preview('comparison');
+  await page.screenshot({path:'comparison.png',fullPage:true});
   await click('[data-act=ix-align][data-value=full]');
   const [file]=await Promise.all([page.waitForEvent('download'),click('[data-act=ix-export]')]);
   assert(file.suggestedFilename().includes('平台对比'));
