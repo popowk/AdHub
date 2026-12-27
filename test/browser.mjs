@@ -48,7 +48,9 @@ try{
   const click=selector=>page.locator(selector).first().click();
   const heading=async s=>page.locator('h1').filter({hasText:s}).first().waitFor();
   const width=async()=>{
-    const m=await page.evaluate(()=>[innerWidth,document.documentElement.scrollWidth]);
+    // Compare the zero-margin body to the scrollable document. innerWidth
+    // includes the reserved desktop scrollbar gutter on classic scrollbars.
+    const m=await page.evaluate(()=>[document.body.clientWidth,document.documentElement.scrollWidth]);
     assert.equal(m[0],m[1],'layout '+m.join('/'));
   };
   const spriteRequests=[];
@@ -65,13 +67,16 @@ try{
     const side=document.querySelector('.side');
     side.scrollTop=100;
     const icons=[...document.querySelectorAll('.side a svg, .top svg')];
-    return {side,offset:side.scrollTop,icons,positions:icons.map(el=>el.getBoundingClientRect().y)};
+    return {side,offset:side.scrollTop,icons,positions:icons.map(el=>{const {x,y}=el.getBoundingClientRect();return {x,y}})};
   });
   const assertStable=async()=>{
     const result=await page.evaluate(({side,offset,icons,positions})=>{
       const current=[...document.querySelectorAll('.side a svg, .top svg')];
       return {scrolled:offset===100&&side.scrollTop===offset,
-        stable:icons.length===current.length&&icons.every((el,i)=>el===current[i]&&el.getBoundingClientRect().y===positions[i]),
+        stable:icons.length===current.length&&icons.every((el,i)=>{
+          const {x,y}=el.getBoundingClientRect();
+          return el===current[i]&&x===positions[i].x&&y===positions[i].y;
+        }),
         drawn:icons.every(el=>el.querySelector('use')?.getAttribute('href').startsWith('#')&&el.getBBox().width>0)};
     },shell);
     assert.deepEqual(result,{scrolled:true,stable:true,drawn:true});
