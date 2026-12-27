@@ -32,6 +32,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
         ${available&&!u.disabled?btn('manage-install','安装 v'+latest.version,'CloudDownload','btn primary'):''}</div></div>
         ${u.warning?`<div class="hint alert">${e(u.warning)}</div>`:''}
         ${latest?`<div class="between wrap setting-line"><span>最新通过测试的版本</span><a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub/commit/${latest.sha}">v${latest.version} · ${latest.sha.slice(0,7)} ${icon('ArrowUpRight')}</a></div>`:''}
+        <div class="between wrap setting-line"><span>运行环境</span><span class="muted">Node.js ${e(info.runtime.node)} · 端口 ${info.runtime.port} · ${info.runtime.local?'本机访问':'外部访问'}</span></div>
         <div class="between wrap setting-line"><span>基础版本</span><span class="muted">v${e(u.base)}</span></div>
         <div class="between wrap setting-line"><span>上一版本</span>${u.previous&&!u.disabled?btn('manage-rollback','切换至 v'+u.previous,'History'):'<span class="muted">暂无可切换版本</span>'}</div>
       </section>

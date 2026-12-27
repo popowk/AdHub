@@ -23,7 +23,9 @@ import { check, pick, word, num, normalize, rowKey, digest, targetKey, ident, pl
   summarize, priorities, statuses, BadInput } from './domain.mjs';
 import { seedDemo } from './demo.mjs';
 
-export const defaultDB = process.env.ADHUB_DB===":memory:" ? ":memory:" : process.env.ADHUB_DB ? resolve(process.env.ADHUB_DB) : fileURLToPath(new URL('../data/adhub.sqlite', import.meta.url));
+const projectDir=fileURLToPath(new URL('../',import.meta.url));
+export const defaultDB=process.env.ADHUB_DB===':memory:'?':memory:':process.env.ADHUB_DB?
+  resolve(projectDir,process.env.ADHUB_DB):resolve(projectDir,process.env.ADHUB_DATA_DIR||'data','adhub.sqlite');
 const now=()=>new Date().toISOString();
 export const spaceOf=v=>pick(v??'live',['live','demo'],'空间');
 const fields='day,platform,level,account,objectId,name,cents,impressions,clicks,conversions,leads,qualified,pending,quoted,won';

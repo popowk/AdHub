@@ -35,7 +35,7 @@ test('update activates a staged runtime, persists, supports switching back and r
   assert.equal(readState(dir).active.id,'base');
 });
 test('bad downloads, an invalid candidate and an incompatible launcher preserve the active version',async t=>{
-  for(const kind of ['broken','badHash','unsafe','failed','changedLauncher']){
+  for(const kind of ['broken','badHash','unsafe','failed','changedLauncher','changedEngine']){
     const {service,dir}=await setup(t,{[kind]:true});
     if(['unsafe','failed'].includes(kind))await assert.rejects(service.action('check'));
     else{

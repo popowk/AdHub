@@ -4,11 +4,47 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, rmSync, lstatSync, readdirSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join, resolve } from 'node:path';
+import { parseEnv } from 'node:util';
 import meta from './package.json' with {type:'json'};
 
 export const root=fileURLToPath(new URL('.',import.meta.url));
-export const dbPath=process.env.ADHUB_DB?process.env.ADHUB_DB===':memory:'?':memory:':resolve(process.env.ADHUB_DB):join(root,'data/adhub.sqlite');
-export const updateDir=resolve(root,'data/updates');
+// Keep environment loading out of library imports and test fixtures. Both
+// services resolve relative paths from the installed project, not the PM2 cwd.
+export function requireNode26(version=process.versions.node){
+  if(!/^26\.\d+\.\d+$/.test(version))throw Error('AdHub 仅支持 Node.js 26.x，当前版本为 '+version+'。请在宝塔项目设置或终端切换 Node 版本。');
+}
+export function launchSettings(dir=root,env=process.env){
+  requireNode26();
+  let contents='';
+  try{contents=readFileSync(join(dir,'.env'),'utf8')}
+  catch(err){
+    if(err.code!=='ENOENT')throw Error('无法读取 AdHub 项目目录中的 .env，请检查运行用户权限。');
+  }
+  const vars=parseEnv(contents);
+  for(const [key,value] of Object.entries(vars)){
+    if((key.startsWith('ADHUB_')||key==='PORT')&&env[key]===undefined)env[key]=value;
+  }
+  const dataDir=resolve(dir,env.ADHUB_DATA_DIR||'data');
+  const dbPath=env.ADHUB_DB===':memory:'?':memory:':
+    env.ADHUB_DB?resolve(dir,env.ADHUB_DB):join(dataDir,'adhub.sqlite');
+  return {dataDir,dbPath,updateDir:join(dataDir,'updates')};
+}
+export function webSettings(env=process.env){
+  const host=env.ADHUB_HOST||'127.0.0.1',raw=env.ADHUB_PORT||env.PORT||'8787';
+  if(!/^\d{1,5}$/.test(raw)||Number(raw)<1||Number(raw)>65535)
+    throw Error('AdHub 监听端口无效，ADHUB_PORT 或 PORT 应在 1 至 65535 之间。');
+  const port=Number(raw);
+  let origin='';
+  if(env.ADHUB_ORIGIN){
+    const u=URL.parse(env.ADHUB_ORIGIN);
+    if(!u||!['http:','https:'].includes(u.protocol)||u.username||u.password||u.pathname!=='/'||u.search||u.hash)
+      throw Error('ADHUB_ORIGIN 应填写完整访问地址，仅含 http(s) 协议、主机和可选端口。');
+    origin=u.origin;
+  }
+  const address=origin||'http://'+(host==='::1'?'[::1]':host)+':'+port;
+  return {host,port,origin,address};
+}
+const updateDir=join(root,'data/updates');
 const repo='popowk/AdHub',api='https://api.github.com/repos/'+repo;
 const raw='https://raw.githubusercontent.com/'+repo+'/';
 const base={version:meta.version,id:'base',sha:null};
@@ -17,7 +53,7 @@ const sem=v=>typeof v==='string'&&/^(0|[1-9]\d{0,5})(\.(0|[1-9]\d{0,5})){2}$/.te
 const slot=id=>typeof id==='string'&&/^v[a-f0-9]{32}$/.test(id);
 const allowed=p=>p==='package.json'||/^(src\/[a-z0-9_-]+\.mjs|public\/[a-z0-9_-]+\.(js|css|html|svg))$/.test(p);
 const required=['package.json','src/web.mjs','src/store.mjs','src/protocol.mjs','src/domain.mjs','public/index.html','public/app.js','public/style.css'];
-const bootstrap=['runtime.mjs','server.mjs','mcp.mjs'];
+const bootstrap=['runtime.mjs','server.mjs','mcp.mjs','app.js'];
 const hash=bytes=>createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');
 const sum=bytes=>createHash('sha256').update(bytes).digest('hex');
 const stateFile=d=>join(d,'active.json');
@@ -90,7 +126,7 @@ async function latest(request){
   if(truncated||!Array.isArray(tree))fail('无法读取完整版本清单');
   const files=tree.filter(x=>allowed(x.path)||bootstrap.includes(x.path));
   if(files.length>100||files.reduce((n,f)=>n+f.size,0)>5_000_000||
-     ![...required,...bootstrap].every(p=>files.some(f=>f.path===p))||
+     !required.every(p=>files.some(f=>f.path===p))||
      files.some(f=>f.type!=='blob'||f.mode!=='100644'||!valid(f.sha)||!Number.isSafeInteger(f.size)||f.size<0||f.size>1_000_000))
     fail('新版本包含不支持的文件，请完整安装');
   async function fetchFile(f){
@@ -100,7 +136,8 @@ async function latest(request){
   }
   const info=JSON.parse(await fetchFile(files.find(f=>f.path==='package.json')));
   if(info.name!=='adhub'||!sem(info.version))fail('不是有效的 AdHub 版本');
-  const compatible=info.adhubRuntime===meta.adhubRuntime&&bootstrap.every(p=>hash(readFileSync(join(root,p)))===files.find(f=>f.path===p).sha);
+  const compatible=info.adhubRuntime===meta.adhubRuntime&&info.engines?.node===meta.engines.node&&
+    bootstrap.every(p=>hash(readFileSync(join(root,p)))===files.find(f=>f.path===p)?.sha);
   return {version:info.version,sha,compatible,fetchFile,files:files.filter(f=>allowed(f.path))};
 }
 async function stage(d,candidate){

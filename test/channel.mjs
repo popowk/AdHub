@@ -6,13 +6,13 @@ import meta from '../package.json' with {type:'json'};
 
 export const version=meta.version.replace(/\d+$/,n=>String(+n+1));
 export const sha='a'.repeat(40);
-export function fixture({broken=false,badHash=false,unsafe=false,failed=false,changedLauncher=false}={}){
+export function fixture({broken=false,badHash=false,unsafe=false,failed=false,changedLauncher=false,changedEngine=false}={}){
   const files=new Map();
-  for(const name of ['server.mjs','runtime.mjs','mcp.mjs','package.json',...['src','public'].flatMap(folder=>
+  for(const name of ['app.js','server.mjs','runtime.mjs','mcp.mjs','package.json',...['src','public'].flatMap(folder=>
     readdirSync(join(root,folder)).filter(v=>!v.startsWith('.')).map(v=>folder+'/'+v))]){
     files.set(name,readFileSync(join(root,name)));
   }
-  files.set('package.json',Buffer.from(JSON.stringify({...meta,version})));
+  files.set('package.json',Buffer.from(JSON.stringify({...meta,version,...changedEngine?{engines:{node:'27.x'}}:{}})));
   if(broken)files.set('src/web.mjs',Buffer.from('invalid javascript source'));
   if(changedLauncher)files.set('server.mjs',Buffer.from('changed'));
   const tree=Array.from(files,([path,b])=>({path,mode:'100644',type:'blob',size:b.length,

@@ -8,15 +8,20 @@ import { failure, rpc, protocolOf, supported, modern } from './protocol.mjs';
 import { createAuth } from './auth.mjs';
 import { automation } from './automation.mjs';
 
+const localHost=h=>['localhost','127.0.0.1','::1','[::1]'].includes(h);
+export function validateAccess({host,origin},env=process.env){
+  const password=env.ADHUB_PASSWORD||'',token=env.ADHUB_MCP_TOKEN||'';
+  const local=localHost(host)&&(!origin||localHost(new URL(origin).hostname));
+  if(!local&&(!origin||password.length<12))throw Error('非本机部署须设置 ADHUB_ORIGIN 和至少 12 位 ADHUB_PASSWORD');
+  if(token&&token.length<24)throw Error('ADHUB_MCP_TOKEN 至少 24 位');
+  if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
+  return {local,password,token};
+}
+
 export function createWeb(shared,updates){
   const {host,port,origin,address,dbPath,mcpPath,sessions,attempts,states}=shared;
   const env=process.env;
-  const password=env.ADHUB_PASSWORD||'', token=env.ADHUB_MCP_TOKEN||'';
-
-  const localHost=h=>['localhost','127.0.0.1','::1','[::1]'].includes(h);
-  if((!localHost(host)||(origin&&!localHost(new URL(origin).hostname)))&&(!origin||password.length<12))throw Error('非本机部署须设置 ADHUB_ORIGIN 和至少 12 位 ADHUB_PASSWORD');
-  if(token&&token.length<24)throw Error('ADHUB_MCP_TOKEN 至少 24 位');
-  if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
+  const {local,password,token}=validateAccess(shared,env);
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
   const assets=new Map(['index.html','app.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
@@ -47,6 +52,9 @@ export function createWeb(shared,updates){
       let uri;
       try {uri=new URL(req.url,'http://localhost')}catch{return send(400,{error:'请求地址无效'})}
       const path=uri.pathname;
+      // The panel may probe the upstream via loopback without the public Host.
+      // This route discloses readiness only, even when accessed through the proxy.
+      if((req.method==='GET'||req.method==='HEAD')&&path==='/healthz')return ok({ok:true});
       const allowed=origin?[origin]:['http://127.0.0.1:'+port,'http://localhost:'+port,'http://[::1]:'+port];
       if(!allowed.some(s=>new URL(s).host===req.headers.host) || (req.headers.origin&& !allowed.includes(req.headers.origin)))
         return send(403,{error:'来源未获准，请使用配置的访问地址'});
@@ -99,9 +107,10 @@ export function createWeb(shared,updates){
         if(path==='/api/studio/targets')return ok(store.studio.listTargets(space));
         if(path==='/api/idea')return ok(store.idea(space,q.id));
         if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),demo:store.catalog('demo'),
+          runtime:{node:process.versions.node,port,local},
           hasPassword:!!password,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
           oauth:auth.status(),updates:updates.status(),
-          localSetup:localHost(host)?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB?dbPath:null}:null});
+          localSetup:local?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB||env.ADHUB_DATA_DIR?dbPath:null}:null});
         if(path==='/api/accounts')return ok(store.accounts.list());
         if(path==='/api/allocation')return ok(store.allocate(q));
         if(path==='/api/jobs')return ok({schedules:store.jobs.list(),pending:store.jobs.tasks(100),recent:store.jobs.tasks(10,0,true)});

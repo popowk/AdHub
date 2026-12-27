@@ -18,11 +18,11 @@ import { tmpdir } from 'node:os';
 const dir=mkdtempSync(join(tmpdir(),'adhub-e2e-'));
 const token=randomBytes(24).toString('hex'), password=randomBytes(15).toString('hex');
 const origin='http://127.0.0.1:18787';
-for(const name of ['server.mjs','mcp.mjs','package.json','runtime.mjs','src','public'])
+for(const name of ['app.js','server.mjs','mcp.mjs','package.json','runtime.mjs','src','public'])
   cpSync(name,join(dir,name),{recursive:true});
-const srv=spawn(process.execPath,['--import',resolve('test/fake-network.mjs'),'server.mjs'],{cwd:dir,env:{
+const srv=spawn(process.execPath,['--import',resolve('test/fake-network.mjs'),'app.js'],{cwd:dir,env:{
   ADHUB_OCEAN_APP_ID:'1234',ADHUB_OCEAN_SECRET:'local-test-app-only',
-  PATH:process.env.PATH,ADHUB_DB:join(dir,'test.sqlite'),ADHUB_PORT:'18787',
+  PATH:process.env.PATH,ADHUB_DB:join(dir,'test.sqlite'),ADHUB_DATA_DIR:join(dir,'persist'),ADHUB_PORT:'18787',
   ADHUB_PASSWORD:password,ADHUB_MCP_TOKEN:token
 },stdio:['ignore','pipe','inherit']});
 let browser,stdio;
@@ -216,7 +216,7 @@ try{
   await page.waitForSelector('[data-act=manage-enable]');
   await click('a[href="#updates"]');await heading('系统更新');
   // Keep one independent MCP process alive across the two version changes.
-  stdio=spawn(process.execPath,['mcp.mjs'],{cwd:dir,env:{ADHUB_DB:join(dir,'test.sqlite')},stdio:['pipe','pipe','inherit']});
+  stdio=spawn(process.execPath,['mcp.mjs'],{cwd:dir,env:{ADHUB_DB:join(dir,'test.sqlite'),ADHUB_DATA_DIR:join(dir,'persist')},stdio:['pipe','pipe','inherit']});
   const reader=createInterface({input:stdio.stdout,crlfDelay:Infinity});
   let rpcId=0;
   async function liveVersion(){

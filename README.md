@@ -8,12 +8,12 @@ AdHub 不内置模型，不需要模型密钥，不提供调价、建计划或�
 
 ## 本机启动
 
-需要 Node.js 24 或 26。运行时没有第三方 npm 依赖，也没有前端构建步骤。
+仅支持 Node.js 26.x 正式版。运行时没有第三方 npm 依赖，也没有前端构建步骤。
 
 ```sh
 git clone https://github.com/popowk/AdHub.git
 cd AdHub
-node server.mjs
+npm start
 ```
 
 macOS 也可双击项目中的 `start.command`。它会尝试加载本目录的 `.env`，使用本机监听地址时自动打开浏览器。关闭服务时在终端按 Control+C。
@@ -22,14 +22,40 @@ macOS 也可双击项目中的 `start.command`。它会尝试加载本目录的 
 
 首次打开会看到演示空间。使用左上角的选择器切换至正式空间。导入与平台同步始终写入正式空间。演示建议为模拟内容，正式空间中所有建议来自实际 MCP 调用。
 
+## 宝塔 Node 项目
+
+使用[宝塔默认 Node 项目](https://docs.bt.cn/user-guide/site/nodejs)。现有部署升级前先停止旧实例，保留 `data`、`.env`、自定义数据库及原片目录。本次 Web 和 MCP 基础启动文件已更新，旧安装需要一次完整代码更新并切换到 Node 26，之后仍可在工作台安装兼容热更新。
+
+1. 在「网站 → Node 项目 → Node 版本管理器」安装 26.x。项目和终端可分别选择版本。用终端启动或自检时，先用 `node -v` 核实当前命令行也是 26.x。
+2. 将代码放在项目目录，例如 `/www/wwwroot/AdHub`。复制 `.env.example` 为该目录下的 `.env`。填入实际的 HTTPS 域名 `ADHUB_ORIGIN` 和至少 12 位的独立密码 `ADHUB_PASSWORD`。需要远程 MCP 时，另设至少 24 位的独立 `ADHUB_MCP_TOKEN`。
+3. 让项目运行用户可以读取代码和配置，只需对数据目录授予写权限。新部署可预先创建 `/www/adhub-data`，把目录所有者设为 `www` 并填写 `ADHUB_DATA_DIR=/www/adhub-data`。迁移旧部署时请先移入原有数据，或保持目录设置不变。
+4. 在「网站 → Node 项目 → 添加项目」填写下表。已有反代时沿用现有入口，避免同时启动多个实例。无需运行 `npm install` 或前端构建。
+
+| 宝塔设置 | 填写内容 |
+| --- | --- |
+| 项目模式 | 默认项目 |
+| 项目目录 | 含 `package.json` 和 `app.js` 的根目录 |
+| Node 版本 | 26.x |
+| 启动选项 | `start`，也可用自定义命令 `node app.js` |
+| 项目端口 | 默认 `8787`，需与实际监听端口一致 |
+| 运行用户 | `www` |
+| 外网映射 | 域名根路径转发至 `http://127.0.0.1:8787`，保留访问时的 Host 和非默认端口，启用 HTTPS |
+| 进程 | 单实例，开启开机自启，关闭文件监听重启 |
+
+项目目录不作为静态站点发布，保持数据、更新和配置目录不对外提供文件。反代请保留 `Authorization` 头供 `/mcp` 使用。巨量授权回调地址为访问域名加 `/oauth/ocean/callback`。若上传原片时由代理返回 413，请核对网站请求体大小限制。
+
+使用[宝塔 PM2 项目](https://docs.bt.cn/practical-tutorials/nodejs-pm2-deployment)时，可选择 `ecosystem.config.cjs`，也可直接指定 `app.js`，采用 fork 模式、1 个实例并关闭 watch。两种托管方式只选一种，以免重复执行定时同步。配置文件使用当前 PM2 进程的 Node 解释器，请选用 Node 26 下的 PM2。
+
+在项目目录以实际运行用户执行 `npm run check:bt`，可检查版本、访问配置、数据与更新目录权限、SQLite WAL 支持。自检使用临时数据库，不会启动投放任务或写入业务报表。启动后可通过 `curl -fsS http://127.0.0.1:8787/healthz` 检查服务就绪状态，正常返回 `{"ok":true}`。在「系统更新」可核对实际 Node 版本、端口和访问方式。
+
 ## 热更新
 
 **首次从 0.1.0 升级**需先完整安装新版并重启一次。使用 Git 的本地副本可以在项目中执行 `git pull --ff-only` 后重新运行启动命令。Docker 使用 `docker compose up -d --build` 并保留原数据卷。请保留旧目录中的 `data`、`.env` 和自定义数据库。
 
-从 0.2.0 起，打开「系统更新 → 检查更新」。检查只连接公开仓库 `popowk/AdHub`，筛选主分支通过 `check.yml` 的推送记录。版本号更高且启动器兼容时，可以确认安装。更新不会执行 npm 脚本或改写 Git 目录。更新通道需要能访问 api.github.com 和 raw.githubusercontent.com。
+打开「系统更新 → 检查更新」。检查只连接公开仓库 `popowk/AdHub`，筛选主分支通过 `check.yml` 的推送记录。版本号更高且启动器兼容时，可以确认安装。更新不会执行 npm 脚本或改写 Git 目录。更新通道需要能访问 api.github.com 和 raw.githubusercontent.com。
 
 - 按不可变的提交 ID 下载运行文件，对照 GitHub 文件清单校验内容。试加载 Web 和 MCP 成功后切换。保留上一版本，可在同一页面切回，报表、建议和授权记录保持原样。切换代码不撤销业务操作。失败时保留原服务。
-- 页面自动刷新，其他标签页请手动刷新。本机 MCP 在下一次请求时读取版本指针。如果客户端缓存工具列表，请重连。更新目录位于 `data/updates`，仅授予工作台进程写入权限。更换基础版本会以新的基础包为准。
+- 页面自动刷新，其他标签页请手动刷新。本机 MCP 在下一次请求时读取版本指针。如果客户端缓存工具列表，请重连。更新目录默认位于 `data/updates`，仅授予工作台进程写入权限。更换基础版本会以新的基础包为准。
 - 启动器改动或不兼容的数据迁移需要完整安装。热更新只面向兼容的增量版本，使用单个 Web 实例。`ADHUB_DISABLE_UPDATES=1` 可禁用检查和在线切换。
 
 ## 第一次复盘
@@ -330,11 +356,12 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 
 | 服务端变量 | 默认值或说明 |
 | --- | --- |
-| ADHUB_HOST / ADHUB_PORT | 127.0.0.1 / 8787 |
+| ADHUB_HOST / ADHUB_PORT | 默认监听 127.0.0.1。端口依次取 ADHUB_PORT、PORT、8787 |
 | ADHUB_ORIGIN | 反向代理外部访问源，包含协议与非默认端口，不包含路径。代理需保留客户端 Host |
 | ADHUB_PASSWORD | Web 登录密码。监听或代理到非本机地址时需设置至少 12 位密码及外部访问源 |
 | ADHUB_MCP_TOKEN | 默认不启用远程 MCP |
-| ADHUB_DB | 绝对数据库文件路径，默认 data/adhub.sqlite |
+| ADHUB_DATA_DIR | 持久化目录，默认项目下的 data。数据库默认为此目录中的 adhub.sqlite，更新保存在 updates 子目录 |
+| ADHUB_DB | 可单独指定数据库路径，原片保存在数据库同级的 media 目录。相对路径从项目根目录解析 |
 | ADHUB_OCEAN_APP_ID / ADHUB_OCEAN_SECRET | 巨量 OAuth 应用配置 |
 | ADHUB_OCEAN_SCOPE | 可选，平台批准的权限编号组成的 JSON 数组 |
 | ADHUB_DISABLE_UPDATES | 设置为 1 禁止在线检查和安装 |
@@ -345,7 +372,7 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 docker compose up -d --build
 ```
 
-Compose 默认映射到宿主机 127.0.0.1:8787，使用具名卷 adhub-data 保存数据。直接使用 Node 并希望加载 .env 时运行 `node --env-file=.env server.mjs`。数据库开启 WAL，备份时请使用 SQLite 在线备份，或停止 Web 和 MCP 后连同 WAL 文件一起备份。不要上传数据库、回访原件或 .env。
+Compose 默认映射到宿主机 127.0.0.1:8787，使用具名卷 adhub-data 保存数据。Web 和本机 MCP 均自动读取项目根目录的 `.env`，仅读取 `ADHUB_*` 和 `PORT`。进程已设置的同名变量优先。修改后重启对应进程。旧版若从不同工作目录启动并使用相对数据库路径，请改用原数据库的绝对路径。数据库开启 WAL，备份时请使用 SQLite 在线备份，或停止 Web 和 MCP 后连同 WAL 文件一起备份。不要上传数据库、回访原件或 .env。
 
 ## 测试与参考
 
@@ -353,7 +380,7 @@ Compose 默认映射到宿主机 127.0.0.1:8787，使用具名卷 adhub-data 保
 node --test test/*.test.mjs
 ```
 
-CI 在 Node.js 24 和 26 测试汇总、导入、模拟接口、建议校验和独立 STDIO 进程。浏览器测试使用临时数据库及模拟数据，覆盖多账户同步、试算与成本分解、手机与桌面布局、CSV 导入、Excel 回访、逐条线索去重、回访异常导出、数据质量、日报周报与打印、标签分组、双平台对比、预警处理、建议评分、素材管理、视频上传与播放、实验结案、目标管理、策略共享与撤回、生命周期、维度明细、调整记录、执行效果及版本切换。官方 MCP TypeScript SDK 作为测试客户端验证两种传输方式和重试去重。测试不访问真实广告账户。
+CI 使用 Node.js 26 验证 npm 启动、PM2 单实例重启、HTTPS 反代请求、配置和数据持久化，并测试汇总、导入、模拟接口、建议校验和独立 STDIO 进程。浏览器测试使用临时数据库及模拟数据，覆盖多账户同步、试算与成本分解、手机与桌面布局、CSV 导入、Excel 回访、逐条线索去重、回访异常导出、数据质量、日报周报与打印、标签分组、双平台对比、预警处理、建议评分、素材管理、视频上传与播放、实验结案、目标管理、策略共享与撤回、生命周期、维度明细、调整记录、执行效果及版本切换。官方 MCP TypeScript SDK 作为测试客户端验证两种传输方式和重试去重。测试不访问真实广告账户。
 
 - [官方 Go SDK](https://github.com/oceanengine/ad_open_sdk_go)、[社区 TypeScript SDK](https://github.com/muheheheh/oceanengine-sdk-ts) 提供接口与字段参考。
 - [Ocean Watch](https://github.com/westng/ocean-watch)、[AdOps Copilot](https://github.com/lhdswl/adops-copilot)、[Ad Trader](https://github.com/bettermen/ad-trader) 提供报表关联、分析与操作分离、导入归一化方面的思路。
