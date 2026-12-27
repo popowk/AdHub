@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 umask 077
 shopt -s nullglob
-if [[ -n "${ADHUB_NODE:-}" ]]; then
+if [[ -n "${ADHUB_NODE:-}" && -x "$ADHUB_NODE" ]]; then
   nodes=("$ADHUB_NODE")
 else
   mapfile -t panel < <(printf '%s\n' /www/server/nodejs/{v,}26.*/bin/node | sort -Vr)

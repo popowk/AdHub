@@ -290,7 +290,7 @@ codex mcp add adhub -- node "$PWD/mcp.mjs"
 
 ### 远程 MCP
 
-设置 `ADHUB_MCP_TOKEN` 后才启用 `/mcp`，令牌至少 24 个字符，须与网页密码不同。使用单一 POST 端点的无状态 Streamable HTTP，返回 JSON。客户端发送 `Authorization: Bearer <token>`。请通过 HTTPS 使用远程服务。
+Lite 首次生成配置时会写入独立的 `ADHUB_MCP_TOKEN`。直接解压后，须先成功登录一次以绑定地址，再使用 `/mcp`。一键安装时已绑定地址。清空令牌并重启可关闭远程接入。手动设置的令牌至少 24 个字符，须与网页密码不同。使用单一 POST 端点的无状态 Streamable HTTP，返回 JSON。客户端发送 `Authorization: Bearer <token>`。请通过 HTTPS 使用远程服务。
 
 ```toml
 [mcp_servers.adhub]
@@ -408,8 +408,8 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 | --- | --- |
 | ADHUB_HOST / ADHUB_PORT | 默认监听 127.0.0.1。端口依次取 ADHUB_PORT、PORT、8787 |
 | ADHUB_ORIGIN | 反向代理外部访问源，包含协议与非默认端口，不包含路径。代理需保留客户端 Host |
-| ADHUB_PASSWORD | Web 登录密码。监听或代理到非本机地址时需设置至少 12 位密码及外部访问源 |
-| ADHUB_MCP_TOKEN | 默认不启用远程 MCP |
+| ADHUB_PASSWORD | Lite 自动生成网页登录密码。自定义时至少 12 位。外部访问需要配置访问源 |
+| ADHUB_MCP_TOKEN | Lite 和宝塔初始化工具自动生成。未设置令牌时停用远程 MCP |
 | ADHUB_DATA_DIR | 持久化目录，默认项目下的 data。数据库默认为此目录中的 adhub.sqlite，更新保存在 updates 子目录 |
 | ADHUB_DB | 可单独指定数据库路径，原片保存在数据库同级的 media 目录。相对路径从项目根目录解析 |
 | ADHUB_OCEAN_APP_ID / ADHUB_OCEAN_SECRET | 巨量 OAuth 应用配置 |
@@ -424,6 +424,8 @@ Web 和本机 MCP 均自动读取项目根目录的 `.env`，仅读取 `ADHUB_*`
 ```sh
 node --test test/*.test.mjs
 ```
+
+开发者在仓库内执行 `npm run build` 生成 `dist/` 中的成品和热更新包。CI 用同一份安装包在 Linux x64 和 ARM64 上验证首次运行、服务重启、自动生成配置及更新回退，主分支检查通过后发布新版本。已发布的版本不会被同版本构建替换。
 
 CI 使用 Node.js 26 验证 npm 启动、PM2 单实例重启、HTTPS 反代请求、配置和数据持久化，并测试汇总、导入、模拟接口、建议校验和独立 STDIO 进程。浏览器测试使用临时数据库及模拟数据，覆盖多账户同步、试算与成本分解、手机与桌面布局、CSV 导入、Excel 回访、逐条线索去重、回访异常导出、数据质量、日报周报与打印、标签分组、双平台对比、预警处理、建议评分、素材管理、视频上传与播放、实验结案、目标管理、策略共享与撤回、生命周期、维度明细、调整记录、执行效果及版本切换。官方 MCP TypeScript SDK 作为测试客户端验证两种传输方式和重试去重。测试不访问真实广告账户。
 

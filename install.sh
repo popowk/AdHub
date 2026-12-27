@@ -57,6 +57,7 @@ node_bin=
 shopt -s nullglob
 mapfile -t panel < <(printf '%s\n' /www/server/nodejs/{v,}26.*/bin/node | sort -Vr)
 for bin in "${panel[@]}" /www/server/nodejs/bin/node /usr/local/bin/node /usr/bin/node; do
+  [[ $bin =~ ^/www/server/nodejs/(v?26\.[0-9]+\.[0-9]+/)?bin/node$ || $bin == /usr/local/bin/node || $bin == /usr/bin/node ]] || continue
   if [[ -f $bin && -x $bin ]] && probe "$bin"; then node_bin=$bin; break; fi
 done
 if [[ -z $node_bin ]]; then
@@ -98,7 +99,7 @@ asuser "$node_bin" -e '
 ' || fail '端口 8787 不可用，未启动第二个实例。'
 # Only data and the generated configuration require access by the service.
 chown "$user:$group" "$app"
-asuser "$node_bin" "$app/bt.mjs" "$site"
+asuser "$node_bin" "$app/bt.mjs" "$site" > /dev/null
 chown "root:$group" "$app" "$app/.env"
 chmod 750 "$app"
 chmod 640 "$app/.env"
