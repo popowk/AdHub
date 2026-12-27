@@ -1,0 +1,59 @@
+import {$,e,btn,badge,channels,fmt,metrics,shift,empty} from './view.js';
+import {download} from './import.js';
+
+const cash=n=>fmt('cost',n);
+export function budgetDialog({state,info,dialog,modal,field,selectField,dateFields,selectedDates,api,copy}){
+  const all=info[state.space].filter(a=>a.level==='plan');
+  if(!all.length)return dialog('预算分配试算',empty('Table2','请先导入计划日报','需要同一账户的计划消耗和转化数据。'));
+  const index=Math.max(0,all.findIndex(a=>a.platform===state.platform&&a.account===state.account));
+  const labels=Object.fromEntries(all.map((a,i)=>[i,channels[a.platform]+' · '+a.account]));
+  function dates(i){
+    const a=all[i],end=a.end>=info.today?shift(info.today,-1):a.end;
+    return dateFields(a.start>shift(end,-6)&&a.start<=end?a.start:shift(end,-6),end);
+  }
+  dialog('预算分配试算',`<div class="formrow">${selectField('计划账户','al-account',labels,String(index))}
+      ${selectField('优先降低','al-goal',{projectCost:'有效项目成本',cpa:'平台转化成本'},'projectCost')}</div>
+    <div id="al-dates">${dates(index)}</div>
+    <div class="formrow">${field('日预算（元）','<input id="al-budget" type="number" step=".01" min=".01" placeholder="默认按历史日均消耗">')}
+      ${field('每个计划最多调整（%）','<input id="al-limit" type="number" min="1" max="30" step="1" value="10">')}</div>
+    <div class="between wrap"><span class="note">按历史消耗占比试算。仅供人工核对，不修改广告。</span><button class="btn primary" type="button" id="al-run">试算分配</button></div>
+    <div class="stack" id="al-result" aria-live="polite"></div>`,'wide al-dialog');
+  const slot=$('#al-result'),run=$('#al-run'),err=modal.querySelector('.error');
+  let seq=0;
+  const reset=()=>{seq++;slot.replaceChildren();err.hidden=true;run.disabled=false};
+  for(const el of modal.querySelectorAll('input,select'))el.oninput=reset;
+  $('#al-account').onchange=ev=>{
+    reset();$('#al-dates').innerHTML=dates(Number(ev.target.value));
+    for(const el of $('#al-dates').querySelectorAll('input'))el.oninput=reset;
+  };
+  run.onclick=async()=>{
+    reset();const key=seq;
+    try{
+      const {account,platform}=all[Number($('#al-account').value)],n=$('#al-budget');
+      if(!n.validity.valid)throw Error('日预算须大于零，最多保留两位小数');
+      const params={space:state.space,platform,account,level:'plan',...selectedDates(30),goal:$('#al-goal').value,
+        limitPct:$('#al-limit').value,...(n.value?{budgetCents:Math.round(Number(n.value)*100)}:{})};
+      run.disabled=true;slot.textContent='正在核对样本和预算目标…';
+      const r=await api('allocation?'+new URLSearchParams(params));
+      if(key!==seq||!slot.isConnected)return;
+      const metric=metrics[r.allocation.goal];
+      const totals=[['试算日预算',r.budget],['计划合计',r.assigned],['计划间调配',r.moved],['暂留金额',r.reserved]];
+      const headers=['计划',metric,'按占比','限额后','调整','建议日预算'];
+      slot.innerHTML=`<div class="al-totals">${totals.map(([k,v])=>`<div><small>${k}</small><strong>${cash(v)}</strong></div>`).join('')}</div>
+        <p class="note">${r.days} 天日均消耗 ${cash(r.average)} · ${r.eligible} / ${r.total} 个计划可比较 · 单位成本门槛差距 ${r.policy.changePct}%</p>
+        ${r.warnings.map(w=>`<div class="hint">${e(w)}</div>`).join('')}
+        <div class="scroll"><table><thead><tr>${headers.map(k=>`<th>${k}</th>`).join('')}</tr></thead><tbody>
+        ${r.items.map(o=>`<tr><td><b>${e(o.name)}</b><div class="note">${e(o.objectId)} · ${e(o.reason)}</div></td><td>${cash(o.unitCost)}</td>
+          <td>${cash(o.baseline)}</td><td>${cash(o.initial)}</td><td>${o.delta?badge(o.delta>0?'good':'medium',(o.delta>0?'+':'−')+cash(Math.abs(o.delta))):'—'}</td><td><b>${cash(o.suggested)}</b></td></tr>`).join('')}
+        </tbody></table></div><details><summary>查看分配口径</summary>
+          <p class="note">仅比较每天有报表、消耗不少于 ${cash(r.policy.minSpend)} 且至少有 ${r.minimum} 个${metrics[r.unit]}的计划。按有效项目成本分配时，需全量回访并完成核实。按历史消耗占比估算基准，先应用当前账户和计划目标的剩余日均额度，再从高于可比组整体单位成本的计划调给低于整体的计划。调整幅度相对限额后的基准计算。请核对各计划的实际预算、投放状态和转化目标。</p></details>
+        <div class="d-actions wrap"><button class="btn" type="button" id="al-export">导出试算</button><button class="btn" type="button" id="al-copy">复制 AI 复核指令</button>${btn('close','完成',null,'btn primary')}</div>`;
+      $('#al-copy').onclick=()=>copy(`用 AdHub MCP 的 get_allocation 查询 ${JSON.stringify({...r.query,...r.allocation})}，按 total 和 offset 读完计划。核对 get_goals、get_data_quality 和 get_insights 的 drivers。若 allocationSnapshot 不等于 ${r.allocationSnapshot} 请说明数据已变化并重算。逐条核对历史占比、回访完整性、目标限额及暂留金额，避免把历史消耗当成平台设置。用返回的 query、snapshot、allocation、allocationSnapshot 调用 submit_suggestions，写明依据、调配金额、回退条件，仅提交建议，不执行。演示空间只用于测试。`);
+      $('#al-export').onclick=()=>download('AdHub-'+r.query.space+'-预算试算-'+r.query.end+'.csv',[
+        ['空间','平台','账户 ID','开始','结束','计划 ID',...headers,'依据','试算总预算','暂留金额'],
+        ...r.items.map(o=>[r.query.space,channels[platform],account,r.query.start,r.query.end,o.objectId,o.name,o.unitCost,o.baseline,o.initial,o.delta,o.suggested,o.reason,r.budget,r.reserved])
+      ]);
+    }catch(ex){if(key===seq){slot.replaceChildren();err.hidden=false;err.textContent=ex.message}}
+    finally{if(key===seq)run.disabled=false}
+  };
+}

@@ -111,7 +111,7 @@ export function planning({state,book,info,api,heading,field,selectField,dateFiel
       <div class="flex pl-tools"><select id="pl-platform" aria-label="筛选平台">${Object.entries(channels).map(([k,label])=>`<option value="${k}" ${state.planPlatform===k?'selected':''}>${label}</option>`).join('')}</select>
       <label class="search">${icon('Search')}<input id="pl-search" type="search" maxlength="100" value="${e(state.planSearch)}" placeholder="${goals?'目标、账户或对象 ID':'搜索场景或操作方法'}"></label>${button('search','搜索')}</div></div>`;
     const note=goals?'可以从计划或素材详情创建，按日导入报表后自动计算进度。':candidate?'已完成评分的建议、数据可比且已结案的实验会出现在这里。':'可以手动记录运营经验，也可以从待整理的结果中提炼。';
-    const add=goals?primary('new-goal','新建目标','Plus'):primary('new-strategy','新建策略','Plus');
+    const add=goals?`<div class="tools">${btn('allocate','预算分配试算','Wallet')}${primary('new-goal','新建目标','Plus')}</div>`:primary('new-strategy','新建策略','Plus');
     return heading(title,add)+`<div class="stack">${filters}${content||empty(goals?'Target':'BookOpen','暂无匹配记录',note)}
       <div class="between listfoot"><span>共 ${book.total} 条</span>${pager(state.planOffset/pageSize,book.total,pageSize,'pl-page')}</div></div>`;
   }

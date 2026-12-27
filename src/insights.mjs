@@ -20,6 +20,35 @@ const rate=(x,y)=>x!=null&&y>0?(x/y-1)*100:null;
 const threshold=(v,min)=>v!=null&&v>=min-1e-9;
 const accountKey=o=>o.platform+'/'+o.account;
 
+// Symmetric log-mean decomposition of the unit cost into positive factors.
+function driversFor(r,metric,p){
+  const b=r.previous,project=metric==='projectCost';
+  const common={target:r.key,name:r.name,metric,previous:b[metric],current:r[metric],
+    difference:Math.round((r[metric]-b[metric])*100)/100};
+  const missing=reason=>({...common,reason,parts:[]});
+  if(Math.min(b.impressions,r.impressions)<p.minImpressions||!b.clicks||!r.clicks)
+    return missing('展示量不足或存在零点击，暂不拆分');
+  if(project&&Math.min(b.leads,r.leads)<p.minLeads)return missing('两期去重留资未达到门槛，暂不拆分');
+  const factors=[
+    ['cpm','千次展示成本',s=>s.cost*1000/s.impressions,1,'元','检查出价、版位和人群变化'],
+    ['ctr','点击率',s=>s.clicks*100/s.impressions,-1,'%','核对素材开场和触达人群'],
+    ...(project?[
+      ['leadRate','点击留资比',s=>s.leads*100/s.clicks,-1,'%','核实表单链路和去重规则'],
+      ['qualifiedRate','有效项目率',s=>s.qualified*100/s.leads,-1,'%','对照回访时长和线索质量']
+    ]:[['cvr','点击转化率',s=>s.conversions*100/s.clicks,-1,'%','检查落地页、表单和回传延迟']])
+  ];
+  const count=project?'qualified':'conversions',before=b.cost/b[count],after=r.cost/r[count];
+  const mean=before===after?before:(after-before)/Math.log1p((after-before)/before);
+  const parts=factors.map(([key,label,value,sign,unit,action])=>{
+    const a=value(b),z=value(r);
+    return {key,label,unit,previous:Math.round(a*1e4)/1e4,current:Math.round(z*1e4)/1e4,action,
+      cents:Math.round(mean*sign*Math.log(z/a)*100)};
+  }).sort((a,b)=>Math.abs(b.cents)-Math.abs(a.cents));
+  parts[0].cents+=Math.round(common.difference*100)-parts.reduce((s,d)=>s+d.cents,0);
+  parts.sort((a,b)=>b.cents-a.cents);
+  return {...common,parts:parts.map(({cents,...d})=>({...d,contribution:cents/100}))};
+}
+
 function signals(view,r,p,hasCRM,until){
   const results=[],q=view.query,b=r.previous;
   function add(code,priority,title,evidence,action,metric,now,before=null){
@@ -108,7 +137,7 @@ function diagnose(r,alerts,peer,p,complete){
 
 export function analyze(view,rows,p,resolved,today=dayNow()){
   const {query,objects}=view,days=span(query.start,query.end);
-  const alerts=[],materials=[],groups=[];
+  const alerts=[],materials=[],groups=[],drivers=[];
   const current=rows.filter(r=>r.day>=query.start);
   const common=new Set(view.daily.filter(d=>d.local.rowCount&&d.ad.rowCount).map(d=>d.day));
   const comparison={days,commonDates:[...common],matched:{},full:{}};
@@ -124,6 +153,7 @@ export function analyze(view,rows,p,resolved,today=dayNow()){
       for(const f of flags){
         f.resolvedAt=resolved.get(f.id)??null;
         alerts.push(f);
+        if(['quality','cpa'].includes(f.code))drivers.push({...driversFor(o,f.metric,p),alertId:f.id});
       }
       if(query.level!=='material')continue;
       const diagnosis=diagnose(o,flags,benchmark(o,all,days),p,o.days===days&&query.end<today);
@@ -144,7 +174,7 @@ export function analyze(view,rows,p,resolved,today=dayNow()){
   alerts.sort((a,b)=>Number(!!a.resolvedAt)-Number(!!b.resolvedAt)||a.priority.localeCompare(b.priority)||b.cost-a.cost||a.id.localeCompare(b.id));
   materials.sort((a,b)=>b.cost-a.cost||a.target.localeCompare(b.target));
   groups.sort((a,b)=>b.cost-a.cost||a.tag.localeCompare(b.tag));
-  return {policy:p,defaults,comparison,alerts,materials,groups,open:alerts.filter(f=>!f.resolvedAt).length};
+  return {policy:p,defaults,comparison,alerts,drivers,materials,groups,open:alerts.filter(f=>!f.resolvedAt).length};
 }
 
 

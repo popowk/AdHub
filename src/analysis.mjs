@@ -100,6 +100,18 @@ export function analysisStore(db,{write,records,review,rules,catalog}){
       return {updated:changes.length,dimension:v.dimension,level:r.level,platform:r.platform,start:dates[0],end:dates.at(-1)};
     });
   }
+  function sync(dimension,rows){
+    return write(()=>{
+      const {changes,result}=prepare({dimension,rows},'live');
+      check(!result.counts.different,'明细与日报不符，已保留原明细');
+      for(const {ids,after} of changes){
+        check(!existing.all(...ids).some(r=>r.leads!=null),'已有回访数据，请手动预览核对，已保留原明细');
+        remove.run(...ids);
+        for(const row of after)add.run(...ids,...row);
+      }
+      return {updated:changes.length,rows:rows.length};
+    });
+  }
   function segments(query,rows,axis,policy,today){
     const {space,level,platform,account,objectId,start,end}=query;
     const weekly=axis==='weekday';
@@ -181,5 +193,5 @@ export function analysisStore(db,{write,records,review,rules,catalog}){
         ...metrics.map(k=>part(r[k],i)),null,null,null,null,null));
     }
   }
-  return {preview,apply,read,validate,seed};
+  return {preview,apply,sync,read,validate,seed};
 }

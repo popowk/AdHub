@@ -19,7 +19,7 @@ export function createWeb(shared,updates){
   if(password&&token===password)throw Error('MCP 令牌和网页登录密码不能相同');
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   const same=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
@@ -102,6 +102,8 @@ export function createWeb(shared,updates){
           hasPassword:!!password,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
           oauth:auth.status(),updates:updates.status(),
           localSetup:localHost(host)?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB?dbPath:null}:null});
+        if(path==='/api/accounts')return ok(store.accounts.list());
+        if(path==='/api/allocation')return ok(store.allocate(q));
         if(path==='/api/jobs')return ok({schedules:store.jobs.list(),pending:store.jobs.tasks(100),recent:store.jobs.tasks(10,0,true)});
         if(path==='/api/review')return ok(store.review(q,true));
         if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space),batch:store.batches(space)[0]?.id??0,revision:store.revision(),today:dayNow()});
@@ -156,6 +158,7 @@ export function createWeb(shared,updates){
       if(path==='/api/studio/remove-video')return ok(await remove(store.studio,dbPath,body));
       if(path==='/api/material/tags')return ok(store.setTags(body));
       if(path==='/api/decision')return ok(store.decide(body));
+      if(path==='/api/accounts')return ok(await jobs.accounts(body));
       if(path==='/api/sync')return ok(await jobs.sync(body));
       if(path==='/api/oauth/begin'){
         const request=auth.begin();

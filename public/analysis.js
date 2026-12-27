@@ -66,7 +66,7 @@ export function exploration(ctx){
       <select id="an-target" aria-label="指定投放对象">${options({'':'全部投放对象',...targets},state.splitTarget)}</select></div>
       <div class="tools">${t.rowCount?action('export','导出','Download')+action('ask','复制分析指令','Sparkles'):''}${importer}</div></div>`;
     if(!t.rowCount)return head+`<div class="stack">${controls}<section class="panel">${empty('ChartColumnBig','暂无'+tabs[axis]+'数据',
-      c.required?'按天的汇总无法还原此维度。请导入相同账户、对象和日期的'+tabs[axis]+'明细。':'先导入相同平台和层级的投放日报，或选择有记录的日期。',
+      c.required?'可在账户管理中开启同步，或手动导入相同账户、对象和日期的'+tabs[axis]+'明细。':'先导入相同平台和层级的投放日报，或选择有记录的日期。',
       c.required?action('template','下载模板','Download'):btn('import','导入投放日报','Upload'))}</section></div>`;
     const list=items.slice(state.page*pageSize,(state.page+1)*pageSize);
     const keys=['cost','impressions','clicks','ctr','conversions','cpa','qualified','projectCost'];

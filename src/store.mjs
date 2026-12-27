@@ -1,3 +1,5 @@
+import { allocationService } from './allocation.mjs';
+import { accountStore } from './accounts.mjs';
 import { analysisStore } from './analysis.mjs';
 import { adjustmentStore,adjustmentFields } from './adjustments.mjs';
 import { feedbackStore } from './feedback.mjs';
@@ -81,6 +83,8 @@ export function openStore(filename=defaultDB, demo=true) {
     db.exec("INSERT INTO meta VALUES('operations-revision','1') ON CONFLICT(k) DO UPDATE SET v=CAST(v AS INTEGER)+1");
     return result;
   });
+  const allocation=allocationService({review,rules,planning});
+  const accounts=accountStore(db,{write:changed,catalog,jobs});
   const analysis=analysisStore(db,{write:changed,records,review,rules,catalog});
   const adjustments=adjustmentStore(db,{write:changed,records,rules,readIdea,knowledge});
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
@@ -209,6 +213,12 @@ export function openStore(filename=defaultDB, demo=true) {
   }
   function detailIdea(space,id){
     const result=idea(space,id);
+    if(result.allocation){
+      try{
+        const trial=allocation.read({...result.query,...result.allocation});
+        result.allocationChanged=trial.allocationSnapshot!==result.allocationSnapshot;
+      }catch(err){if(!(err instanceof BadInput))throw err;result.allocationChanged=true}
+    }
     if(result.goalId){
       const g=planning.list({space,id:result.goalId}).items[0];
       if(g.archived||g.snapshot!==result.goalSnapshot)result.goalChanged=true;
@@ -230,6 +240,8 @@ export function openStore(filename=defaultDB, demo=true) {
     studio.validateExperiment(input,view);
     const report=reports.validate(input,view),slice=analysis.validate(input,view);
     const goal=planning.validate(input,view),strategy=knowledge.validate(input,view);
+    const budget=allocation.validate(input,view);
+    check(!budget||[goal,strategy].every(g=>!g||g.goal===budget.goal),'试算指标与目标或策略不一致');
     check(!goal||!strategy||goal.goal===strategy.goal,'投放目标与策略的考核指标不一致');
     const add=db.prepare('INSERT OR IGNORE INTO ideas(space,ts,hash,payload) VALUES(?,?,?,?)');
     return suggestions.map(s=>{
@@ -242,7 +254,7 @@ export function openStore(filename=defaultDB, demo=true) {
         verify:word(s.verify,800,'验证方法'),days:num(s.days??7,'复盘天数',90),
         baseline:t??view.totals};
       if(input.experimentId!=null)Object.assign(payload,{experimentId:input.experimentId,experimentSnapshot:input.experimentSnapshot});
-      Object.assign(payload,goal,strategy,report,slice);
+      Object.assign(payload,goal,strategy,report,slice,budget);
       if(s.goal!=null)payload.goal=scoringGoal(s.goal,payload.baseline);
       check(payload.days>0,'复盘天数不能为 0');
       const h=digest(payload);
@@ -335,7 +347,7 @@ export function openStore(filename=defaultDB, demo=true) {
   }
   reports.update();
   return {
-    catalog,review,list,jobs,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
+    catalog,review,list,jobs,accounts,allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
     readGrant:()=>db.prepare("SELECT v FROM meta WHERE k='oauth'").get()?.v,

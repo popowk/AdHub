@@ -1,5 +1,5 @@
 import { check, pick, num, ident, platforms, levels, shift, resolveQuery, digest, BadInput } from './domain.mjs';
-import { getReport } from './ocean.mjs';
+import { getReport, getBreakdown, discoverAccounts } from './ocean.mjs';
 
 const bj=now=>new Date(now+8*3600000).toISOString();
 export function jobStore(db){
@@ -86,9 +86,62 @@ export function automation(store,auth,{request=fetch,clock=Date.now}={}){
   const jobs=store.jobs;
   const running=new Set();
   let timer,stopped=false,ticking=false;
+  const active=new Set(),axisLabel={province:'省份',city:'城市',hour:'小时'};
+  const safe=e=>e instanceof BadInput?e.message:'处理失败，请稍后重试';
+  let batching=false;
   async function sync(query){
-    const rows=await getReport(query,await auth.token(query.platform),request);
-    return store.importRows(rows,query.platform==='ad'?'巨量营销 API':'本地推 API');
+    const {platform,account,level,start,end}=query;
+    pick(platform,platforms,'平台');pick(level,levels,'层级');ident(account);
+    const k=[platform,account,level].join('/');
+    check(!active.has(k),'该账户当前层级正在同步');
+    active.add(k);
+    try{
+      const {dimensions}=store.accounts.find(platform,account);
+      const token=await auth.token(platform);
+      const rows=await getReport(query,token,request);
+      const result=store.importRows(rows,platform==='ad'?'巨量营销 API':'本地推 API');
+      const warnings=[],details=[];
+      for(const axis of dimensions){
+        if(platform==='local'&&level==='material'&&axis!=='hour')continue;
+        try{
+          const data=await getBreakdown(query,axis,rows,token,request);
+          details.push({axis,...store.analysis.sync(axis,data)});
+        }catch(e){warnings.push(axisLabel[axis]+' · '+safe(e))}
+      }
+      const message=['日报 '+result.records+' 行',...details.map(d=>axisLabel[d.axis]+' '+d.rows+' 行'),...warnings].join(' / ');
+      const status=warnings.length?'partial':'success';
+      store.accounts.finish(query,status,message,clock());
+      return {...result,details,warnings,status,message};
+    }catch(e){
+      if(typeof start==='string'&&typeof end==='string'&&start.length===10&&end.length===10&&/^\d{1,25}$/.test(account))
+        store.accounts.finish(query,'error',safe(e),clock());
+      throw e;
+    }finally{active.delete(k)}
+  }
+  async function accounts(v){
+    if(['save','edit'].includes(v.op))return store.accounts.save(v);
+    pick(v.op,['discover','sync','schedule'],'操作');
+    check(!batching,'正在处理其他账户，请稍后再试');
+    batching=true;
+    try{
+      if(v.op==='discover'){
+        pick(v.platform,platforms,'平台');
+        return await discoverAccounts(v.platform,await auth.token(v.platform),request);
+      }
+      const targets=store.accounts.targets(v);
+      if(v.op==='schedule'){
+        check(targets.every(t=>auth.canUse(t.platform)),'请先在数据来源完成平台授权');
+        return store.accounts.schedule(targets,v);
+      }
+      const items=[];
+      for(const r of targets){
+        try{
+          const result=await sync({...r,start:v.start,end:v.end});
+          items.push({...r,...result});
+        }catch(e){items.push({...r,status:'error',message:safe(e)})}
+      }
+      return {items};
+    }finally{batching=false}
   }
   async function run(id,manual=true){
     id=num(id,'任务编号');
@@ -98,11 +151,11 @@ export function automation(store,auth,{request=fetch,clock=Date.now}={}){
     running.add(id);
     try{
       const {mode,query}=task;
-      if(mode==='sync')await sync(query);
+      const result=mode==='sync'?await sync(query):null;
       const view=store.review(query);
       check(view.totals.rowCount,'所选复盘期没有投放记录，未创建任务');
       const item=jobs.enqueue(view,clock());
-      const message=`覆盖 ${view.totals.days} 天 · ${view.totals.rowCount} 行 · ${item.completedAt?'已复盘':'等待 AI'} #${item.id}`;
+      const message=`覆盖 ${view.totals.days} 天 · ${view.totals.rowCount} 行 · ${item.completedAt?'已复盘':'等待 AI'} #${item.id}`+(result?.warnings.length?' · 部分明细未更新，详见账户管理':'');
       jobs.finish(id,'success',message,clock());
       return {message,taskId:item.id};
     }catch(e){
@@ -137,5 +190,5 @@ export function automation(store,auth,{request=fetch,clock=Date.now}={}){
     const repeat=()=>{if(!stopped)tick()};
     timer=setInterval(repeat,60000);timer.unref();setImmediate(repeat);
   }
-  return {sync,run,change,start,tick,close(){stopped=true;clearInterval(timer)},busy:()=>ticking||running.size>0};
+  return {sync,accounts,run,change,start,tick,close(){stopped=true;clearInterval(timer)},busy:()=>batching||active.size>0||ticking||running.size>0};
 }

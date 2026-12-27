@@ -152,5 +152,11 @@ export function planningStore(db,{write,records,catalog}){
         target:local?35:100,budget:local?4200:7400,ceiling:local?120:65,tolerance:10});
     }
   }
-  return {list,validate,seed,change:v=>write(()=>save(v))};
+  function activePlans({space,platform,account}){
+    const today=dayNow();
+    return db.prepare(`SELECT * FROM budget_goals WHERE space=? AND archived=0 AND start<=? AND end>=?
+      AND json_extract(spec,'$.level')='plan' AND json_extract(spec,'$.platform')=? AND json_extract(spec,'$.account')=?`)
+      .all(space,today,today,platform,account).map(row=>describe(row,today,false));
+  }
+  return {list,validate,seed,activePlans,change:v=>write(()=>save(v))};
 }

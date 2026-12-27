@@ -46,6 +46,18 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
       ${first?`<span>${e(first.name)} · ${e(first.title)}</span>`:''}${icon('ChevronRight')}</a>
       <a class="link" href="#compare">平台对比 ${icon('ArrowRight')}</a></div>`;
   }
+  const driverMap=new Map(v.insights.drivers.map(d=>[d.alertId,d]));
+  function contributions(r,expand=false){
+    if(!r)return '';
+    const amount=n=>(n>0?'+':n<0?'−':'')+fmt('cost',Math.abs(n));
+    if(!r.parts.length)return `<p class="note">${metrics[r.metric]} · ${e(r.reason)}</p>`;
+    const max=Math.max(.01,...r.parts.map(d=>Math.abs(d.contribution)));
+    return `<details class="ix-driver" ${expand?'open':''}><summary>${metrics[r.metric]} ${amount(r.difference)} · ${r.parts[0].label}贡献 ${amount(r.parts[0].contribution)}</summary>
+      ${r.parts.map(d=>`<div class="ix-part"><span>${d.label}<small>${number(d.previous,0,4)}${d.unit} → ${number(d.current,0,4)}${d.unit}</small></span>
+        <div class="ix-track"><i class="${d.contribution>0?'plus':'minus'}" style="width:${100*Math.abs(d.contribution)/max}%"></i></div>
+        <strong>${amount(d.contribution)}</strong></div>`).join('')}
+      <p class="note">优先${r.parts[0].action}。按对数平均法拆解两期单位成本差额，正值推高成本，负值抵消涨幅。分项只说明数字关系，不能证明因果。</p></details>`;
+  }
   function alertsPage(){
     const pending=state.alertTab!=='done';
     const rows=alerts.filter(a=>!!a.resolvedAt!==pending);
@@ -55,7 +67,7 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
       `<div class="stack"><div class="between wrap">${seg('ix-alerts',{open:'待处理 '+open,done:'已处理 '+(alerts.length-open)},state.alertTab)}${tools()}</div>
       <div class="panel">${visible.map(a=>`<article class="ix-alert">
         <div class="flex wrap">${badge(a.resolvedAt?'good':a.priority,a.title)}${platform(a.platform)}${detailBtn(a.target,a.name)}<small>${e(a.account)} · ${e(a.objectId)}</small></div>
-        <div class="between wrap"><div class="ix-copy"><b>${e(a.evidence)}</b><p>${e(a.action)}</p>${a.resolvedAt?`<small>处理时间 ${dateTime(a.resolvedAt)}</small>`:''}</div>
+        <div class="between wrap"><div class="ix-copy"><b>${e(a.evidence)}</b><p>${e(a.action)}</p>${contributions(driverMap.get(a.id))}${a.resolvedAt?`<small>处理时间 ${dateTime(a.resolvedAt)}</small>`:''}</div>
           ${btn('ix-resolve',a.resolvedAt?'重新打开':'标为已处理',a.resolvedAt?'History':'Check','btn',id(a.id))}</div></article>`).join('')||
         empty('CircleCheck',pending?'当前范围没有待处理预警':'尚无已处理预警',v.totals.rowCount?'仅在满足样本和覆盖条件时提示。':'当前范围没有投放数据，请切换日期或导入报表。')}
         ${rows.length>pageSize?count(rows.length,page,'ix-page'):''}</div>
@@ -88,8 +100,9 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
   }
   function detail(o){
     const m=byKey.get(o.key);
-    if(!m)return '';
-    return `<section class="ix-diagnosis stack"><div class="between wrap"><h2>素材诊断</h2>${badge(cls(m.kind),m.title)}</div>
+    const drivers=v.insights.drivers.filter(d=>d.target===o.key).map(r=>contributions(r,true)).join('');
+    if(!m)return drivers;
+    return drivers+`<section class="ix-diagnosis stack"><div class="between wrap"><h2>素材诊断</h2>${badge(cls(m.kind),m.title)}</div>
       <div class="ix-copy"><b>${e(m.evidence)}</b><p>${e(m.action)}</p></div>
       <div class="between wrap"><span class="note">${e(m.tags.scene||'场景未标注')} · ${e(m.tags.opening||'开场未标注')}</span>${btn('ix-edit','编辑标签',null,'link',value(o.key))}</div></section>`;
   }
