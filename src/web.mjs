@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { openStore, spaceOf } from './store.mjs';
 import { BadInput, check, version, dayNow } from './domain.mjs';
 import { failure, rpc, protocolOf, supported, modern } from './protocol.mjs';
+import { webPassword } from './password.mjs';
 import { createAuth } from './auth.mjs';
 import { automation } from './automation.mjs';
 
@@ -30,17 +31,24 @@ export function createWeb(shared,updates){
   ]));
   const same=(a,b)=>Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
   const keyOf=req=>req.headers.cookie?.match(/(?:^|; *)adhub=([a-f0-9]{64})(?:;|$)/)?.[1];
-  function loginOK(req){return !password || (sessions.get(keyOf(req))??0)>Date.now()}
+  function loginOK(req){return !credentials.enabled || (sessions.get(keyOf(req))??0)>Date.now()}
   function cookie(t,age){
     return 'adhub='+t+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(origin.startsWith('https:')?'; Secure':'');
   }
   const store=openStore(dbPath);
-  let auth,jobs;
+  let auth,jobs,credentials,checkingPassword=false;
+  function updateStatus(){
+    const status=updates.status();
+    // Old versions only understand the initial .env password.
+    const blocked=credentials.changed&&status.previous&&/^0\.([0-4]\.\d+|5\.[01])$/.test(status.previous);
+    return blocked?{...status,rollbackBlocked:true}:status;
+  }
   function connect(){
     auth=createAuth(store,{address,states});
     jobs=automation(store,auth);
   }
   try{
+    credentials=webPassword(store,password,token);
     connect();
     store.review({space:'demo'});
     check(rpc(store,{jsonrpc:'2.0',id:1,method:'tools/list'}).result.tools.length>=5,'MCP 自检失败');
@@ -123,8 +131,8 @@ export function createWeb(shared,updates){
         if(path==='/api/idea')return ok(store.idea(space,q.id));
         if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),demo:store.catalog('demo'),
           runtime:{node:process.versions.node,port,local},
-          hasPassword:!!password,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
-          oauth:auth.status(),updates:updates.status(),
+          hasPassword:credentials.enabled,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
+          oauth:auth.status(),updates:updateStatus(),
           localSetup:local?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB||env.ADHUB_DATA_DIR?dbPath:null}:null});
         if(path==='/api/accounts')return ok(store.accounts.list());
         if(path==='/api/allocation')return ok(store.allocate(q));
@@ -138,9 +146,13 @@ export function createWeb(shared,updates){
       }
       if(!post)return send(404,{error:'地址不存在'});
       if(req.headers['content-type']?.split(';')[0].trim()!=='application/json')return send(415,{error:'请提交 JSON'});
+      const changing=path==='/api/password';
+      if(changing&&(!credentials.enabled||!site||!allowed.includes(site)))
+        return send(403,{error:'请从已登录的工作台修改密码'});
       const chunks=[];let bytes=0;
       for await(const buf of req){
         bytes+=buf.length;
+        if(changing&&bytes>16384)return send(413,{error:'密码请求过大'});
         if(bytes>(['/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:'请求过大，请分批导入'});
         chunks.push(buf);
       }
@@ -157,14 +169,28 @@ export function createWeb(shared,updates){
         return out===null?send(202):send(out.error?.code===-32600?400:200,out);
       }
       check(body&&typeof body==='object'&&!Array.isArray(body),'需要 JSON 对象');
-      if(path==='/api/login'){
+      // A password change may have revoked this session while the body streamed.
+      if(path!=='/api/login'&&!loginOK(req))return send(401,{error:'请重新登录'});
+      if(path==='/api/login'||changing){
         if(onboarding&&(!bindOrigin||!site||!allowed.includes(site)))return send(403,{error:'请从本机或 HTTPS 域名首次登录'});
         const addr=req.socket.remoteAddress,ts=Date.now();
         const hits=(attempts.get(addr)||[]).filter(t=>t>ts-60000);
         if(hits.length>=10)return send(429,{error:'尝试过于频繁，请稍候'});
-        if(typeof body.password!=='string'||!password||!same(body.password,password)){
-          attempts.set(addr,[...hits,ts]);return send(401,{error:'密码错误'});
-        }
+        if(checkingPassword)return send(429,{error:'正在验证密码，请稍后再试'});
+        checkingPassword=true;
+        try{
+          if(!await credentials.matches(changing?body.currentPassword:body.password)){
+            attempts.set(addr,[...hits,ts]);
+            return send(changing?400:401,{error:changing?'当前密码不正确':'密码错误'});
+          }
+          if(changing){
+            await credentials.change(body,()=>loginOK(req));
+            sessions.clear();attempts.clear();states.clear();
+            res.setHeader('Set-Cookie',cookie('',0));
+            return ok({ok:true});
+          }
+          credentials.loggedIn();
+        }finally{checkingPassword=false}
         if(onboarding){
           bindOrigin(site);
           bindOrigin=null;
@@ -208,6 +234,8 @@ export function createWeb(shared,updates){
       if(path==='/api/jobs')return ok(body.op==='run'?await jobs.run(body.id):jobs.change(body));
       if(path==='/api/updates'){
         check(allowed.includes(req.headers.origin)&&new URL(req.headers.origin).host===req.headers.host,'请从工作台的配置地址发起更新');
+        if(body.op==='rollback'&&updateStatus().rollbackBlocked)
+          return send(409,{error:'上一版本不支持网页改密，回退会使初始密码重新生效，已阻止此次操作'});
         try{return ok(await updates.action(body.op,body.expected))}
         catch(e){return send(400,{error:e.message})}
       }
@@ -219,5 +247,5 @@ export function createWeb(shared,updates){
       send(500,{error:'服务暂不可用，请检查数据库或服务配置'});
     }
   }
-  return {version,handle,start(){if(!bindOrigin)jobs.start()},busy:()=>jobs.busy()||auth.busy(),close(){jobs.close();store.close()}};
+  return {version,handle,start(){if(!bindOrigin)jobs.start()},busy:()=>checkingPassword||jobs.busy()||auth.busy(),close(){jobs.close();store.close()}};
 }

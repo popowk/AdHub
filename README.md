@@ -17,7 +17,7 @@ curl -fsSL https://raw.githubusercontent.com/popowk/AdHub/main/install.sh | bash
 支持使用 systemd 的 Linux ARM64 和 x64。脚本从 [GitHub Releases](https://github.com/popowk/AdHub/releases/latest) 下载正式运行包并校验 SHA-256。优先复用宝塔或系统的 Node.js 26，找不到时从 nodejs.org 下载对应架构的 26.x，校验后放在项目内的 `.node`。不会更改系统 Node 版本。服务使用 `www` 或 `www-data` 运行，开机自动启动。已有项目或同名服务时会停止安装。
 
 1. 在宝塔中把该域名反向代理到 `http://127.0.0.1:8787`，启用 HTTPS，保留原始 `Host` 和 `Authorization`。脚本不会改动网站配置。**不要再添加 Node 项目。**
-2. 打开宝塔文件管理器，显示隐藏文件，从 `/www/wwwroot/AdHub/.env` 取 `ADHUB_PASSWORD` 登录。远程 MCP 令牌为 `ADHUB_MCP_TOKEN`，两者请分别保管。
+2. 打开宝塔文件管理器，显示隐藏文件，从 `/www/wwwroot/AdHub/.env` 取 `ADHUB_PASSWORD` 首次登录。远程 MCP 令牌为 `ADHUB_MCP_TOKEN`，两者请分别保管。
 3. 用 `systemctl status adhub` 查看服务，修改配置后执行 `systemctl restart adhub`。排查启动问题可用 `journalctl -u adhub -n 50`。后续兼容版本可从工作台更新。
 
 ## 宝塔 Node 项目
@@ -74,6 +74,14 @@ npm start
 打开 [本机工作台](http://127.0.0.1:8787)。默认仅监听本机，适合单人使用。共享电脑请设置 `ADHUB_PASSWORD`。默认数据库在项目下的 `data/adhub.sqlite`。Web 服务与本机 MCP 必须指向同一个数据库。
 
 首次打开会看到演示空间。使用左上角的选择器切换至正式空间。导入与平台同步始终写入正式空间。演示建议为模拟内容，正式空间中所有建议来自实际 MCP 调用。
+
+## 修改登录密码
+
+登录后点击左侧栏底部的 **修改密码**。手机上先打开左上角菜单。填写当前密码，输入两次新密码，点击 **保存新密码**。密码需为 12 至 256 个字符，不能与当前密码、初始密码或 MCP 令牌相同。保存后所有设备的网页登录均失效，请用新密码重新登录。更改对正式空间和演示空间都生效，无需重启。MCP 令牌和已完成的巨量授权保持不变。
+
+新密码的加盐哈希保存在工作台数据库中。网页不会修改 `.env`，其中的 `ADHUB_PASSWORD` 不再是当前密码。迁移时请一并保留原配置和数据库。忘记密码时，管理员可在原配置中将 `ADHUB_PASSWORD` 换成一个全新的随机密码，重启服务后用这个新值登录。宝塔中如另外设置过同名环境变量，请修改实际生效的值。
+
+**版本兼容**　0.5.1 可以通过「系统更新」直接升级。网页改密后不可从页面回退到 0.5.1 及更早版本，这些旧版只识别初始密码。手工恢复旧程序或自动恢复到旧启动包时也要注意这一区别，请妥善保管初始密码。
 
 ## 热更新
 
@@ -408,7 +416,7 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 | --- | --- |
 | ADHUB_HOST / ADHUB_PORT | 默认监听 127.0.0.1。端口依次取 ADHUB_PORT、PORT、8787 |
 | ADHUB_ORIGIN | 反向代理外部访问源，包含协议与非默认端口，不包含路径。代理需保留客户端 Host |
-| ADHUB_PASSWORD | Lite 自动生成网页登录密码。自定义时至少 12 位。外部访问需要配置访问源 |
+| ADHUB_PASSWORD | Lite 自动生成的初始密码。更改此配置并重启可重置网页密码。自定义时至少 12 位 |
 | ADHUB_MCP_TOKEN | Lite 和宝塔初始化工具自动生成。未设置令牌时停用远程 MCP |
 | ADHUB_DATA_DIR | 持久化目录，默认项目下的 data。数据库默认为此目录中的 adhub.sqlite，更新保存在 updates 子目录 |
 | ADHUB_DB | 可单独指定数据库路径，原片保存在数据库同级的 media 目录。相对路径从项目根目录解析 |

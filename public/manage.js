@@ -34,7 +34,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
         ${latest?`<div class="between wrap setting-line"><span>最新稳定版</span><a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub/releases/tag/v${latest.version}">v${latest.version} · SHA-256 ${latest.sha.slice(0,10)} ${icon('ArrowUpRight')}</a></div>`:''}
         <div class="between wrap setting-line"><span>运行环境</span><span class="muted">Node.js ${e(info.runtime.node)} · 端口 ${info.runtime.port} · ${info.runtime.local?'本机访问':'外部访问'}</span></div>
         <div class="between wrap setting-line"><span>基础版本</span><span class="muted">v${e(u.base)}</span></div>
-        <div class="between wrap setting-line"><span>上一版本</span>${u.previous&&!u.disabled?btn('manage-rollback','切换至 v'+u.previous,'History'):'<span class="muted">暂无可切换版本</span>'}</div>
+        <div class="between wrap setting-line"><span>上一版本</span>${u.rollbackBlocked?'<span class="muted">旧版不支持网页改密，已停用回退</span>':u.previous&&!u.disabled?btn('manage-rollback','切换至 v'+u.previous,'History'):'<span class="muted">暂无可切换版本</span>'}</div>
       </section>
       <section class="panel pad stack"><h2 class="flex">${icon('ShieldCheck')}更新与恢复</h2>
         <p>只从 <a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub">popowk/AdHub</a> 的正式发布页获取热更新包。先核对 SHA-256 和启动器兼容性，试运行通过后再切换。</p>

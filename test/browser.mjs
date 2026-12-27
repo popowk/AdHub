@@ -57,6 +57,13 @@ try{
   await heading('投放总览');
   await page.waitForSelector('#trend svg path[stroke-width]');
   await width();
+  // Desktop cancellation must clear the DOM, including a partially typed password.
+  const passwordButton=page.getByRole('button',{name:'修改密码',exact:true});
+  await passwordButton.click();
+  await page.locator('#password-form input[name=currentPassword]').fill('discard me');
+  await page.keyboard.press('Escape');
+  await page.locator('#password-form').waitFor({state:'detached'});
+  await page.locator('.side').evaluate(x=>x.scrollTop=0);
   await page.screenshot({path:'desktop.png',fullPage:true});
   assert(await page.isVisible('.kpi[data-value=ctr]'));
   assert.equal(await page.locator('#chart-key option[value=projectCost]').count(),0);
@@ -274,6 +281,39 @@ try{
   await checkAccounts({page,click,byAction,heading,width,tool});
   await click('[data-act=theme]');
   await page.setViewportSize({width:360,height:780});await width();
+  // Run this after a hot install and rollback to verify the packaged browser code.
+  await page.locator('.top [data-act=menu]').click();
+  await passwordButton.click();
+  const form=page.locator('#password-form'),nextPassword='AdHub # '+randomBytes(18).toString('hex');
+  const oldField=form.locator('[name=currentPassword]'),newField=form.locator('[name=newPassword]');
+  const confirm=form.locator('[name=confirmPassword]'),save=form.locator('[type=submit]');
+  assert(await page.locator('.password-dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await oldField.fill('wrong');
+  await newField.fill('short');await confirm.fill('short');await save.click();
+  await form.getByRole('alert').filter({hasText:'12 至 256'}).waitFor();
+  await newField.fill(nextPassword);await save.click();
+  await form.getByRole('alert').filter({hasText:'两次输入'}).waitFor();
+  await confirm.fill(nextPassword);await form.locator('#show-new-password').check();
+  assert.equal(await newField.getAttribute('type'),'text');
+  assert.equal(await oldField.getAttribute('type'),'password');
+  await form.locator('#show-new-password').uncheck();
+  await save.click();
+  await form.getByRole('alert').filter({hasText:'当前密码不正确'}).waitFor();
+  await oldField.fill(password);
+  await save.click();
+  await page.getByText('密码已修改，请用新密码重新登录。').waitFor();
+  await form.waitFor({state:'detached'});
+  assert(!page.url().includes(encodeURIComponent(nextPassword)));
+  assert(!await page.evaluate(value=>[localStorage,sessionStorage].some(s=>JSON.stringify(s).includes(value)),nextPassword));
+  await page.fill('#login input[name=password]',password);
+  await page.click('#login button');
+  await page.locator('#login .error').filter({hasText:'密码错误'}).waitFor();
+  await page.fill('#login input[name=password]',nextPassword);
+  await page.click('#login button');
+  await page.waitForSelector('main h1');await width();
+  assert.equal((await current()).hasPassword,true);
+  assert((await tool('list_suggestions',{})).items);
+  console.log('Passed: desktop cancellation, 360px change password, revoke, re-login, unchanged MCP access');
   assert.deepEqual(errors,[]);
   console.log('Passed: login, isolation, responsive navigation, CSV import, XLSX feedback, HTTP MCP, review decisions, setup, theme');
 }finally{

@@ -40,10 +40,13 @@ async function api(path,body) {
   }
   return data;
 }
-function login(setup=false){
+function login(setup=false,changed=false){
+  ++seq;
+  document.documentElement.classList.remove('menu');
   modal.close();info=null;
   app.innerHTML=`<div class="login"><form class="panel" id="login"><div class="brand"><img src="/mark.svg" alt="">AdHub</div><h2>登录投放工作台</h2>
   ${setup?'<p class="note">首次登录请使用项目目录 .env 中的 ADHUB_PASSWORD。登录成功后，工作台将绑定当前访问地址。</p>':''}
+  ${changed?'<p class="note" role="status">密码已修改，请用新密码重新登录。</p>':''}
   <input name="username" value="AdHub" autocomplete="username" hidden>
   <input type="password" placeholder="访问密码" aria-label="访问密码" required autocomplete="current-password" name="password"><div role="alert" class="error"></div><button class="btn primary">登录</button></form></div>`;
   $('#login').onsubmit=async ev=>{
@@ -119,7 +122,11 @@ function sidebar(){
     <div class="navlabel">连接与数据</div>${nav.slice(13).map(link).join('')}
     <div class="grow"></div>
     ${btn('theme',theme()==='dark'?'浅色模式':'深色模式',theme()==='dark'?'Sun':'Moon','sidebtn ghost')}
-    <div class="sidefoot"><div class="account"><div class="avatar">AH</div><div class="grow"><b>AdHub</b><div class="note">${info.hasPassword?'已登录':'本机工作台'}</div></div>${info.hasPassword?ghost('logout','退出登录','LogOut'):''}</div></div></aside>`;
+    <div class="sidefoot"><div class="account">${info.hasPassword?`
+      <button type="button" class="account-password grow" aria-label="修改密码" data-act="password" aria-haspopup="dialog">
+        <span class="avatar">AH</span><span class="account-label"><b>AdHub</b><span class="link">修改密码</span></span>
+      </button>${ghost('logout','退出登录','LogOut')}`:
+      '<div class="avatar">AH</div><div><b>AdHub</b><div class="note">本机工作台</div></div>'}</div></div></aside>`;
 }
 function topbar(){
   return `<header class="top"><div class="flex top-left">${ghost('menu','切换侧栏','PanelLeft')}<span class="divider"></span><span class="groupname">${['mcp','data','accounts','jobs','updates','quality'].includes(state.route)?'连接与数据':'工作台'}</span>${icon('ChevronRight')}<span class="current">${names[state.route]}</span></div>
@@ -251,6 +258,56 @@ function dialog(title,body,css=''){
   modal.scrollTop=0;
 }
 function field(label,inner){return `<label class="field">${label}${inner}</label>`}
+function passwordDialog(){
+  document.documentElement.classList.remove('menu');
+  dialog('修改密码',`<form id="password-form" method="post">
+    <input name="username" value="AdHub" autocomplete="username" hidden>
+    ${field('当前密码','<input type="password" name="currentPassword" required autocomplete="current-password">')}
+    ${field('新密码','<input type="password" name="newPassword" required maxlength="512" placeholder="12 至 256 个字符" autocomplete="new-password">')}
+    ${field('确认新密码','<input type="password" name="confirmPassword" required maxlength="512" autocomplete="new-password">')}
+    <label class="password-show"><input type="checkbox" id="show-new-password">显示新密码</label>
+    <p class="note">修改后所有设备都需重新登录。MCP 令牌和巨量授权不变。</p>
+    <div class="d-actions">${btn('close','取消')}<button class="btn primary" type="submit">保存新密码</button></div>
+  </form>`,'password-dialog');
+  const form=$('#password-form'),{currentPassword,newPassword,confirmPassword}=form.elements;
+  const save=form.querySelector('[type=submit]'),alert=modal.querySelector('.error');
+  save.parentNode.before(alert);
+  currentPassword.focus();
+  $('#show-new-password').onchange=ev=>{
+    newPassword.type=confirmPassword.type=ev.target.checked?'text':'password';
+  };
+  const preventClose=ev=>{if(save.disabled)ev.preventDefault()};
+  modal.addEventListener('cancel',preventClose);
+  modal.addEventListener('close',()=>{
+    form.reset();form.remove();
+    modal.removeEventListener('cancel',preventClose);
+  },{once:true});
+  function warn(message,input){
+    alert.textContent=message;alert.hidden=false;
+    if(input){input.focus();input.select()}
+  }
+  form.oninput=()=>alert.hidden=true;
+  form.onsubmit=async ev=>{
+    ev.preventDefault();
+    if(save.disabled)return;
+    const next=newPassword.value,length=[...next].length;
+    if(!next.trim()||length<12||length>256)return warn('新密码需为 12 至 256 个字符，不能全为空格',newPassword);
+    if(next===currentPassword.value)return warn('新密码不能与当前密码相同',newPassword);
+    if(next!==confirmPassword.value)return warn('两次输入的新密码不一致',confirmPassword);
+    alert.hidden=true;
+    const controls=modal.querySelectorAll('button,input');
+    controls.forEach(el=>el.disabled=true);
+    save.textContent='保存中…';
+    try{
+      await api('password',{currentPassword:currentPassword.value,newPassword:next,confirmPassword:confirmPassword.value});
+      login(false,true);
+    }catch(err){
+      controls.forEach(el=>el.disabled=false);
+      save.textContent='保存新密码';
+      if(modal.open&&form.isConnected)warn(err.message,err.message.includes('当前密码')?currentPassword:null);
+    }
+  };
+}
 function selectField(title,id,data,val){return field(title,`<select id="${id}">${options(data,val)}</select>`)}
 function dateFields(start,end){
   return `<div class="formrow">${field('开始日期',`<input id="from" type="date" value="${start}">`)}${field('结束日期',`<input id="to" type="date" value="${end}">`)}</div>`;
@@ -460,6 +517,7 @@ async function click(ev){
     case 'menu':document.documentElement.classList.toggle(innerWidth<=900?'menu':'collapsed');break;
     case 'theme':localStorage.adhubTheme=document.documentElement.dataset.theme=theme()==='dark'?'light':'dark';render();break;
     case 'refresh':await refresh(true);toast('已刷新');break;
+    case 'password':passwordDialog();break;
     case 'logout':await api('logout',{});login();break;
     case 'close':modal.close();break;
     case 'range':openRange();break;
