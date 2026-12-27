@@ -16,6 +16,20 @@ function within(db,fn) {
   catch(e){db.exec('ROLLBACK');throw e}
 }
 
+// Share the observation window between the UI and MCP. Start on the Beijing
+// calendar day following the operator's confirmation.
+function readIdea({payload,history,...meta}){
+  const idea={...meta,...JSON.parse(payload),history:JSON.parse(history)};
+  if(idea.status==='applied'){
+    idea.appliedAt=idea.history.at(-1).ts;
+    const day=new Date(Date.parse(idea.appliedAt)+8*3600000).toISOString().slice(0,10);
+    const q={...idea.query,start:shift(day,1),end:shift(day,idea.days)};
+    if(idea.target)[q.platform,q.account,q.objectId]=idea.target.split('/');
+    idea.observationQuery=q;
+  }
+  return idea;
+}
+
 export function openStore(filename=defaultDB, demo=true) {
   if(filename!==':memory:')mkdirSync(dirname(filename),{recursive:true,mode:0o700});
   const db=new DatabaseSync(filename);
@@ -116,7 +130,7 @@ export function openStore(filename=defaultDB, demo=true) {
     const filter=' FROM ideas WHERE space=?'+(status?' AND status=?':'');
     const data=db.prepare('SELECT id,ts,status,payload,history'+filter+' ORDER BY id DESC LIMIT ? OFFSET ?')
       .all(...args,num(limit,'数量',200),num(offset,'偏移',1e7));
-    return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items:data.map(({payload,history,...r})=>({...r,...JSON.parse(payload),history:JSON.parse(history)}))};
+    return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items:data.map(readIdea)};
   }
   function decide({id,space,status,note,expected}) {
     const row=db.prepare('SELECT status,history FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));

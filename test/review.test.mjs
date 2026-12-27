@@ -25,6 +25,8 @@ test('platforms and levels stay distinct; ratios use totals and dates are inclus
   assert.equal(x.objects.length,2);
   assert.equal(x.previous.cost,123.45);
   assert.equal(x.daily[0].ad.cost,76.55);
+  assert.equal(x.byPlatform.ad.totals.cost,76.55);
+  assert.equal(x.byPlatform.local.previous.cost,123.45);
   assert.equal(db.review({level:'material'}).totals.cost,1000);
   assert.equal(db.review({platform:'ad'}).totals.qualified,2);
   assert.throws(()=>db.review({account:'10001'}));
@@ -122,4 +124,27 @@ test('official report adapters page through both shapes without rounding int64 I
   assert.equal(ad[0].objectId,'9007199254740993');
   await assert.rejects(()=>getReport(p,'test',async()=>Response.json({code:40001})),/40001/);
   await assert.rejects(()=>getReport(p,'test',async()=>Response.json({code:0,data:{promotion_list:[]}})),/没有数据/);
+});
+
+test('applied suggestions expose scoped follow-up dates and metrics, revocation clears the window',()=>{
+  const db=store();
+  db.importRows([record(crm),record({platform:'ad',cost:70})]);
+  const {query,snapshot}=call(db,'get_review').structuredContent;
+  const suggestion={title:'复查项目成本',priority:'medium',target:'local/10001/9007199254740993',
+    evidence:'有待核实留资',action:'补回访',verify:'三天后回看',days:3};
+  const {id}=db.submit({source:'client',query,snapshot,suggestions:[suggestion]})[0];
+  const decide=(expected,status)=>db.decide({id,space:'live',expected,status,note:'private internal note'});
+  decide('new','accepted');decide('accepted','applied');
+  const read=()=>call(db,'list_suggestions').structuredContent.items[0];
+  const item=read(),day=new Date(Date.parse(item.appliedAt)+8*3600000);
+  assert(!JSON.stringify(item).includes('private internal note'));
+  assert.equal(item.baseline.cost,123.45);
+  const when=i=>new Date(day.getTime()+i*86400000).toISOString().slice(0,10);
+  assert.deepEqual(item.observationQuery,{space:'live',level:'plan',start:when(1),end:when(3),
+    account:'10001',platform:'local',objectId:'9007199254740993'});
+  db.importRows([record({day:when(1),cost:50}),record({day:when(1),platform:'ad',cost:101})]);
+  assert.equal(call(db,'get_review',item.observationQuery).structuredContent.totals.cost,50);
+  decide('applied','accepted');
+  assert.equal(read().observationQuery,undefined);
+  db.close();
 });

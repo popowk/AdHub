@@ -24,14 +24,14 @@ export const tools=[
   tool('get_review','查询同口径总览、前一等长周期、按消耗降序的对象及趋势。默认最近有数据的 7 日。定位对象需平台和账户。',obj({
     ...queryProps,...paging,includeDaily:{type:'boolean',description:'默认提供不超过 31 日的趋势。超过时可显式打开'}
   })),
-  tool('list_suggestions','查询历史 AI 建议及人工处理状态，避免重复建议。',obj({space,status:choice(statuses,'处理状态'),...paging})),
+  tool('list_suggestions','查询历史建议及人工处理状态。已执行建议附基准指标 baseline 和执行后观察期 observationQuery，可直接传给 get_review。',obj({space,status:choice(statuses,'处理状态'),...paging})),
   tool('submit_suggestions','将结构化建议写入待处理列表。不会执行调投。相同请求自动去重，数据变化后需重新读取。',obj({
     source:str('提交建议的 AI 或客户端名称，如 Codex',48),
     query:obj(queryProps,['space','level','platform','start','end']),snapshot:str('get_review 返回的原始快照标识',64),
     suggestions:{type:'array',items:suggestion,minItems:1,maxItems:10}
   },['source','query','snapshot','suggestions']),false)
 ];
-const guide='北京时间，金额为元，ctr/cvr/qualifiedRate 是百分数，cpa 为平台每次转化成本，projectCost 为每个 CRM 有效项目成本。平台转化与 CRM 留资定义不同。无行不是零消耗，缺失回访不算无效，provisional 表示回访未齐或待核实。不同层级不可相加。对比前检查 days、数据覆盖及回访时长。';
+const guide='北京时间，金额为元，ctr/cvr/qualifiedRate 是百分数，cpa 为平台每次转化成本，projectCost 为每个 CRM 有效项目成本。平台转化与 CRM 留资定义不同。无行不是零消耗，缺失回访不算无效，provisional 表示回访未齐或待核实。byPlatform 的 local 是本地推，ad 是巨量营销。不同层级不可相加。对比前检查 days、数据覆盖及回访时长。';
 const shape=(x)=>x!==null && typeof x==='object' && !Array.isArray(x);
 function validate(schema,v) {
   if(schema.type==='object'){
@@ -68,7 +68,13 @@ function invoke(store,name,a,transport){
       }
       case 'list_suggestions':{
         const {total,items}=store.list(space,a.status,limit,offset);
-        return {space,total,items:items.map(({baseline,history,...v})=>v)};
+        return {space,total,items:items.map(({baseline,history,...v})=>{
+          if(v.status==='applied'){
+            const {cost,conversions,qualified,pending,projectCost,days,provisional,crmComplete}=baseline;
+            v.baseline={cost,conversions,qualified,pending,projectCost,days,provisional,crmComplete};
+          }
+          return v;
+        })};
       }
       case 'submit_suggestions':return {space,receipts:store.submit(a),message:'已记录建议，不会修改广告账户'};
     }

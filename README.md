@@ -4,6 +4,8 @@
 
 AdHub 不内置模型，不需要模型密钥，不提供调价、建计划或启停广告的工具。
 
+![AdHub 投放总览，图中均为演示数据](docs/overview.jpg)
+
 ## 本机启动
 
 需要 Node.js 24 或 26。运行时没有第三方 npm 依赖，也没有前端构建步骤。
@@ -71,8 +73,8 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 | 工具 | 作用 |
 | --- | --- |
 | `get_catalog` | 列出空间内各平台、账户、层级的日期范围和报表覆盖 |
-| `get_review` | 查询当前及上一等长周期、按消耗排序的对象、按日趋势和快照。默认 20 条对象，最多 100 条，使用 offset 翻页 |
-| `list_suggestions` | 查看建议和处理状态，可选 new、accepted、dismissed、applied |
+| `get_review` | 查询当前及上一等长周期、分平台汇总 `byPlatform`、按消耗排序的对象、按日趋势和快照。默认 20 条对象，最多 100 条，使用 offset 翻页 |
+| `list_suggestions` | 查看建议和处理状态，可选 new、accepted、dismissed、applied。已执行建议会附带基准值和可直接传入 `get_review` 的 `observationQuery` |
 | `submit_suggestions` | 仅新增建议，单次 1–10 条。快照变化会拒绝提交，原样重试按内容去重 |
 
 可复制给外部 AI 的试用指令

@@ -103,6 +103,9 @@ export function summarize(query, data) {
     const {name,platform,account,objectId}=rows.at(-1);
     return {key,name,platform,account,objectId,...aggregate(rows),previous:aggregate(byPrev.get(key)||[])};
   }).sort((a,b)=>b.cost-a.cost||a.key.localeCompare(b.key));
-  return {query,snapshot:digest([query,data]),totals:aggregate(now),previous:aggregate(before),
+  const byPlatform=Object.fromEntries(platforms.filter(p=>data.some(r=>r.platform===p)).map(p=>[p,{
+    totals:aggregate(now.filter(r=>r.platform===p)),previous:aggregate(before.filter(r=>r.platform===p))
+  }]));
+  return {query,snapshot:digest([query,data]),byPlatform,totals:aggregate(now),previous:aggregate(before),
     prevStart,prevEnd,daily,objects};
 }
