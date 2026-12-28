@@ -1,6 +1,7 @@
 import { creativeReviewService } from './creative-review.mjs';
 import { cpaService } from './cpa.mjs';
 import { salesReview } from './sales.mjs';
+import { desktopStore } from './desktop.mjs';
 import { dailyImportStore } from './daily-import.mjs';
 import { comparisonStatus,pendingIdeas } from './overview.mjs';
 import { evidenceService } from './evidence.mjs';
@@ -380,6 +381,7 @@ export function openStore(filename=defaultDB, demo=true) {
     catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
+    desktop:desktopStore(db,{write:changed,ingest:(rows,source)=>ingest(rows,source,'live',false)}),
     readWebPassword:()=>db.prepare("SELECT v FROM meta WHERE k='web-password'").get()?.v,
     replaceWebPassword:(expected,value)=>{
       if(expected===undefined)return db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES('web-password',?)").run(value).changes===1;

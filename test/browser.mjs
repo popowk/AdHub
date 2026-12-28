@@ -102,6 +102,7 @@ try{
   assert.equal(await page.inputValue('#input-platform'),'ad');
   await byAction('close').click();
   await width();
+  assert.equal(await page.getByRole('link',{name:'打开本地推'}).getAttribute('href'),'https://business.oceanengine.com/login?appKey=10168');
   await byAction('manage-ocean-desktop').click();
   assert.equal(await page.locator('dialog a[href$=".zip"]').count(),2);
   assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
@@ -132,6 +133,12 @@ try{
   assert.equal(await desktopPage.inputValue('#input-platform'),'ad');
   assert.equal(await desktopPage.inputValue('#input-account'),'');
   assert.equal(await desktopPage.locator('#file-name').textContent(),'daily.csv');
+  await desktopPage.getByText('粘贴表格',{exact:true}).click();
+  await desktopPage.fill('#paste-daily',Buffer.from(desktopData,'base64').toString().replaceAll(',','\t'));
+  await desktopPage.click('#load-paste');
+  await desktopPage.locator('#preview').filter({hasText:'已读取 1 行'}).waitFor();
+  await desktopPage.fill('#paste-daily','');
+  assert(await desktopPage.isDisabled('#commit'));
   await desktopPage.close();
   assert.equal(await page.evaluate(async()=>(await (await fetch('/api/info')).json()).live.length),0);
   console.log('Passed: mobile connection, masked official config, disconnection and desktop preview without writing');

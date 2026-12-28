@@ -18,9 +18,17 @@ button:disabled{opacity:.6}
 .grid button{text-align:left;padding:15px;font-size:16px}
 .grid small{display:block;margin-top:5px;font-size:12px}
 span{float:right;color:#6269d9}
+.fallback{display:block;margin:-12px 0 14px;padding:0;border:0;box-shadow:none;background:none;color:#525abd;font-size:13px}
+.fallback:hover{text-decoration:underline}
 section{padding-top:19px;border-top:1px solid #e7e8ec}
 section p{margin:9px 0 16px}
 .actions{display:flex;gap:10px}
 .primary{background:#565dcc;border-color:#565dcc;color:white}
 #status{min-height:20px;margin:8px 0;color:#b72b40}
 footer{font-size:12px;border-top:1px solid #e7e8ec}
+.address,.auto{margin-top:13px}
+.auto{background:#f0f1fd;border:1px solid #dfe1fb;border-radius:10px;padding:14px}
+.auto p{margin-bottom:0}
+.job{border-top:1px solid #d7d9ee;padding-top:10px;margin-top:12px;overflow-wrap:anywhere}
+.job button{margin:7px 6px 0 0;padding:4px 10px;font-size:12px}
+.job small{display:block}

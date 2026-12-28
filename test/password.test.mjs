@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -43,6 +43,27 @@ function setup(t,{local=false}={}){
     call('/api/password',cookie,{currentPassword,newPassword,confirmPassword:newPassword,...fields},headers);
   return {initial,token,login,change,call,boot,dbPath,states,sessions,setPrevious:v=>previous=v,rollbacks:()=>rollbacks};
 }
+
+test('desktop upload token survives a restart but cannot access other routes or another account',async t=>{
+  const {login,call,initial,boot}=setup(t);
+  const {cookie}=await login(initial);
+  const key=randomBytes(32).toString('hex'),auth={authorization:'Bearer '+key,origin:undefined};
+  const body={op:'pair',account:'8888877777',fingerprint:createHash('sha256').update(key).digest('hex')};
+  const link='/api/desktop/link',daily='/api/desktop/daily';
+  assert.equal((await call(link,'',body)).status,401);
+  assert.equal((await call(link,cookie,body,{origin:undefined})).status,400);
+  assert.equal((await call(link,cookie,body)).status,200);
+  boot();
+  assert.equal((await call('/api/info','',undefined,auth)).status,401);
+  assert.equal((await call('/api/import','',{},auth)).status,401);
+  assert.equal((await call(daily,'',{account:'12345'},auth)).status,400);
+  const today=new Date(Date.now()+28800000).toISOString().slice(0,10),start=new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
+  const row={day:start,objectId:'9007199254740993',name:'demo',cents:801,impressions:120,clicks:6,conversions:2};
+  const report={account:body.account,metric:'转化数',today,start,project:[row],video:[row]};
+  assert.equal((await call(daily,'',report,auth)).body.written,2);
+  assert.equal((await call(link,cookie,{op:'revoke',account:body.account})).status,200);
+  assert.equal((await call(daily,'',report,auth)).status,401);
+});
 
 test('only a logged-in same-origin web session can manage upstream MCP credentials',async t=>{
   const {initial,token,login,call}=setup(t);
