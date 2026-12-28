@@ -10,20 +10,25 @@
 <body>
 <header><img src="./mark.svg" width="30" height="30" alt=""><strong>AdHub</strong><small>桌面助手</small><small id="version"></small></header>
 <main>
-<h1>连接投放账户</h1>
-<p>选择公司后在巨量官网登录。每个公司使用独立的浏览器登录环境。</p>
+<h1>投放数据整理</h1>
+<p>为每家公司保留独立登录。首次开启自动整理时，只需登录本地推和工作台。</p>
 <label for="profile">公司或团队</label>
 <input id="profile" list="profiles" maxlength="40" value="默认" placeholder="输入名称创建，或选择已有公司">
 <datalist id="profiles"></datalist>
+<label class="address" for="address">AdHub 工作台地址</label>
+<input id="address" type="url" placeholder="https://你的工作台域名" spellcheck="false">
+<section class="auto">
+  <button class="primary" data-op="auto">开启本地推自动整理</button>
+  <p>首次立即读取，之后每天北京时间 08:00 同步。项目和视频分开核对，跳过当日数据。请保持助手运行。</p>
+  <div id="tasks"></div>
+</section>
 <div class="grid">
 <button data-op="local">巨量本地推 <span>↗</span><small>直达本地推投放后台</small></button>
 <button data-op="ad">巨量营销 <span>↗</span><small>进入巨量广告投放后台</small></button>
 </div>
 <button class="fallback" data-op="browser">登录窗口打不开？用系统浏览器打开本地推 ↗</button>
 <section>
-<label for="address">AdHub 工作台地址</label>
-<input id="address" type="url" placeholder="https://你的工作台域名" spellcheck="false">
-<p>导出 CSV、TSV 或 XLSX 后可选择送到工作台预览。请核对账户和层级，确认导入后才会写入数据。</p>
+<p>其他报表仍可使用 CSV、TSV 或 XLSX 手动导入。</p>
 <div class="actions"><button data-op="work" class="primary">打开工作台</button><button data-op="file">选择已有报表</button></div>
 </section>
 <p id="status" role="status"></p>

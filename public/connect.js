@@ -21,10 +21,15 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       </section>
       <section class="panel pad stack">
         <div class="between wrap"><h2 class="flex">${icon('Monitor')}桌面助手</h2>${badge('','Mac · Windows')}</div>
-        <p class="note">按公司分别登录本地推或巨量广告。导出报表后送到这里预览，核对后导入。</p>
+        <p class="note">在桌面助手开启本地推自动整理，每天读取标准投放的项目和视频日报。按计费时间记录线索留资，跳过今天。</p>
         <div class="tools wrap">${link('https://business.oceanengine.com/login?appKey=10168','打开本地推','btn')}${btn('manage-ocean-desktop','下载助手','Download')}${btn('manage-ocean-origin','复制工作台地址','Copy','link')}</div>
       </section>
-    </div>`;
+    </div>${info.desktopLinks?.length?`<section class="panel pad stack"><h2>本地推自动整理</h2>
+      ${info.desktopLinks.map(t=>`<div class="between wrap setting-line"><div><b>账户 ${e(t.account)}</b>
+        <p class="note">${e(t.status||'已配对，等待首次同步')}</p>
+        <p class="note">${t.last?'上次整理 '+dateTime(t.last)+' · ':''}授权${t.expires<=Date.now()?'已过期':'至 '+dateTime(t.expires)}</p></div>
+        ${btn('manage-ocean-revoke','撤销配对',null,'btn','data-account="'+e(t.account)+'"')}</div>`).join('')}
+      </section>`:''}`;
   }
   function desktop(){
     dialog('下载桌面助手',`<div class="stack setup ocean-guide">
@@ -36,7 +41,10 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
         <pre>${e(location.origin)}</pre>
         <p>先填地址和公司名称，再选择平台。可直接登录巨量本地推。使用系统浏览器导出后，点击「选择已有报表」。公司名称仅用于区分本机登录环境，导入的数据由同一工作台共享。</p>
       </section>
-      <section class="setting-line"><h3>3. 导出并核对报表</h3>
+      <section class="setting-line"><h3>3. 开启本地推自动整理</h3>
+        <p>点击「开启本地推自动整理」，登录投放账户，核对目标工作台并登录一次。助手运行时每天北京时间 08:00 自动整理，开机后会补跑。授权仅限该账户上传日报，90 天内有效。</p>
+        <p>标准投放的项目进入计划复盘并标明「项目」，视频进入素材复盘。两个层级的消耗不能相加。登录失效时请在助手重新登录。</p>
+        <h3>其他平台或手动补录</h3>
         <p>在官网导出按日 CSV、TSV 或 XLSX。核对目标网址后选择「送到工作台」，在新窗口登录 AdHub，检查平台、账户和层级后确认。也可从助手选择已有报表。</p>
       </section>
       <div class="d-actions">${btn('close','完成')}</div></div>`,'wide');
@@ -68,6 +76,12 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
   async function act(b){
     const op=b.dataset.act.slice('manage-ocean-'.length);
     if(op==='desktop')return desktop();
+    if(op==='revoke')return dialog('撤销配对',`<p>停止账户 ${e(b.dataset.account)} 的桌面日报上传，已有数据仍会保留。</p>
+      <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-confirm-revoke','撤销配对',null,'btn primary','data-account="'+e(b.dataset.account)+'"')}</div>`);
+    if(op==='confirm-revoke'){
+      await api('desktop/link',{op:'revoke',account:b.dataset.account});
+      modal.close();await refresh(true);return toast('已撤销配对');
+    }
     if(op==='origin')return copy(location.origin);
     if(op==='open')return configure();
     if(op==='remove')return dialog('断开巨量 MCP',`<p>只移除工作台中的连接配置，已有报表保留。若另有 OAuth 授权，后续同步会使用该授权。撤销平台权限请到巨量官网操作。</p>

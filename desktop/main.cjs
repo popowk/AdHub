@@ -18,7 +18,7 @@ else{
   app.whenReady().then(start).catch(()=>app.exit(1));
 }
 const local=pathToFileURL(join(__dirname,'home.html')).href;
-let home,tray,settings,config;
+let home,tray,settings,config,background;
 const preview=new Map(),sessions=new Set(),windows=new Set();
 const prefs={nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,webviewTag:false};
 const platformName=k=>k==='local'?'巨量本地推':'巨量营销';
@@ -120,6 +120,7 @@ async function offer(file,profile,platform,origin){
 function officialWindow(w,profile,platform,origin,s){
   const wc=w.webContents;
   wc.adhubTarget=origin;
+  if(platform==='local')background.observe(w,profile);
   let pending=false;
   const blocked=async()=>{
     if(pending||w.isDestroyed())return;
@@ -172,7 +173,7 @@ async function start(){
     if(Array.isArray(s.profiles)&&s.profiles.every(x=>typeof x==='string')&&s.profiles.includes(s.profile))
       settings={origin:workspace(s.origin),profile:s.profile,profiles:s.profiles};
   }catch{}
-  home=new BrowserWindow({width:590,height:685,minWidth:485,minHeight:570,autoHideMenuBar:true,
+  home=new BrowserWindow({width:620,height:835,minWidth:485,minHeight:570,autoHideMenuBar:true,
     webPreferences:{...prefs,preload:join(__dirname,'home.cjs')}});
   protect(home.webContents.session);
   restrict(home.webContents,url=>url===local);
@@ -185,23 +186,28 @@ async function start(){
   tray.setToolTip('AdHub 桌面助手');
   tray.setContextMenu(Menu.buildFromTemplate([{label:'打开 AdHub 助手',click:showHome},{type:'separator'},{label:'退出',click:()=>app.quit()}]));
   tray.on('click',showHome);
-  ipcMain.handle('home:read',e=>trusted(e)?{...settings,version:app.getVersion()}:null);
+  background=require('./background.cjs').background({profileID,work,site,protect,restrict,prefs,showHome});
+  ipcMain.handle('home:read',e=>trusted(e)?{...settings,version:app.getVersion(),tasks:background.list()}:null);
+  ipcMain.handle('home:task',(e,op,origin,account)=>{
+    if(trusted(e))background.control(op,origin,account);
+  });
   ipcMain.handle('home:run',async(e,op,value,profile)=>{
     if(!trusted(e))return;
     if(op==='browser'){
       await shell.openExternal(sites.local);
       return '请在浏览器中导出报表，然后点击「选择已有报表」。';
     }
-    if(!['work','file','ad','local'].includes(op))return;
+    if(!['auto','work','file','ad','local'].includes(op))return;
     if(!profile||profile.length>40)return '请输入公司或团队名称。';
     const origin=workspace(value);
-    if(!origin&&(op==='file'||op==='work'))return '请填写工作台 HTTPS 地址，只填写域名和端口。';
+    if(!origin&&['auto','file','work'].includes(op))return '请填写工作台 HTTPS 地址，只填写域名和端口。';
     if(!origin&&value){
       await site(profile,op,'');
       return '已打开官网。请检查工作台地址后再交接报表。';
     }
     settings={origin,profile,profiles:[...new Set([profile,...settings.profiles])].slice(0,100)};
     writeFileSync(config,JSON.stringify(settings),{mode:0o600});
+    if(op==='auto')return background.enable(profile,origin);
     if(op==='work')await work(origin,profile);
     else if(op==='file'){
       const result=await dialog.showOpenDialog(home,{properties:['openFile'],filters:[{name:'投放报表',extensions:['csv','tsv','xlsx']}]});
@@ -210,8 +216,9 @@ async function start(){
     return '';
   });
   await home.loadURL(local);
+  if(!smoke)background.start();
   if(smoke){
-    const ready=await home.webContents.executeJavaScript("window.launcher.read().then(s=>s.version&&document.querySelectorAll('button').length===5)");
+    const ready=await home.webContents.executeJavaScript("window.launcher.read().then(s=>s.version&&!!document.querySelector('button[data-op=auto]'))");
     const profile='Smoke';
     const s=session.fromPartition('persist:hub-'+profileID(profile));
     s.protocol.handle('https',()=>new Response('<!doctype html><title>AdHub</title>',{headers:{'Content-Type':'text/html'}}));
@@ -225,6 +232,29 @@ async function start(){
     const urls=[];
     ads.protocol.handle('https',req=>{
       urls.push(req.url);
+      if(req.url.includes('/lamp/pc/data2/standard'))return new Response(`<!doctype html><body>
+        <button class="ovui-dropdown-button">总部账户 ID：9000000012345678</button>
+        <input class="ovui-input" value="分日"><input placeholder="开始时间" value="2026-10-01"><input placeholder="结束时间" value="2026-10-07">
+        <button class="ovui-tabs__tab">项目</button><button class="ovui-tabs__tab">素材</button>
+        <div class="ovui-radio-item ovui-radio-item--checked">视频</div><div class="data-wrap-new"></div><div class="oc-pagination"></div>
+        <script>
+        const tabs=[...document.querySelectorAll('.ovui-tabs__tab')];
+        function draw(tab,page){
+          tabs.forEach(t=>t.classList.toggle('ovui-tabs__tab--active',t===tab));
+          const table=document.createElement('table');table.className='ovui-table';
+          const line=arr=>{const r=table.insertRow();arr.forEach(a=>r.insertCell().innerText=a);return r};
+          const type=tab.innerText;
+          line([type,'时间-天','消耗(元)','展示次数','点击次数','线索留资数(计费时间)']);
+          line(['共3条数据','','13.23','1,500','30','3']).className='ovui-t-summary';
+          line(['样例 ID:900000000000000000'+page,'2026-10-0'+(8-page),'4.41','500','10','1']);
+          document.querySelector('.data-wrap-new').replaceChildren(table);
+          document.querySelector('.oc-pagination').replaceChildren(...[1,2,3].map(i=>{
+            const b=document.createElement('button');b.className='ovui-page-turner__item'+(i===page?' ovui-page-turner__item--active':'');
+            b.innerText=i;b.onclick=()=>draw(tab,i);return b;
+          }));
+        }
+        tabs.forEach(t=>t.onclick=()=>draw(t,1));
+        </script></body>`,{headers:{'Content-Type':'text/html; charset=utf-8'}});
       return new Response('<!doctype html><title>Local</title>',{headers:{'Content-Type':'text/html'}});
     });
     const login=await site(profile,'local','https://preview.invalid');
@@ -236,6 +266,9 @@ async function start(){
     }));
     await login.webContents.executeJavaScript(`const reportWindow=window.open('about:blank');reportWindow.location.href='${next}';true`);
     const jumped=await popup;
-    app.exit(ready&&proof&&jumped&&urls[0]==='https://business.oceanengine.com/login?appKey=10168'&&urls.includes(next)&&tray&&!tray.isDestroyed()?0:1);
+    const daily=await background.scrape(profile,'9000000012345678','2026-10-07');
+    const collected=daily?.project?.length===2&&daily.video.length===2&&daily.video[0].objectId==='9000000000000000002'&&daily.project[1].cents===441;
+    if(!collected)console.error('Daily report smoke failed',daily?.error);
+    app.exit(ready&&proof&&jumped&&collected&&urls[0]==='https://business.oceanengine.com/login?appKey=10168'&&urls.includes(next)&&tray&&!tray.isDestroyed()?0:1);
   }
 }

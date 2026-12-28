@@ -96,7 +96,10 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',auth.cookie(''));
         res.writeHead(303,{Location:'/?oauth='+outcome+'#data'});return res.end();
       }
-      if(mcp){
+      const desktop=post&&path==='/api/desktop/daily';
+      if(desktop){
+        if(!credentials.enabled||!store.desktop.owner(req.headers.authorization))return send(401,{error:'请重新配对桌面助手'});
+      }else if(mcp){
         if(!token)return send(404,{error:'未启用远程 MCP'});
         if(!same(req.headers.authorization||'','Bearer '+token)){
           res.setHeader('WWW-Authenticate','Bearer');return send(401,{error:'MCP 令牌无效'});
@@ -139,7 +142,7 @@ export function createWeb(shared,updates){
         if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),demo:store.catalog('demo'),
           runtime:{node:process.versions.node,port,local},
           hasPassword:credentials.enabled,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
-          oauth:auth.status(),oceanMcp:auth.source(),updates:updateStatus(),
+          desktopLinks:store.desktop.list(),oauth:auth.status(),oceanMcp:auth.source(),updates:updateStatus(),
           localSetup:local?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB||env.ADHUB_DATA_DIR?dbPath:null}:null});
         if(path==='/api/accounts')return ok(store.accounts.list());
         if(path==='/api/allocation')return ok(store.allocate(q));
@@ -159,7 +162,7 @@ export function createWeb(shared,updates){
       const chunks=[];let bytes=0;
       for await(const buf of req){
         bytes+=buf.length;
-        if(bytes>(['/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:changing||path==='/api/login'?'请求体超过服务大小限制':'请求过大，请分批导入'});
+        if(bytes>(['/api/desktop/daily','/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:changing||path==='/api/login'?'请求体超过服务大小限制':'请求过大，请分批导入'});
         chunks.push(buf);
       }
       let body;
@@ -175,6 +178,10 @@ export function createWeb(shared,updates){
         return out===null?send(202):send(out.error?.code===-32600?400:200,out);
       }
       check(body&&typeof body==='object'&&!Array.isArray(body),'需要 JSON 对象');
+      if(desktop){
+        check(!jobs.busy(),'工作台正在同步，请稍后重试');
+        return ok(store.desktop.receive(req.headers.authorization,body));
+      }
       // A password change may have revoked this session while the body streamed.
       if(path!=='/api/login'&&!loginOK(req))return send(401,{error:'请重新登录'});
       if(path==='/api/login'||changing){
@@ -211,6 +218,10 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',cookie(s,43200));return ok({ok:true});
       }
       if(path==='/api/logout'){sessions.delete(keyOf(req));res.setHeader('Set-Cookie',cookie('',0));return ok({ok:true})}
+      if(path==='/api/desktop/link'){
+        check(credentials.enabled&&site&&allowed.includes(site)&&auth.status().secure,'请从已登录的 HTTPS 工作台配对');
+        return ok(store.desktop.link(body));
+      }
       if(path==='/api/breakdown/preview')return ok(store.analysis.preview(body));
       if(path==='/api/breakdown/apply')return ok(store.analysis.apply(body));
       if(path==='/api/adjustments')return ok(store.adjustments.change(body));
