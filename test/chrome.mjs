@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {version} from '../src/domain.mjs';
 const dir=mkdtempSync(join(tmpdir(),'adhub-chrome-'));
 execFileSync('unzip',['-q','dist/AdHub-Chrome-'+version+'.zip','-d',dir]);
-const context=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,args:['--disable-extensions-except='+dir,'--load-extension='+dir]});
+const context=await chromium.launchPersistentContext('',{channel:'chromium',executablePath:process.env.EXTENSION_BROWSER,headless:true,args:['--disable-extensions-except='+dir,'--load-extension='+dir]});
 try{
   const worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker',{timeout:15000});
   assert.equal(await worker.evaluate(()=>typeof collect),'function');
