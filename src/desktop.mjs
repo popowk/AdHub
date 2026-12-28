@@ -6,10 +6,24 @@ const hash=key=>createHash('sha256').update(key).digest('hex');
 export function desktopStore(db,{write,ingest}){
   db.exec('CREATE TABLE IF NOT EXISTS desktop_links(account TEXT PRIMARY KEY, fingerprint TEXT UNIQUE, expires INTEGER, last TEXT, status TEXT) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_rows(account TEXT,level TEXT,day TEXT,objectId TEXT,stamp TEXT,PRIMARY KEY(account,level,day,objectId)) STRICT');
-  const list=()=>db.prepare('SELECT account,expires,last,status FROM desktop_links ORDER BY account').all();
+  db.exec('CREATE TABLE IF NOT EXISTS desktop_logs(id INTEGER PRIMARY KEY,account TEXT,at TEXT,status TEXT,details TEXT) STRICT; CREATE INDEX IF NOT EXISTS desktop_recent ON desktop_logs(account,id)');
+  const recent=db.prepare('SELECT at,status,details FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 12');
+  const list=()=>db.prepare('SELECT account,expires,last,status FROM desktop_links ORDER BY account').all().map(t=>({...t,logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
+  function log(account,status,details=[]){
+    const at=new Date().toISOString();
+    db.prepare('INSERT INTO desktop_logs(account,at,status,details) VALUES(?,?,?,?)').run(account,at,status,JSON.stringify(details));
+    db.prepare('DELETE FROM desktop_logs WHERE account=? AND id NOT IN (SELECT id FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 12)').run(account,account);
+    db.prepare('UPDATE desktop_links SET last=?,status=? WHERE account=?').run(at,status,account);
+    return {at,status,details};
+  }
+  function failure(auth,message){
+    const account=owner(auth);
+    if(account)return log(account,'同步失败 · '+message.slice(0,160));
+  }
   function link({account,fingerprint,op}){
     check(validAccount(account),'本地推账户 ID 无效');
     if(op==='revoke'){
+      db.prepare('DELETE FROM desktop_logs WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_links WHERE account=?').run(account);
       return {ok:true};
     }
@@ -28,6 +42,11 @@ export function desktopStore(db,{write,ingest}){
   function receive(auth,data){
     const account=owner(auth),today=dayNow(),end=shift(today,-1);
     check(account&&account===data?.account,'桌面授权与账户不一致');
+    if(data.failure){
+      const reasons={login:'请重新登录本地推',report:'报表读取或汇总核对失败，请查看本机日志',network:'上次连接工作台失败'};
+      check(Object.hasOwn(reasons,data.failure)&&typeof data.failure==='string','未知日志类型');
+      return {ok:true,...failure(auth,reasons[data.failure])};
+    }
     check(data.today===today&&date(data.start)>=shift(today,-30)&&data.start<=end,'请重新读取报表日期');
     check(['线索留资数(计费时间)','转化数'].includes(data.metric),'转化口径无效');
     const {project,video}=data;
@@ -50,23 +69,37 @@ export function desktopStore(db,{write,ingest}){
       }
     }
     return write(()=>{
+      let skipped=0,conflicts=0;
+      const details=[];
+      function preserve(old,why){
+        conflicts++;
+        if(details.length<20)details.push(old.day+' · '+(old.level==='plan'?'项目':'视频')+' '+old.name.slice(0,60)+' ('+old.objectId+') · '+why);
+      }
       for(const [level,block] of Object.entries(byLevel)){
         for(const old of previous.all(account,level,data.start,end)){
           const key=old.day+'/'+old.objectId,entry=block.get(key);
-          check(entry,'已有数据与本次报表覆盖范围冲突，已停止写入');
+          if(!entry){preserve(old,'本次报表未返回，保留原记录');continue}
           const current=stamp(old);
-          if(current===entry.stamp){block.delete(key);continue}
-          check(current===old.stamp,'发现别的来源或人工更正，已保留原数据');
+          if(current===entry.stamp){
+            if(old.stamp===null)own.run(account,level,old.day,old.objectId,current);
+            skipped++;block.delete(key);continue;
+          }
+          if(current!==old.stamp){
+            const n=normalize(entry.row);
+            const diff=Object.entries({name:'名称',cents:'消耗',impressions:'展示',clicks:'点击',conversions:'转化'}).filter(([key])=>old[key]!==n[key]).map(([,label])=>label);
+            preserve(old,(old.stamp?'人工更正':'其他来源')+'，保留原'+diff.join('、'));
+            block.delete(key);
+          }
         }
         for(const {row,stamp} of block.values()){
           rows.push(row);own.run(account,level,row.day,row.objectId,stamp);
         }
       }
-      if(rows.length)ingest(rows,'本地推助手 · 项目与视频 · '+data.metric);
-      const status=data.start+' 至 '+end+' · 项目 '+project.length+' 行，视频 '+video.length+' 行 · 写入 '+rows.length+' 行 · '+data.metric;
-      db.prepare('UPDATE desktop_links SET last=?,status=? WHERE account=?').run(new Date().toISOString(),status,account);
-      return {ok:true,written:rows.length,status};
+      const {created,updated}=rows.length?ingest(rows,'本地推助手 · 项目与视频 · '+data.metric):{created:0,updated:0};
+      const status=data.start+' 至 '+end+' · 新增 '+created+'，更新 '+updated+'，相同 '+skipped+'，保留 '+conflicts+' · '+data.metric;
+      if(conflicts>details.length)details.push('另有 '+(conflicts-details.length)+' 条保留记录');
+      return {ok:true,written:rows.length,created,updated,skipped,conflicts,...log(account,status,details)};
     });
   }
-  return {list,link,owner,receive};
+  return {list,link,owner,receive,failure};
 }

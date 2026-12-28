@@ -1,7 +1,7 @@
 import {$,e,btn,badge,icon,channels,dateTime} from './view.js';
 
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
-const download='https://github.com/popowk/AdHub/releases/download/v0.6.1/AdHub-Desktop-0.6.1-';
+const download='https://github.com/popowk/AdHub/releases/download/v0.6.2/AdHub-Desktop-0.6.2-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
 
 export function connections({info,dialog,modal,api,refresh,copy,toast}){
@@ -22,12 +22,14 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       <section class="panel pad stack">
         <div class="between wrap"><h2 class="flex">${icon('Monitor')}桌面助手</h2>${badge('','Mac · Windows')}</div>
         <p class="note">在桌面助手开启本地推自动整理，每天读取标准投放的项目和视频日报。按计费时间记录线索留资，跳过今天。</p>
+        ${location.origin==='https://ad.tmd.pet'?`<p class="note">${link('https://github.com/popowk/AdHub/releases/download/v0.6.2/AdHub-Chrome-0.6.2.zip','下载 Chrome 轻量版')} · 解压后在 chrome://extensions 开启开发者模式，加载已解压的扩展。在本地推账户页点击配对，同一账户与桌面版二选一。</p>`:''}
         <div class="tools wrap">${link('https://business.oceanengine.com/login?appKey=10168','打开本地推','btn')}${btn('manage-ocean-desktop','下载助手','Download')}${btn('manage-ocean-origin','复制工作台地址','Copy','link')}</div>
       </section>
     </div>${info.desktopLinks?.length?`<section class="panel pad stack"><h2>本地推自动整理</h2>
       ${info.desktopLinks.map(t=>`<div class="between wrap setting-line"><div><b>账户 ${e(t.account)}</b>
         <p class="note">${e(t.status||'已配对，等待首次同步')}</p>
-        <p class="note">${t.last?'上次整理 '+dateTime(t.last)+' · ':''}授权${t.expires<=Date.now()?'已过期':'至 '+dateTime(t.expires)}</p></div>
+        <p class="note">${t.last?'上次整理 '+dateTime(t.last)+' · ':''}授权${t.expires<=Date.now()?'已过期':'至 '+dateTime(t.expires)}</p>
+        ${t.logs?.length?`<details><summary>同步日志 · 最近 ${t.logs.length} 次</summary>${t.logs.map(l=>`<p class="note">${dateTime(l.at)} · ${e(l.status)}</p>${l.details.map(d=>`<p class="note">${e(d)}</p>`).join('')}`).join('')}</details>`:''}</div>
         ${btn('manage-ocean-revoke','撤销配对',null,'btn','data-account="'+e(t.account)+'"')}</div>`).join('')}
       </section>`:''}`;
   }

@@ -38,7 +38,7 @@ test('desktop daily import is scoped, idempotent and excludes sales and today',t
   assert.equal(facts.objects[0].crmRows,0);
   assert.equal(store.batches('live').length,1);
   assert.equal(send({...data,project:[{...row,cents:499}]}).written,1);
-  assert.throws(()=>send({...data,video:[]}),/冲突/);
+  assert.equal(send({...data,video:[]}).conflicts,1);
   store.desktop.link({op:'revoke',account});
   assert(!store.desktop.owner(auth));
   assert.throws(()=>send(data),/账户/);
@@ -48,5 +48,24 @@ test('later manual corrections cannot be overwritten by a recurring task',t=>{
   send(data);
   const input={source:'CSV',rows:[{...row,account,cost:9,level:'plan',platform:'local'}]};
   store.daily.apply({...input,snapshot:store.daily.preview(input).snapshot});
-  assert.throws(()=>send(data),/人工更正/);
+  const result=send({...data,video:[{...data.video[0],cents:888}]});
+  assert.equal(result.updated,1);
+  assert.equal(result.conflicts,1);
+  assert.match(result.details[0],/人工更正/);
+  assert.equal(store.review({account,space:'live',level:'plan',platform:'local',start:yesterday,end:yesterday}).objects[0].cost,9);
+  assert.equal(store.desktop.list()[0].logs[0].status,result.status);
+});
+test('seeded rows join only after exact match, preserve missing items and limit history',t=>{
+  const {store,send}=setup(t);
+  const input={source:'CSV',rows:[{...row,name:'[项目] '+row.name,account,cost:3.01,level:'plan',platform:'local'}]};
+  store.daily.apply({...input,snapshot:store.daily.preview(input).snapshot});
+  const revised={...data,project:[{...row,cents:400}]};
+  const first=send(revised);
+  assert.equal(first.created,1);assert.equal(first.conflicts,1);
+  assert.match(first.details[0],/其他来源.*消耗/);
+  assert.equal(send(data).skipped,2);
+  assert.equal(send(revised).updated,1);
+  for(let i=0;i<13;i++)send(revised);
+  assert.equal(store.desktop.list()[0].logs.length,12);
+  assert.equal(store.batches('live').length,3);
 });

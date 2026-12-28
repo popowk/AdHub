@@ -13,11 +13,11 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '26'
-      - run: bash -n install.sh && bash -n start.sh && node scripts/build.mjs
+      - run: bash -n install.sh && bash -n start.sh && node scripts/build.mjs && node scripts/clients.mjs
       - uses: actions/upload-artifact@v6
         with:
           name: lite
-          path: dist/AdHub-Lite-*
+          path: dist/AdHub-*
           if-no-files-found: error
           retention-days: 7
 
@@ -59,6 +59,10 @@ jobs:
             sudo apt-get install -y -qq fonts-noto-cjk
           fi
           node test/browser.mjs
+          curl --fail --location --retry 2 --max-time 90 https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1194/chromium-linux.zip -o "$RUNNER_TEMP/chromium.zip"
+          unzip -q "$RUNNER_TEMP/chromium.zip" -d "$RUNNER_TEMP/chrome-test"
+          export EXTENSION_BROWSER="$RUNNER_TEMP/chrome-test/chrome-linux/chrome"
+          node test/chrome.mjs
       - uses: actions/upload-artifact@v6
         if: always() && matrix.runner == 'ubuntu-24.04'
         with:
@@ -138,7 +142,7 @@ jobs:
           version=${BASH_REMATCH[1]}
           tag=v$version
           hot="AdHub-Lite-$version-hot.json"
-          clients=("AdHub-Desktop-$version-darwin-arm64.zip" "AdHub-Desktop-$version-win32-x64.zip")
+          clients=("AdHub-Desktop-$version-hot.json" "AdHub-Chrome-$version.zip" "AdHub-Desktop-$version-darwin-arm64.zip" "AdHub-Desktop-$version-win32-x64.zip")
           for f in "$hot" "${clients[@]}"; do test -s "$f"; done
           api=repos/$GH_REPO
           if [[ $(gh api "$api/commits/main" --jq .sha) != "$GITHUB_SHA" ]]; then
@@ -154,7 +158,11 @@ jobs:
             cat > notes.md <<'NOTES'
           **后台整理**　在助手填工作台地址，点「开启本地推自动整理」，登录后按账户配对一次。每日北京时间 08:00 读取标准投放的项目及视频素材，跳过今天，自动翻页、核对和去重。请保持助手运行。网页的「数据来源」可以撤销授权。
 
-          **本地推跳转修复**　请退出旧版桌面助手并换用 0.6.1。直接进入本地推登录页，保留官方新窗口及登录跳转。网页「数据来源」也可以直接打开本地推。工作台热更新不替换本机客户端。
+          **同步修复**　逐行核对，保护人工更正和缺失行。工作台与助手可查看最近 12 次同步日志。
+
+          **助手更新**　0.6.1 需先退出并更换一次完整版。0.6.2 起可在助手内检查更新并重启应用，支持回退。桌面热包不替换 Electron 运行时。
+
+          **Chrome 轻量版**　适用于 ad.tmd.pet。解压 Chrome 包，在 chrome://extensions 开启开发者模式并加载已解压的扩展。登录工作台和本地推，在本地推页点击扩展配对。会替换该账户原配对，两种客户端选一个即可。
 
           **网页版**　已有 Lite 0.5.1 及以上版本可在「系统更新」安装热更新。在「数据来源」进入巨量官方 MCP 授权，勾选账户并粘贴官方连接配置。实际可同步的报表以平台开放工具和账户权限为准。
 
@@ -176,12 +184,12 @@ jobs:
             sleep "$delay"
             if gh api "$api/releases?per_page=100" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" \
               '.[] | select(.tag_name==$tag and .draft and .target_commitish==$sha
-                and (.assets|length)==4 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
+                and (.assets|length)==6 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
               break
             fi
           done
           test -s draft.json
-          jq -e '.assets | length==4' draft.json
+          jq -e '.assets | length==6' draft.json
           for f in "$archive" "$hot" "${clients[@]}"; do
             hash=$(sha256sum "$f" | cut -d' ' -f1)
             jq -e --arg file "$f" --arg digest "sha256:$hash" \

@@ -84,7 +84,8 @@ export function createWeb(shared,updates){
         if(external&&external.host===req.headers.host&&external.origin==='https://'+req.headers.host)
           allowed.push(external.origin);
       }
-      if(!allowed.some(s=>new URL(s).host===req.headers.host) || (site&&(!allowed.includes(site)||new URL(site).host!==req.headers.host)))
+      const extension=path==='/api/desktop/daily'&&req.method==='POST'&&/^chrome-extension:\/\/[a-p]{32}$/.test(site)&&!req.headers.cookie;
+      if(!allowed.some(s=>new URL(s).host===req.headers.host) || (site&&!extension&&(!allowed.includes(site)||new URL(site).host!==req.headers.host)))
         return send(403,{error:'来源未获准，请使用配置的访问地址'});
       const get=req.method==='GET',post=req.method==='POST',mcp=path==='/mcp';
       if(onboarding&&!(get&&assets.has(path))&&!(post&&path==='/api/login'))
@@ -179,8 +180,13 @@ export function createWeb(shared,updates){
       }
       check(body&&typeof body==='object'&&!Array.isArray(body),'需要 JSON 对象');
       if(desktop){
-        check(!jobs.busy(),'工作台正在同步，请稍后重试');
-        return ok(store.desktop.receive(req.headers.authorization,body));
+        try{
+          check(!jobs.busy(),'工作台正在同步，请稍后重试');
+          return ok(store.desktop.receive(req.headers.authorization,body));
+        }catch(err){
+          if(err instanceof BadInput)store.desktop.failure(req.headers.authorization,err.message);
+          throw err;
+        }
       }
       // A password change may have revoked this session while the body streamed.
       if(path!=='/api/login'&&!loginOK(req))return send(401,{error:'请重新登录'});
