@@ -462,3 +462,11 @@ CI 使用 Node.js 26 验证 npm 启动、PM2 单实例重启、HTTPS 反代请�
 - [Ocean Watch](https://github.com/westng/ocean-watch)、[AdOps Copilot](https://github.com/lhdswl/adops-copilot)、[Ad Trader](https://github.com/bettermen/ad-trader) 提供报表关联、分析与操作分离、导入归一化方面的思路。
 - [MCP 规范](https://modelcontextprotocol.io/specification/)与 [Codex 配置](https://developers.openai.com/codex/mcp/)。
 - 本地 SVG 图标源自 Lucide，许可见 [LICENSE-LUCIDE](LICENSE-LUCIDE)。
+
+### 0.6.2 同步和客户端更新
+
+- 工作台先在「系统更新」升级。使用桌面助手或 Chrome 扩展其中一种，新配对会替换该账户旧配对。两端按北京时间每天 08:00 后同步，退出程序后在下次启动补跑。
+- 工作台「数据来源」和助手任务显示最近 12 次日志。每次列出前 20 条冲突。日志含日期、投放对象和指标差异，不上传网页内容、密码、Cookie 或客户资料。断网时本机保留记录，恢复后补报断连状态。
+- 已有表格明细首次与官方数据完全一致后接续自动更新。人工修改、来源不同且值不一致、报表未返回的记录继续保留，其余行照常写入。若整份报表缺少必要字段、日期错误或无法核对汇总，则等待下次读取。
+- 桌面版 0.6.1 请先退出并换成 0.6.2 完整版，在原系统用户下运行。以后可点击「检查更新」，从 GitHub 正式版验证独立热包，确认后重启助手。启动未成功会在下次启动时恢复。Electron 内核和启动器升级仍需完整包。
+- Chrome 轻量版仅连接 ad.tmd.pet 和巨量本地推。解压 AdHub-Chrome 压缩包，在 chrome://extensions 启用开发者模式并加载解压目录。在同一 Chrome 用户下登录工作台和本地推，在本地推账户页面点击扩展「配对当前账户」。首次立即整理，后续以后台标签读取日报。配对凭据保存在扩展本地存储中。更新扩展时用新文件覆盖原目录并在扩展页点击重新加载。移除客户端前可在工作台撤销授权。

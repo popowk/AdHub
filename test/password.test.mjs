@@ -61,6 +61,15 @@ test('desktop upload token survives a restart but cannot access other routes or 
   const row={day:start,objectId:'9007199254740993',name:'demo',cents:801,impressions:120,clicks:6,conversions:2};
   const report={account:body.account,metric:'转化数',today,start,project:[row],video:[row]};
   assert.equal((await call(daily,'',report,auth)).body.written,2);
+  const ext={...auth,origin:'chrome-extension://'+'a'.repeat(32)};
+  assert.equal((await call(daily,'',report,ext)).body.skipped,2);
+  assert.equal((await call(daily,cookie,report,ext)).status,403);
+  assert.equal((await call(link,cookie,body,ext)).status,403);
+  assert.equal((await call(daily,'',{account:body.account,failure:'login'},ext)).status,200);
+  assert.equal((await call(daily,'',{...report,metric:'bad'},ext)).status,400);
+  const logs=(await call('/api/info',cookie)).body.desktopLinks[0].logs;
+  assert.match(logs[0].status,/转化口径/);
+  assert.match(logs[1].status,/重新登录/);
   assert.equal((await call(link,cookie,{op:'revoke',account:body.account})).status,200);
   assert.equal((await call(daily,'',report,auth)).status,401);
 });

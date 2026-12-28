@@ -8,15 +8,12 @@ const {createHash}=require('node:crypto');
 const {sites,workspace,report,official}=require('./guard.cjs');
 
 const smoke=process.argv.includes('--smoke-test');
-if(smoke)app.setPath('userData',mkdtempSync(join(app.getPath('temp'),'adhub-smoke-')));
-if(!app.requestSingleInstanceLock()){app.quit()}
-else{
+module.exports=function launchAssistant(runtime){
   app.setName('AdHub');
   app.on('second-instance',()=>showHome());
   app.on('activate',()=>showHome());
   app.on('window-all-closed',()=>{});
-  app.whenReady().then(start).catch(()=>app.exit(1));
-}
+  app.whenReady().then(start).catch(runtime.fail);
 const local=pathToFileURL(join(__dirname,'home.html')).href;
 let home,tray,settings,config,background;
 const preview=new Map(),sessions=new Set(),windows=new Set();
@@ -180,19 +177,20 @@ async function start(){
   let quitting=false;
   app.on('before-quit',()=>{quitting=true});
   home.on('close',e=>{if(!quitting){e.preventDefault();home.hide()}});
-  const icon=nativeImage.createFromPath(join(__dirname,'icon.png'));
+  const icon=nativeImage.createFromPath(runtime.icon);
   if(icon.isEmpty())throw Error();
   tray=new Tray(icon.resize({width:18,height:18}));
   tray.setToolTip('AdHub 桌面助手');
   tray.setContextMenu(Menu.buildFromTemplate([{label:'打开 AdHub 助手',click:showHome},{type:'separator'},{label:'退出',click:()=>app.quit()}]));
   tray.on('click',showHome);
   background=require('./background.cjs').background({profileID,work,site,protect,restrict,prefs,showHome});
-  ipcMain.handle('home:read',e=>trusted(e)?{...settings,version:app.getVersion(),tasks:background.list()}:null);
+  ipcMain.handle('home:read',e=>trusted(e)?{...settings,version:runtime.version,canRollback:runtime.canRollback,tasks:background.list()}:null);
   ipcMain.handle('home:task',(e,op,origin,account)=>{
     if(trusted(e))background.control(op,origin,account);
   });
   ipcMain.handle('home:run',async(e,op,value,profile)=>{
     if(!trusted(e))return;
+    if(op==='update'||op==='rollback'&&runtime.canRollback)return runtime.update(home,op==='rollback',()=>background.list().some(t=>t.running));
     if(op==='browser'){
       await shell.openExternal(sites.local);
       return '请在浏览器中导出报表，然后点击「选择已有报表」。';
@@ -216,7 +214,9 @@ async function start(){
     return '';
   });
   await home.loadURL(local);
+  if(!await home.webContents.executeJavaScript("window.launcher.read().then(s=>!!s.version&&!!document.querySelector('button[data-op=update]'))"))throw Error('助手未能启动');
   if(!smoke)background.start();
+  runtime.ready();
   if(smoke){
     const ready=await home.webContents.executeJavaScript("window.launcher.read().then(s=>s.version&&!!document.querySelector('button[data-op=auto]'))");
     const profile='Smoke';
@@ -272,3 +272,5 @@ async function start(){
     app.exit(ready&&proof&&jumped&&collected&&urls[0]==='https://business.oceanengine.com/login?appKey=10168'&&urls.includes(next)&&tray&&!tray.isDestroyed()?0:1);
   }
 }
+
+};

@@ -28,7 +28,7 @@ function background({profileID,work,site,protect,restrict,prefs,showHome}){
     n.on('click',showHome);n.show();
   }
   function list(){
-    return tasks.map(({account,profile,origin,paused,status,at,running})=>({account,profile,origin,paused,status,at,running:!!running}));
+    return tasks.map(({account,profile,origin,paused,status,at,running,logs})=>({account,profile,origin,paused,status,at,logs,running:!!running}));
   }
   async function scrape(profile,account,today){
     const s=session.fromPartition('persist:local-'+profileID(profile));
@@ -51,26 +51,44 @@ function background({profileID,work,site,protect,restrict,prefs,showHome}){
   async function run(t){
     t.running=true;
     const today=day();
+    let details=[],phase='report';
+    const send=payload=>fetch(t.origin+'/api/desktop/daily',{method:'POST',redirect:'error',credentials:'omit',
+      signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json',Authorization:'Bearer '+safeStorage.decryptString(Buffer.from(t.secret,'base64'))},
+      body:JSON.stringify(payload)});
     try{
       if(t.expires<=Date.now())throw new Notice('桌面授权到期，请重新配对');
       const data=await scrape(t.profile,t.account,today);
       if(t.paused||!tasks.includes(t))return;
-      const key=safeStorage.decryptString(Buffer.from(t.secret,'base64'));
-      const res=await fetch(t.origin+'/api/desktop/daily',{method:'POST',redirect:'error',credentials:'omit',
-        signal:AbortSignal.timeout(25000),headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
-        body:JSON.stringify(data)});
+      phase='upload';
+      if(t.offline){
+        if((await send({account:t.account,failure:'network'})).ok)t.offline=false;
+      }
+      const res=await send(data);
+      phase='response';
       if(res.status===401)throw new Notice('授权已失效，请重新配对');
-      if(!res.ok)throw new Notice(res.status===400?'工作台拒绝本次写入，请核对已有报表和任务状态':'工作台连接失败，稍后重试');
+      if(!res.ok){
+        const reason=(await res.json().catch(()=>null))?.error;
+        throw new Notice('工作台 HTTP '+res.status+' · '+(typeof reason==='string'?reason.slice(0,120):'请检查服务状态'));
+      }
       const result=await res.json();
       if(!result.ok||typeof result.status!=='string')throw new Notice('未收到工作台确认');
+      if(Array.isArray(result.details))details=result.details.slice(0,21).filter(d=>typeof d==='string').map(d=>d.slice(0,200));
       t.status=result.status.slice(0,180);t.completed=today;t.failures=0;t.retry=0;
       t.settled=beijing().slice(11,16)>='08:00';
     }catch(e){
+      if(phase==='upload')t.offline=true;
+      if(phase==='report'&&tasks.includes(t)&&!t.paused&&t.expires>Date.now()){
+        try{await send({account:t.account,failure:e instanceof Notice&&e.message.includes('登录')?'login':'report'})}catch{t.offline=true}
+      }
       t.failures=(t.failures||0)+1;
       t.retry=Date.now()+Math.min(120,15*2**Math.min(3,t.failures-1))*60000;
       t.status=(e instanceof Notice?e.message:'读取失败，请检查网络和登录状态')+' · 将自动重试';
       if(t.failures===1||t.failures%12===0)notify(t.profile+' · '+t.status);
-    }finally{t.running=false;t.at=Date.now();save()}
+    }finally{
+      t.running=false;t.at=Date.now();
+      t.logs=[{at:t.at,status:t.status,details},...(t.logs||[])].slice(0,12);
+      save();
+    }
   }
   async function tick(){
     if(active)return;
