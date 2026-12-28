@@ -18,6 +18,8 @@ button:disabled{opacity:.6}
 .grid button{text-align:left;padding:15px;font-size:16px}
 .grid small{display:block;margin-top:5px;font-size:12px}
 span{float:right;color:#6269d9}
+.fallback{display:block;margin:-12px 0 14px;padding:0;border:0;box-shadow:none;background:none;color:#525abd;font-size:13px}
+.fallback:hover{text-decoration:underline}
 section{padding-top:19px;border-top:1px solid #e7e8ec}
 section p{margin:9px 0 16px}
 .actions{display:flex;gap:10px}

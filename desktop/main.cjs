@@ -33,9 +33,12 @@ function protect(s){
   s.setPermissionRequestHandler((_w,_p,cb)=>cb(false));
   s.setDevicePermissionHandler(()=>false);
 }
-function restrict(wc,allowed){
+function restrict(wc,allowed,blocked){
   for(const event of ['will-navigate','will-redirect'])wc.on(event,e=>{
-    if(e.isMainFrame&&!allowed(e.url))e.preventDefault();
+    if(e.isMainFrame&&!allowed(e.url)){
+      e.preventDefault();
+      blocked?.();
+    }
   });
   wc.on('will-attach-webview',e=>e.preventDefault());
   wc.setWindowOpenHandler(()=>({action:'deny'}));
@@ -43,14 +46,17 @@ function restrict(wc,allowed){
 function launch(options,allowed,title){
   const w=new BrowserWindow({title,width:1280,height:850,autoHideMenuBar:true,
     webPreferences:{...prefs,...options}});
+  track(w,allowed,title);
+  return w;
+}
+function track(w,allowed,title,blocked){
   windows.add(w);
   w.on('closed',()=>windows.delete(w));
   w.on('page-title-updated',e=>e.preventDefault());
-  restrict(w.webContents,allowed);
+  restrict(w.webContents,allowed,blocked);
   w.webContents.on('did-fail-load',(_e,code,_desc,_url,main)=>{
     if(main&&code!==-3&&!w.isDestroyed())dialog.showErrorBox('页面未打开','请检查网络和地址。也可在常用浏览器导出，再用助手选择已有报表。');
   });
-  return w;
 }
 async function work(origin,profile,item){
   const s=session.fromPartition('persist:hub-'+profileID(profile));
@@ -60,6 +66,7 @@ async function work(origin,profile,item){
   // The official consent page must open in a real browser outside the preview bridge.
   w.webContents.setWindowOpenHandler(({url})=>{
     const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
+    if(url===sites.local)site(profile,'local',origin);
     if(url===grant)shell.openExternal(grant).catch(()=>dialog.showErrorBox('无法打开浏览器','请在浏览器中登录工作台，打开官方授权页面。'));
     return {action:'deny'};
   });
@@ -109,7 +116,34 @@ async function offer(file,profile,platform,origin){
   }catch{dialog.showErrorBox('无法预览','请检查文件是否完整。仅支持不超过 12 MB 的 CSV、TSV 或 XLSX 文件。')}
   finally{await fd?.close()}
 }
-async function site(profile,platform,origin,url=sites[platform]){
+// Keep the native opener, POST body and named window across official login redirects.
+function officialWindow(w,profile,platform,origin,s){
+  const wc=w.webContents;
+  wc.adhubTarget=origin;
+  let pending=false;
+  const blocked=async()=>{
+    if(pending||w.isDestroyed())return;
+    pending=true;
+    try{
+      const {response}=await dialog.showMessageBox(w,{message:'此跳转不在允许的官方地址中',
+        detail:'可用系统浏览器从官方入口重新登录。导出后在助手选择已有报表。',
+        buttons:['取消','打开官方入口'],defaultId:0,cancelId:0});
+      if(response===1)await shell.openExternal(sites[platform]);
+    }catch{showHome()}finally{pending=false}
+  };
+  const title=platformName(platform)+' · '+profile;
+  track(w,official,title,blocked);
+  wc.setWindowOpenHandler(({url})=>{
+    if(!official(url)&&url!=='about:blank'){
+      void blocked();
+      return {action:'deny'};
+    }
+    return {action:'allow',overrideBrowserWindowOptions:{title,autoHideMenuBar:true,show:true,
+      webPreferences:{...prefs,session:s}}};
+  });
+  wc.on('did-create-window',child=>officialWindow(child,profile,platform,origin,s));
+}
+async function site(profile,platform,origin){
   const key='persist:'+platform+'-'+profileID(profile);
   const s=session.fromPartition(key);
   if(!sessions.has(s)){
@@ -123,13 +157,11 @@ async function site(profile,platform,origin,url=sites[platform]){
       });
     });
   }
-  const w=launch({session:s},official,platformName(platform)+' · '+profile);
-  w.webContents.adhubTarget=origin;
-  w.webContents.setWindowOpenHandler(({url})=>{
-    if(official(url))site(profile,platform,origin,url);
-    return {action:'deny'};
-  });
-  await w.loadURL(url).catch(()=>{});
+  const w=new BrowserWindow({title:platformName(platform)+' · '+profile,width:1280,height:850,
+    autoHideMenuBar:true,webPreferences:{...prefs,session:s}});
+  officialWindow(w,profile,platform,origin,s);
+  await w.loadURL(sites[platform]).catch(()=>{});
+  return w;
 }
 const trusted=e=>e.sender===home.webContents&&e.senderFrame===home.webContents.mainFrame&&e.senderFrame.url===local;
 async function start(){
@@ -155,22 +187,31 @@ async function start(){
   tray.on('click',showHome);
   ipcMain.handle('home:read',e=>trusted(e)?{...settings,version:app.getVersion()}:null);
   ipcMain.handle('home:run',async(e,op,value,profile)=>{
-    if(!trusted(e)||!['work','file','ad','local'].includes(op))return;
+    if(!trusted(e))return;
+    if(op==='browser'){
+      await shell.openExternal(sites.local);
+      return '请在浏览器中导出报表，然后点击「选择已有报表」。';
+    }
+    if(!['work','file','ad','local'].includes(op))return;
     if(!profile||profile.length>40)return '请输入公司或团队名称。';
     const origin=workspace(value);
-    if(!origin&&(value||op==='file'||op==='work'))return '请填写工作台 HTTPS 地址，只填写域名和端口。';
+    if(!origin&&(op==='file'||op==='work'))return '请填写工作台 HTTPS 地址，只填写域名和端口。';
+    if(!origin&&value){
+      await site(profile,op,'');
+      return '已打开官网。请检查工作台地址后再交接报表。';
+    }
     settings={origin,profile,profiles:[...new Set([profile,...settings.profiles])].slice(0,100)};
     writeFileSync(config,JSON.stringify(settings),{mode:0o600});
     if(op==='work')await work(origin,profile);
     else if(op==='file'){
       const result=await dialog.showOpenDialog(home,{properties:['openFile'],filters:[{name:'投放报表',extensions:['csv','tsv','xlsx']}]});
       if(!result.canceled)await offer(result.filePaths[0],profile,'',origin);
-    }else await site(profile,op,origin);
+    }else void site(profile,op,origin).catch(()=>dialog.showErrorBox('无法打开投放后台','请使用系统浏览器登录。'));
     return '';
   });
   await home.loadURL(local);
   if(smoke){
-    const ready=await home.webContents.executeJavaScript("window.launcher.read().then(s=>s.version&&document.querySelectorAll('button').length===4)");
+    const ready=await home.webContents.executeJavaScript("window.launcher.read().then(s=>s.version&&document.querySelectorAll('button').length===5)");
     const profile='Smoke';
     const s=session.fromPartition('persist:hub-'+profileID(profile));
     s.protocol.handle('https',()=>new Response('<!doctype html><title>AdHub</title>',{headers:{'Content-Type':'text/html'}}));
@@ -180,6 +221,21 @@ async function start(){
       return file?.platform==='ad'&&file.name==='test.csv'&&atob(file.data)==='ABC'&&
         await window.adhubDesktop.claim()===null&&typeof window.launcher==='undefined'&&typeof require==='undefined';
     })()`);
-    app.exit(ready&&proof&&tray&&!tray.isDestroyed()?0:1);
+    const ads=session.fromPartition('persist:local-'+profileID(profile));
+    const urls=[];
+    ads.protocol.handle('https',req=>{
+      urls.push(req.url);
+      return new Response('<!doctype html><title>Local</title>',{headers:{'Content-Type':'text/html'}});
+    });
+    const login=await site(profile,'local','https://preview.invalid');
+    const next='https://localads.chengzijianzhan.cn/fixture';
+    const popup=new Promise(resolve=>login.webContents.once('did-create-window',child=>{
+      child.webContents.on('did-finish-load',()=>{
+        if(child.webContents.getURL()===next)resolve(child.webContents.session===ads&&child.webContents.adhubTarget==='https://preview.invalid');
+      });
+    }));
+    await login.webContents.executeJavaScript(`const reportWindow=window.open('about:blank');reportWindow.location.href='${next}';true`);
+    const jumped=await popup;
+    app.exit(ready&&proof&&jumped&&urls[0]==='https://business.oceanengine.com/login?appKey=10168'&&urls.includes(next)&&tray&&!tray.isDestroyed()?0:1);
   }
 }

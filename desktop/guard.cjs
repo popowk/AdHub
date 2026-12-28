@@ -1,5 +1,5 @@
 'use strict';
-const sites={ad:'https://ad.oceanengine.com/',local:'https://life.douyin.com/'};
+const sites={ad:'https://ad.oceanengine.com/',local:'https://business.oceanengine.com/login?appKey=10168'};
 function workspace(value){
   try{
     const u=new URL(value);
@@ -12,7 +12,7 @@ function official(value){
   try{
     const u=new URL(value);
     return u.protocol==='https:'&&!u.port&&!u.username&&!u.password&&
-      ['oceanengine.com','douyin.com','bytedance.com','jinritemai.com','toutiao.com'].some(d=>u.hostname===d||u.hostname.endsWith('.'+d));
+      (u.hostname==='localads.chengzijianzhan.cn'||['oceanengine.com','douyin.com','bytedance.com','jinritemai.com','toutiao.com'].some(d=>u.hostname===d||u.hostname.endsWith('.'+d)));
   }catch{return false}
 }
 function report(name,size){

@@ -102,6 +102,7 @@ try{
   assert.equal(await page.inputValue('#input-platform'),'ad');
   await byAction('close').click();
   await width();
+  assert.equal(await page.getByRole('link',{name:'打开本地推'}).getAttribute('href'),'https://business.oceanengine.com/login?appKey=10168');
   await byAction('manage-ocean-desktop').click();
   assert.equal(await page.locator('dialog a[href$=".zip"]').count(),2);
   assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));

@@ -1,7 +1,7 @@
 import {$,e,btn,badge,icon,channels,dateTime} from './view.js';
 
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
-const download='https://github.com/popowk/AdHub/releases/download/v0.6.0/AdHub-Desktop-0.6.0-';
+const download='https://github.com/popowk/AdHub/releases/download/v0.6.1/AdHub-Desktop-0.6.1-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
 
 export function connections({info,dialog,modal,api,refresh,copy,toast}){
@@ -21,8 +21,8 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       </section>
       <section class="panel pad stack">
         <div class="between wrap"><h2 class="flex">${icon('Monitor')}桌面助手</h2>${badge('','Mac · Windows')}</div>
-        <p class="note">按公司分别登录抖音来客或巨量广告。导出报表后送到这里预览，核对后导入。</p>
-        <div class="tools">${btn('manage-ocean-desktop','下载助手','Download')}${btn('manage-ocean-origin','复制工作台地址','Copy','link')}</div>
+        <p class="note">按公司分别登录本地推或巨量广告。导出报表后送到这里预览，核对后导入。</p>
+        <div class="tools wrap">${link('https://business.oceanengine.com/login?appKey=10168','打开本地推','btn')}${btn('manage-ocean-desktop','下载助手','Download')}${btn('manage-ocean-origin','复制工作台地址','Copy','link')}</div>
       </section>
     </div>`;
   }
@@ -34,7 +34,7 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       </section>
       <section class="setting-line"><div class="between"><h3>2. 填写工作台地址</h3>${btn('manage-ocean-origin','复制地址','Copy','link')}</div>
         <pre>${e(location.origin)}</pre>
-        <p>先填地址和公司名称，再选择平台。巨量本地推从抖音来客进入。公司名称仅用于区分本机登录环境，导入的数据由同一工作台共享。</p>
+        <p>先填地址和公司名称，再选择平台。可直接登录巨量本地推。使用系统浏览器导出后，点击「选择已有报表」。公司名称仅用于区分本机登录环境，导入的数据由同一工作台共享。</p>
       </section>
       <section class="setting-line"><h3>3. 导出并核对报表</h3>
         <p>在官网导出按日 CSV、TSV 或 XLSX。核对目标网址后选择「送到工作台」，在新窗口登录 AdHub，检查平台、账户和层级后确认。也可从助手选择已有报表。</p>
