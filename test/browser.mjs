@@ -133,6 +133,12 @@ try{
   assert.equal(await desktopPage.inputValue('#input-platform'),'ad');
   assert.equal(await desktopPage.inputValue('#input-account'),'');
   assert.equal(await desktopPage.locator('#file-name').textContent(),'daily.csv');
+  await desktopPage.getByText('粘贴表格',{exact:true}).click();
+  await desktopPage.fill('#paste-daily',Buffer.from(desktopData,'base64').toString().replaceAll(',','\t'));
+  await desktopPage.click('#load-paste');
+  await desktopPage.locator('#preview').filter({hasText:'已读取 1 行'}).waitFor();
+  await desktopPage.fill('#paste-daily','');
+  assert(await desktopPage.isDisabled('#commit'));
   await desktopPage.close();
   assert.equal(await page.evaluate(async()=>(await (await fetch('/api/info')).json()).live.length),0);
   console.log('Passed: mobile connection, masked official config, disconnection and desktop preview without writing');

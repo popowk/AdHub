@@ -387,6 +387,9 @@ function openSource(mode,initial,initialFile){
     ${sync?dateFields(shift(info.today,-7),shift(info.today,-1))+'<div id="auth-note" class="hint"></div>':
       `<div class="between wrap"><b>按日明细</b>${btn('template','下载 CSV 模板','Download','link')}</div>
       <label class="pick" id="drop">${icon('FileUp')}<b id="file-name">点击选择文件，或拖放到这里</b><small>CSV、TSV 或 XLSX 首个工作表 · 最多 12 MB</small><input id="file" type="file" accept=".csv,.tsv,.xlsx,.txt" hidden></label>
+      <details><summary>粘贴表格</summary>
+      <label>含表头的 CSV 或制表符分隔明细<textarea id="paste-daily" rows="4" spellcheck="false" placeholder="从表格复制按日明细，保留完整 ID"></textarea></label>
+      <button type="button" class="btn" id="load-paste">预览粘贴数据</button></details>
       <div id="preview"></div>
       <div class="note">每个对象每日一行，消耗单位为元。回访五列可全部留空。请使用文本格式 ID，素材 ID 与视频 ID 请先核实对应关系。 不导入姓名、电话或销售备注。</div>`}
       <div class="d-actions">${btn('close','取消')}<button type="button" class="btn primary" id="commit" disabled>${sync?'读取并同步':'确认导入'}</button></div>`,'wide');
@@ -435,9 +438,22 @@ function openSource(mode,initial,initialFile){
   if(!sync){
     const load=async f=>{
       if(!f||busy)return;
+      if(f!==pasted)paste.value='';
       const s=++serial;file=f;matrix=null;preview();
       $('#file-name').textContent=f.name;
       try{const result=await readFile(f);if(s===serial&&confirm.isConnected){matrix=result;preview()}}catch(err){if(s===serial&&confirm.isConnected)showErr(err.message)}
+    };
+    const paste=$('#paste-daily');
+    let pasted;
+    paste.oninput=()=>{
+      if(busy)return;
+      ++serial;matrix=null;file=null;$('#file').value='';
+      $('#file-name').textContent='点击选择文件，或拖放到这里';preview();
+    };
+    $('#load-paste').onclick=()=>{
+      if(!paste.value.trim())return showErr('请先粘贴包含表头的明细');
+      pasted=new File([paste.value],'粘贴报表.tsv',{type:'text/tab-separated-values'});
+      load(pasted);
     };
     $('#file').onchange=ev=>load(ev.target.files[0]);
     $('#drop').ondragover=ev=>{ev.preventDefault();$('#drop').classList.add('in')};
