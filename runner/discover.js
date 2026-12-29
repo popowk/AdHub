@@ -6,7 +6,7 @@ async function discover(mode,id) {
   const text=n=>n.innerText.trim();
   const exact=(s,v)=>list(s).find(n=>text(n)===v);
   const wait=async (fn,n=60)=>{while(n--){const v=fn();if(v)return v;await sleep(200)}};
-  const ids=nodes=>nodes.map(n=>text(n).match(/(?:^|\s)ID[:：]\s*([1-9]\d{4,24})(?!\d)/i)?.[1]).filter(Boolean);
+  const ids=nodes=>nodes.map(n=>text(n).match(/ID[:：]\s*([1-9]\d{4,24})(?!\d)/i)?.[1]).filter(Boolean);
   const local='https://localads.chengzijianzhan.cn';
   if(mode==='seed'){
     if(location.origin===local&&location.pathname.startsWith('/lamp/pc/')){
@@ -14,7 +14,7 @@ async function discover(mode,id) {
       return /^[1-9]\d{4,24}$/.test(a)?[a]:[];
     }
     if(location.origin!=='https://business.oceanengine.com'||!location.pathname.startsWith('/ebp/account-manage/bentham/'))return [];
-    if(!exact('.ovui-table__head-wrapper th,.ovui-table__head-wrapper td','账户信息'))return [];
+    if(!list('.ovui-table__head-wrapper').some(n=>text(n).includes('账户信息')))return [];
     return ids(list('.ovui-table__body-wrapper table.ovui-table tr').map(r=>r.cells[2]).filter(Boolean));
   }
   if(location.origin!==local||!/^\/lamp\/pc\/account\/?$/.test(location.pathname)||new URL(location.href).searchParams.get('advid')!==id)return null;

@@ -18,14 +18,14 @@ func TestRunner(t *testing.T){
  srv:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Content-Type","text/html;charset=utf-8")
   if r.URL.Path=="/lamp/pc/account/"{
-   w.Write([]byte(§<button class="ovui-dropdown-button" onmouseover="document.querySelector('.current-account-info').hidden=false">总户 ID：9000000012345678</button>
+   w.Write([]byte(`<button class="ovui-dropdown-button" onmouseover="document.querySelector('.current-account-info').hidden=false">总户 ID：9000000012345678</button>
    <div class="current-account-info" hidden><button onclick="document.querySelector('.ovui-infinite-scroll').hidden=false">切换</button></div>
    <div hidden class="ovui-infinite-scroll ovui-infinite-scroll--nomore">
    <div class="navigator-account"><div class="oc-item-group-content-title">A</div>ID：9000000012345678</div>
    <div class="navigator-account"><div class="oc-item-group-content-title">B</div>ID：9000000012345679</div></div>
    <button onclick="document.querySelector('.merchants-account-box').hidden=false">商家账户信息</button>
    <div class="merchants-account-box" hidden><div class="oc-key-value"><span>开户商家账户ID</span><span>12345678</span></div>
-   <div class="oc-key-value"><span>开户商家账户名称</span><span>样例店</span></div></div>§));return
+   <div class="oc-key-value"><span>开户商家账户名称</span><span>样例店</span></div></div>`));return
   }
   w.Write(page)
  }));defer srv.Close()
@@ -44,6 +44,9 @@ func TestRunner(t *testing.T){
   if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?advid="+id);e!=nil{return e}
   var r struct{Project,Video []any;Error string}
   if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07')})()",&r,50000000000);e!=nil||len(r.Project)!=2||len(r.Video)!=2{t.Fatalf("read %v %v",e,r)}
+  a.Active=true
+  choice,err:=choose(ctx,[]Account{a},"",false,true,true)
+  if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatalf("account selection %v %v",choice,err)}
   return nil
  })
  if err!=nil||pid<=0{t.Fatalf("browser %d %v",pid,err)}
