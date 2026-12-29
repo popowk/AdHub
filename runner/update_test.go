@@ -2,6 +2,7 @@ package main
 
 import (
  "os"
+ "os/exec"
  "path/filepath"
  "testing"
  "time"
@@ -47,6 +48,10 @@ func TestPackageUpdate(t *testing.T){
  if _,e=checkUpdate(get);e!=nil{t.Fatal(e)}
  s:=readState()
  if !validBuild(s.Current)||s.Current.Version!=v{t.Fatal("not staged")}
+ cmd,e:=restartCommand(s.Current)
+ if e!=nil||cmd.Path!=binaryPath(s.Current)||cmd.Args[1]!="--updated"||cmd.Args[2]!="--managed"{t.Fatal("restart command",e)}
+ if _,e=restartCommand(build{v,"../bad"});e==nil{t.Fatal("unverified restart")}
+ if e=exec.Command(cmd.Path,"--self-test",v).Run();e!=nil{t.Fatal("staged executable failed",e)}
  digest=hash([]byte("invalid"))
  if _,e=checkUpdate(get);e==nil||readState()!=s{t.Fatal("bad digest accepted")}
  launcher="test"

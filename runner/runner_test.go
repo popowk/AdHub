@@ -63,9 +63,28 @@ func TestRunner(t *testing.T){
   setup=strings.Replace(original,"</script>",`q('.source input').value='9000000012345678';q('.source button').click();</script>`,1)
   choice,err=choose(ctx,nil,"未加载",Config{},false,false)
   if err!=nil||choice.Op!="source"||choice.Source!=id{t.Fatalf("source recovery %v %v",choice,err)}
-  setup=strings.Replace(original,"</script>",`q('#update').click();</script>`,1)
+  originalFetch:=updateFetch
+  defer func(){updateFetch=originalFetch}()
+  updateFetch=func(string,int64)([]byte,error){return []byte(`{"tag_name":"v0.0.0"}`),nil}
+  setup=strings.Replace(original,"</script>",`offerUpdate('0.1.0');q('#update').click();
+  const inspectUpdate=setInterval(()=>{
+    if(window.result)return;
+    clearInterval(inspectUpdate);
+    if(q('#updateState').textContent.includes('已是最新版')&&!q('#controls').inert&&!q('#update').disabled)q('.scan').click();
+    else finish('cancel');
+  },100);</script>`,1)
   choice,err=choose(ctx,nil,"",Config{},true,false)
-  if err!=nil||choice.Op!="update"{t.Fatalf("early update %v %v",choice,err)}
+  if err!=nil||choice.Op!="scan"{t.Fatalf("early update %v %v",choice,err)}
+  updateFetch=func(string,int64)([]byte,error){return nil,os.ErrDeadlineExceeded}
+  setup=strings.Replace(original,"</script>",`q('#update').click();
+  const retryUpdate=setInterval(()=>{
+    if(window.result)return;
+    clearInterval(retryUpdate);
+    if(!q('#update').disabled&&q('#warning').textContent==='请重新扫描'&&q('#updateState').textContent)q('#save').click();
+    else finish('cancel');
+  },100);</script>`,1)
+  choice,err=choose(ctx,[]Account{a},"请重新扫描",Config{},false,true)
+  if err!=nil||choice.Op!="save"||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatalf("update failure lost selection %v %v",choice,err)}
   second:=strings.Repeat("a",32)
   shared:=a;shared.Profile=second;shared.Active=false
   other:=shared;other.ID="9000000012345679"

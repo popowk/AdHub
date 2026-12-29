@@ -104,6 +104,24 @@ async function workspace(mode,id){
   }
   return {orgs:[...orgs],rows:[...rows.values()],partial};
  }
+ // Enter through the visible account name so the workbench can finish its
+ // own cross-domain sign-in. Never construct or copy SSO links or tokens.
+ if(mode==='enter'){
+  const [expected,kind,account]=id.split(':');
+  if(org!==expected||!tableKind||tableKind!==kind||!/^\d{5,25}$/.test(account))return false;
+  const cell=await wait(()=>{
+   const t=table();
+   return !t?.busy&&t?.cells.find(c=>parse(c)===account);
+  });
+  if(!cell)return false;
+  const title=text(cell).split('\n')[0].trim();
+  if(!title||/^(ID\s*[:：]|查看|操作|编辑|删除|充值|转账|启用|停用)/i.test(title))return false;
+  const label=list('a,span,div,strong,p',cell).reverse().find(n=>
+   text(n)===title&&!n.closest('button,[role=button],input,form'));
+  if(!label)return false;
+  label.click();
+  return true;
+ }
  if(org!==id||tableKind!==mode)return null;
  const rows=new Map();
  let count;

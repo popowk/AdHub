@@ -20,8 +20,11 @@ section label{overflow-wrap:anywhere}section label small{flex:none}input[type=te
 .source summary{cursor:pointer;color:#545664}.source .login{margin:10px 0 4px}
 .source input[type=text]{flex:1;width:auto;min-width:160px}
 [hidden]{display:none!important}button:disabled{cursor:default;opacity:.45}
+#updateState{color:#555ac8;font-size:13px;margin:9px 0 0}#updateState:empty{display:none}
+#controls[inert]{opacity:.55}#update.available{background:#555ac8;border-color:#555ac8;color:white}
 </style><header><i>A</i> AdHub <small id="version"></small><button id="update">检查并更新</button><button id="rollback" hidden>回退</button></header>
-<h1></h1><p id="note"></p><div class="login"><input id="name" type="text" maxlength="40" aria-label="新账号备注" placeholder="新账号备注（选填）"><button id="add">＋ 添加登录账号</button></div>
+<div id="updateState" role="status" aria-live="polite"></div>
+<div id="controls"><h1></h1><p id="note"></p><div class="login"><input id="name" type="text" maxlength="40" aria-label="新账号备注" placeholder="新账号备注（选填）"><button id="add">＋ 添加登录账号</button></div>
 <p id="warning" role="alert"></p><div id="picked"></div><div id="list"></div>
 <label><input type="checkbox" id="repair">重新配对已选账户（授权到期时使用）</label>
 <section><div class="schedule">
@@ -32,7 +35,7 @@ section label{overflow-wrap:anywhere}section label small{flex:none}input[type=te
 <label><input type="checkbox" id="preview">附带今日预览（暂估，巨量广告上传项目汇总，本地推另含视频汇总）</label></section>
 <p id="timing"></p>
 <p>只同步勾选账户的主体名称、ID 和投放日报。首次配对将替换该广告账户已有的助手授权。取消勾选会停止本机整理，若需撤销授权请在工作台操作。</p>
-<footer><button id="cancel">退出</button><button id="save">仅保存设置</button><button id="run">确认并整理</button></footer>
+<footer><button id="cancel">退出</button><button id="save">仅保存设置</button><button id="run">确认并整理</button></footer></div>
 <script>
 const q=s=>document.querySelector(s);
 const data=__CONFIG__;
@@ -116,9 +119,36 @@ for(const p of profiles){
   }
 }
 refresh();
-let timer,remaining=7;
+let timer,remaining=7,dirty=false;
+q('#controls').addEventListener('input',()=>{dirty=true});
+window.offerUpdate=v=>{
+  if(window.result)return;
+  clearInterval(timer);
+  q('#update').textContent='更新至 v'+v;
+  q('#update').classList.add('available');
+  q('#updateState').textContent='发现新版本，更新成功后自动重新打开助手。';
+  q('#note').textContent='已暂停倒计时，也可以继续使用当前版本。';
+};
+window.updateDone=msg=>{
+  window.result=null;
+  q('#controls').inert=false;
+  q('#update').disabled=q('#rollback').disabled=false;
+  q('#update').textContent='检查并更新';
+  q('#update').classList.remove('available');
+  q('#updateState').textContent=msg;
+  q('#note').textContent='可继续操作，当前选择已保留。';
+};
+
 function finish(op,profile="",source=""){
   clearInterval(timer);
+  if(op==='update'){
+    if(dirty&&!confirm('更新成功会重启助手，未保存的修改会丢失。继续更新？'))return;
+    q('#controls').inert=true;
+    q('#update').disabled=q('#rollback').disabled=true;
+    q('#updateState').textContent='正在检查正式版。如有新版，将下载、校验并重启助手…';
+    window.result={op};
+    return;
+  }
   const ids=boxes.filter(b=>b.checked).map(b=>b.value);
   if(['run','save'].includes(op)&&+rate.value>=0&&!clock.validity.valid){clock.reportValidity();return}
   if(['run','save'].includes(op)&&!ids.length&&!data.saved){q('#warning').textContent='请至少选择一个广告账户。';return}

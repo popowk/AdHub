@@ -122,10 +122,15 @@ func unpack(data []byte)([]byte,error){
  }
  return nil,errors.New("Mac 更新包格式不正确")
 }
-func checkUpdate(get func(string,int64)([]byte,error))(string,error){
- metadata,e:=get(latest,1<<20);if e!=nil{return "",e}
+type fetchRelease func(string,int64)([]byte,error)
+func available(get fetchRelease)(release,error){
+ metadata,e:=get(latest,1<<20);if e!=nil{return release{},e}
  var rel release
- if json.Unmarshal(metadata,&rel)!=nil||rel.Draft||rel.Prerelease||!strings.HasPrefix(rel.Tag,"v")||!semver.MatchString(rel.Tag[1:]){return "",errors.New("无法确认正式版本")}
+ if json.Unmarshal(metadata,&rel)!=nil||rel.Draft||rel.Prerelease||!strings.HasPrefix(rel.Tag,"v")||!semver.MatchString(rel.Tag[1:]){return release{},errors.New("无法确认正式版本")}
+ return rel,nil
+}
+func checkUpdate(get fetchRelease)(string,error){
+ rel,e:=available(get);if e!=nil{return "",e}
  v:=rel.Tag[1:]
  if !newer(v,version){return "已是最新版 v"+version,nil}
  suffix:="win32-x64.exe"
@@ -150,7 +155,25 @@ func checkUpdate(get func(string,int64)([]byte,error))(string,error){
   if launcher!=""&&s.Current.Version==version{previous=s.Current}
   if e=saveState(versions{Current:b,Previous:previous});e!=nil{return "",e}
   if hexDigest.MatchString(s.Previous.Hash)&&s.Previous!=b&&s.Previous!=previous{_=os.Remove(binaryPath(s.Previous))}
-  return "已安装 v"+v+"，下次启动或定时整理生效",nil
+  return "已安装 v"+v,nil
  }
  return "",errors.New("没有匹配当前系统并提供校验值的正式版")
+}
+
+// Start the verified child only after the browser and job lock have been released.
+// The original launcher remains the entry point for shortcuts and scheduled jobs.
+func restartCommand(b build)(*exec.Cmd,error){
+ if !newer(b.Version,version)||!validBuild(b){return nil,errors.New("更新文件校验失败，请重新检查更新")}
+ original:=launcher
+ if original==""{
+  path,err:=os.Executable();if err!=nil{return nil,err}
+  original=path
+ }
+ return exec.Command(binaryPath(b),"--updated","--managed",original),nil
+}
+func restartUpdated()error{
+ cmd,e:=restartCommand(readState().Current)
+ if e!=nil{return e}
+ if e=cmd.Start();e!=nil{return errors.New("更新已保存，请重新打开 AdHub Runner")}
+ return cmd.Process.Release()
 }

@@ -99,6 +99,7 @@ func selected(items []Account,ids []string)[]Account{
  }
  return result
 }
+var restartRequested bool
 func run(daily bool)error{
  lock:=flock.New(filepath.Join(dir,"job.lock"))
  if ok,e:=lock.TryLock();e!=nil||!ok{return errors.New("已有整理任务运行或目录不可用")}
@@ -118,7 +119,7 @@ func run(daily bool)error{
    draft.Catalog=append([]Account(nil),cfg.Catalog...)
    var warning string
    // Render the controls before discovery, including on the first launch.
-   quick:=true
+   quick:=len(os.Args)<2||os.Args[1]!="--updated"
    var choice Choice
    for {
     choice,err=choose(ctx,draft.Catalog,warning,draft,quick,len(cfg.Catalog)>0)
@@ -134,10 +135,12 @@ func run(daily bool)error{
      continue
     }
     if choice.Op=="update"||choice.Op=="rollback"{
-     var message string
-     if choice.Op=="update"{message,err=checkUpdate(download)}else{message,err=rollback()}
-     if err!=nil{warning=err.Error();logLine(warning);quick=false;continue}
-     if choice.Op=="update"&&strings.HasPrefix(message,"已是最新版"){warning=message;quick=false;continue}
+     if choice.Op=="update"{
+      restartRequested=true
+      return nil
+     }
+     message,e:=rollback()
+     if e!=nil{warning=e.Error();logLine(warning);quick=false;continue}
      summary=append(summary,message)
      return nil
     }
@@ -200,5 +203,8 @@ func main(){
   logLine(err.Error())
   if !daily{notify(err.Error())}
   os.Exit(1)
+ }
+ if restartRequested{
+  if e:=restartUpdated();e!=nil{logLine(e.Error());notify(e.Error())}
  }
 }

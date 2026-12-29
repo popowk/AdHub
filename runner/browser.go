@@ -172,16 +172,44 @@ func scanLocal(ctx context.Context,first string,saved []Account)([]Account,strin
  }
  return nil,"未能取得完整账户目录，请登录本地推并确认有可访问的广告账户。"
 }
+var updateFetch fetchRelease=download
 func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,saved bool)(Choice,error){
  var choice Choice
  if items==nil{items=[]Account{}}
  data:=map[string]any{"profiles":cfg.Profiles,"items":items,"warning":warning,"auto":cfg.Auto,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
  html:=strings.Replace(setup,"__CONFIG__",quote(data),1)
  if nav(ctx,"data:text/html;charset=utf-8;base64,"+base64.StdEncoding.EncodeToString([]byte(html)))!=nil{return choice,errors.New("账户选择页无法打开")}
+ // A slow update server must not block login, scanning or the scheduled collector.
+ var notice chan string
+ if quick&&version!="0.0.0"{
+  notice=make(chan string,1)
+  go func(ch chan string,get fetchRelease,installed string){
+   rel,e:=available(get)
+   if e==nil&&newer(rel.Tag[1:],installed){ch<-rel.Tag[1:]}
+  }(notice,updateFetch,version)
+ }
  for ctx.Err()==nil{
+  select{
+  case v:=<-notice:
+   _=chromedp.Run(ctx,chromedp.Evaluate("window.offerUpdate?.("+quote(v)+")",nil))
+   notice=nil
+  default:
+  }
   var done bool
   if err:=chromedp.Run(ctx,chromedp.Evaluate("!!window.result",&done));err!=nil{break}
-  if done{err:=chromedp.Run(ctx,chromedp.Evaluate("window.result",&choice));return choice,err}
+  if done{
+   err:=chromedp.Run(ctx,chromedp.Evaluate("window.result",&choice))
+   if err!=nil||choice.Op!="update"{return choice,err}
+   notice=nil
+   msg,e:=checkUpdate(updateFetch)
+   if e==nil&&strings.HasPrefix(msg,"已安装 v"){
+    logLine(msg+"，准备重新启动")
+    return choice,nil
+   }
+   if e!=nil{msg=e.Error();logLine(msg)}
+   choice=Choice{}
+   if chromedp.Run(ctx,chromedp.Evaluate("window.updateDone("+quote(msg)+")",nil))!=nil{break}
+  }
   time.Sleep(300*time.Millisecond)
  }
  return choice,errors.New("已取消选择")
