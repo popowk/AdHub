@@ -39,7 +39,7 @@ type Account struct{
  Parent string `json:"parent"`
  Active bool `json:"active"`
 }
-type Choice struct{Op string; IDs []string; Auto bool; Repair bool}
+type Choice struct{Timing; Op string; IDs []string; Auto bool; Repair bool}
 
 func chromePath() string{
  home,_:=os.UserHomeDir()
@@ -140,9 +140,9 @@ func scan(ctx context.Context,saved []Account,interactive bool)([]Account,string
  }
  return nil,"未能取得完整账户目录，请登录本地推并确认有可访问的广告账户。"
 }
-func choose(ctx context.Context,items []Account,warning string,auto,quick,saved bool)(Choice,error){
+func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,saved bool)(Choice,error){
  var choice Choice
- data:=map[string]any{"items":items,"warning":warning,"auto":auto,"quick":quick,"saved":saved}
+ data:=map[string]any{"items":items,"warning":warning,"auto":cfg.Auto,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
  html:=strings.Replace(setup,"__CONFIG__",quote(data),1)
  if nav(ctx,"data:text/html;charset=utf-8;base64,"+base64.StdEncoding.EncodeToString([]byte(html)))!=nil{return choice,errors.New("账户选择页无法打开")}
  for end:=time.Now().Add(10*time.Minute);time.Now().Before(end);{
@@ -153,10 +153,10 @@ func choose(ctx context.Context,items []Account,warning string,auto,quick,saved 
  }
  return choice,errors.New("已取消选择")
 }
-func collect(ctx context.Context,a Account,today string)(json.RawMessage,error){
+func collect(ctx context.Context,a Account,today string,preview bool)(json.RawMessage,error){
  if !valid.MatchString(a.ID)||nav(ctx,ads+"data2/standard?advid="+a.ID+"&from=%2Flamp%2Fpc%2Fhome")!=nil{return nil,errors.New("报表页面未打开")}
  var data json.RawMessage
- code:="(async()=>{"+collector+"\nreturn collect("+quote(a.ID)+","+quote(today)+")})()"
+ code:="(async()=>{"+collector+"\nreturn collect("+quote(a.ID)+","+quote(today)+","+quote(preview)+")})()"
  if evaluate(ctx,code,&data,180*time.Second)!=nil{return nil,errors.New("报表读取中断或超时")}
  var r struct{Account,Today,Error string; Project,Video []json.RawMessage}
  if json.Unmarshal(data,&r)!=nil||len(data)>16<<20{return nil,errors.New("报表数据异常")}

@@ -15,7 +15,7 @@ function reportURL(account){
 
 // Runs in a separate Chromium world. Only read the visible standard report.
 // The only clicks allowed here are report tabs, video dimension and page numbers.
-async function collect(account,today){
+async function collect(account,today,preview=false){
   const visible=n=>n&&n.getClientRects().length>0&&getComputedStyle(n).visibility!=='hidden';
   const all=s=>Array.from(document.querySelectorAll(s)).filter(visible);
   const text=n=>n.innerText.trim();
@@ -120,14 +120,17 @@ async function collect(account,today){
     requireValue(rows.length===total,'明细数量与汇总不符');
     const sums=['cents','impressions','clicks','conversions'].map(k=>rows.reduce((s,r)=>s+r[k],0));
     requireValue(sums.every((v,i)=>v===summary[i]),'翻页期间汇总有变化，等待重新核对');
-    return {...range,metric,rows:rows.filter(r=>r.day<today)};
+    const live=preview?rows.filter(r=>r.day===today):[];
+    const totals=live.length?Object.fromEntries(['cents','impressions','clicks','conversions'].map(k=>[k,live.reduce((s,r)=>s+r[k],0)])):null;
+    return {...range,metric,totals,rows:rows.filter(r=>r.day<today)};
   };
   try{
     await wait(()=>tab('项目')&&tab('素材')&&!busy(),'请检查本地推登录状态和标准投放权限');
     checkAccount();
     const project=await read('项目'),video=await read('素材');
     requireValue(project.metric===video.metric&&project.start===video.start&&project.end===video.end,'两份报表的日期或转化口径不一致');
-    return {account,today,start:project.start,metric:project.metric,project:project.rows,video:video.rows};
+    return {account,today,start:project.start,metric:project.metric,project:project.rows,video:video.rows,
+      ...(preview?{preview:{project:project.totals,video:video.totals}}:{})};
   }catch(e){return {error:e.message.slice(0,90)}}
 }
 module.exports={accountFrom,reportURL,collect};

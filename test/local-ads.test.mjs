@@ -81,3 +81,33 @@ test('merchant grouping uses verified string IDs and separates account credentia
  store.desktop.link({op:'revoke',account});
  assert.equal(store.desktop.list().length,2);
 });
+
+import {schedule,due} from '../desktop/guard.cjs';
+test('hourly, legacy 08:00 and user-defined daily slots observe Beijing time and retry windows',()=>{
+  const at=clock=>Date.parse('2026-12-29T'+clock+':00+08:00');
+  assert.equal(due({},at('07:59')),false);
+  assert.equal(due({},at('08:00')),true);
+  const timing=schedule({clock:'08:15',minutes:60,preview:true});
+  const job={timing,lastSuccess:at('10:16')};
+  assert.equal(due(job,at('11:14')),false);
+  assert.equal(due(job,at('11:15')),true);
+  assert.equal(due({...job,retry:at('11:30')},at('11:16')),false);
+  assert.equal(due({...job,timing:{...timing,minutes:0,clock:'13:00'}},at('12:55')),false);
+  assert.equal(schedule({...timing,clock:'25:00'}),null);
+  assert.equal(schedule({...timing,minutes:1}),null);
+});
+test('hourly preview replaces per-level totals without affecting daily reports',t=>{
+  const {store,send}=setup(t);
+  const totals={cents:301,impressions:85,clicks:6,conversions:1};
+  const snap={project:totals,video:null};
+  assert.equal(send({...data,preview:snap}).written,2);
+  assert.equal(send({...data,preview:{...snap,project:{...totals,cents:900}}}).written,0);
+  assert.throws(()=>send({...data,preview:{...snap,project:{...totals,cents:-1}}}),/汇总/);
+  const {preview}=store.desktop.list()[0];
+  assert.equal(preview.project.cents,900);
+  assert.equal(preview.video,null);
+  assert.equal(store.batches('live').length,1);
+  assert.equal(store.review({account,space:'live',level:'plan',platform:'local',start:today,end:today}).objects.length,0);
+  send({...data,preview:{project:null,video:null}});
+  assert.equal(store.desktop.list()[0].preview,null);
+});

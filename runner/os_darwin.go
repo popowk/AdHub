@@ -17,27 +17,32 @@ func notify(msg string){
 end run`
  _=exec.Command("/usr/bin/osascript","-e",script,msg).Run()
 }
-func schedule(enable bool)error{
+func schedule(cfg Config)error{
  home,err:=os.UserHomeDir();if err!=nil{return err}
  label:="pet.tmd.ad.runner"
  agents:=filepath.Join(home,"Library","LaunchAgents")
  file:=filepath.Join(agents,label+".plist")
  domain:=fmt.Sprintf("gui/%d",os.Getuid())
- if !enable{
+ if !cfg.Auto{
   _=exec.Command("/bin/launchctl","bootout",domain+"/"+label).Run()
   e:=os.Remove(file);if os.IsNotExist(e){return nil};return e
  }
- path,err:=os.Executable();if err!=nil{return err}
+ path:=cfg.Path
  if strings.Contains(path,"/AppTranslocation/"){return errors.New("请将应用移入应用程序文件夹")}
  if err=os.MkdirAll(agents,0700);err!=nil{return err}
  var buf strings.Builder
  if err=xml.EscapeText(&buf,[]byte(path));err!=nil{return err}
- run:=time.Now().UTC().Truncate(24*time.Hour).Local()
+ slots,err:=cfg.slots(time.Now());if err!=nil{return err}
+ var times strings.Builder
+ for _,v:=range slots{
+  fmt.Fprintf(&times,"<dict><key>Hour</key><integer>%d</integer><key>Minute</key><integer>%d</integer></dict>",v/60,v%60)
+ }
  content:=fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>Label</key><string>%s</string>
 <key>ProgramArguments</key><array><string>%s</string><string>--daily</string></array>
-<key>StartCalendarInterval</key><dict><key>Hour</key><integer>%d</integer><key>Minute</key><integer>%d</integer></dict></dict></plist>`,label,buf.String(),run.Hour(),run.Minute())
- if err=os.WriteFile(file,[]byte(content),0600);err!=nil{return err}
+<key>StartCalendarInterval</key><array>%s</array></dict></plist>`,label,buf.String(),times.String())
+ if err=os.WriteFile(file+".tmp",[]byte(content),0600);err!=nil{return err}
+ if err=os.Rename(file+".tmp",file);err!=nil{return err}
  _=exec.Command("/bin/launchctl","bootout",domain+"/"+label).Run()
  return exec.Command("/bin/launchctl","bootstrap",domain,file).Run()
 }
