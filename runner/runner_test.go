@@ -44,6 +44,8 @@ func TestRunner(t *testing.T){
   if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?advid="+id);e!=nil{return e}
   var r struct{Project,Video []any;Error string;Preview struct{Project,Video struct{Cents int}}}
   if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',true)})()",&r,50000000000);e!=nil||len(r.Project)!=2||len(r.Video)!=2||r.Preview.Project.Cents!=441||r.Preview.Video.Cents!=441{t.Fatalf("read %v %v",e,r)}
+  var prior struct{Account,Start,End,Error string; Empty,Backfill bool; Project,Video []any}
+  if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',false,{start:'2026-09-01',end:'2026-09-30'})})()",&prior,30000000000);e!=nil||!prior.Empty||!prior.Backfill||prior.Start!="2026-09-01"||prior.End!="2026-09-30"||prior.Account!=id||prior.Project==nil||prior.Video==nil||len(prior.Project)+len(prior.Video)!=0{t.Fatalf("history %v %v",e,prior)}
   a.Active=true
   choice,err:=choose(ctx,[]Account{a},"",Config{},true,true)
   if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatalf("account selection %v %v",choice,err)}

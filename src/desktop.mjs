@@ -1,6 +1,9 @@
 import {createHash} from 'node:crypto';
 import {check,dayNow,shift,date,normalize,digest} from './domain.mjs';
 
+// The standard date picker exposes 750 dates including today. Only settled
+// days are tracked. A gap in coverage is different from a day with no spend.
+const historyDays=749,chunkDays=30;
 const validAccount=id=>typeof id==='string'&&/^[1-9]\d{4,24}$/.test(id);
 const hash=key=>createHash('sha256').update(key).digest('hex');
 const validLink=id=>validAccount(id)||typeof id==='string'&&/^ad:[1-9]\d{4,24}$/.test(id);
@@ -10,13 +13,31 @@ export function desktopStore(db,{write,ingest}){
   db.exec('CREATE TABLE IF NOT EXISTS desktop_logs(id INTEGER PRIMARY KEY,account TEXT,at TEXT,status TEXT,details TEXT) STRICT; CREATE INDEX IF NOT EXISTS desktop_recent ON desktop_logs(account,id)');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_merchants(account TEXT PRIMARY KEY,merchant TEXT,merchantName TEXT,accountName TEXT) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_preview(account TEXT PRIMARY KEY,day TEXT,at TEXT,data TEXT) STRICT');
+  db.exec('CREATE TABLE IF NOT EXISTS desktop_coverage(account TEXT, day TEXT, PRIMARY KEY(account,day)) STRICT');
+  const mark=db.prepare('INSERT OR IGNORE INTO desktop_coverage(account,day) VALUES(?,?)');
+  const coverage=db.prepare('SELECT day FROM desktop_coverage WHERE account=? AND day BETWEEN ? AND ?');
+  const firstSpend=db.prepare("SELECT min(day) AS day FROM facts WHERE space='live' AND platform='local' AND account=? AND level='plan' AND cents>0 AND day<?");
+  function history(account,today=dayNow()){
+    if(account.startsWith('ad:'))return null;
+    const from=shift(today,-historyDays),through=shift(today,-1);
+    const checked=new Set(coverage.all(account,from,through).map(r=>r.day));
+    let next=null;
+    if(checked.size<historyDays){
+      let end=through;
+      while(checked.has(end))end=shift(end,-1);
+      let start=end;
+      for(let i=1;i<chunkDays&&start>from&&!checked.has(shift(start,-1));i++)start=shift(start,-1);
+      next={start,end};
+    }
+    return {from,through,first:firstSpend.get(account,today).day,checked:checked.size,days:historyDays,next};
+  }
   const preview=db.prepare('SELECT at,data FROM desktop_preview WHERE account=? AND day=?');
   function current(account){
     const r=preview.get(account,dayNow());
     return r?{at:r.at,...JSON.parse(r.data)}:null;
   }
   const recent=db.prepare('SELECT at,status,details FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 12');
-  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName FROM desktop_links LEFT JOIN desktop_merchants USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
+  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName FROM desktop_links LEFT JOIN desktop_merchants USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,history:history(t.account),preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
   function log(account,status,details=[]){
     const at=new Date().toISOString();
     db.prepare('INSERT INTO desktop_logs(account,at,status,details) VALUES(?,?,?,?)').run(account,at,status,JSON.stringify(details));
@@ -30,7 +51,13 @@ export function desktopStore(db,{write,ingest}){
   }
   function link({account,fingerprint,op,merchant,merchantName,accountName}){
     check(validLink(account),'投放账户 ID 无效');
+    if(op==='rescan'){
+      check(validAccount(account)&&db.prepare('SELECT 1 FROM desktop_links WHERE account=?').get(account),'请先配对本地推账户');
+      db.prepare('DELETE FROM desktop_coverage WHERE account=?').run(account);
+      return {ok:true};
+    }
     if(op==='revoke'){
+      db.prepare('DELETE FROM desktop_coverage WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_logs WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_preview WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_merchants WHERE account=?').run(account);
@@ -56,26 +83,47 @@ export function desktopStore(db,{write,ingest}){
   const own=db.prepare('INSERT OR REPLACE INTO desktop_rows(account,level,day,objectId,stamp) VALUES(?,?,?,?,?)');
   const previous=db.prepare("SELECT f.*,d.stamp FROM facts f LEFT JOIN desktop_rows d ON d.account=? AND d.level=f.level AND d.day=f.day AND d.objectId=f.objectId WHERE f.space='live' AND f.platform=? AND f.account=? AND f.level=? AND f.day BETWEEN ? AND ?");
   function receive(auth,data){
-    const account=owner(auth),today=dayNow(),end=shift(today,-1);
+    const account=owner(auth),today=dayNow(),yesterday=shift(today,-1);
     check(account&&account===data?.account,'桌面授权与账户不一致');
     const ad=account.startsWith('ad:'),platform=ad?'ad':'local',raw=ad?account.slice(3):account;
     if(data.failure){
-      const reasons={login:ad?'请重新登录巨量广告':'请重新登录本地推',report:'报表读取或汇总核对失败，请查看本机日志',network:'上次连接工作台失败'};
+      const reasons={login:ad?'请重新登录巨量广告':'请重新登录本地推',report:'报表读取或汇总核对失败，请查看本机日志',history:'历史补采中断，已保留进度，下次继续',network:'上次连接工作台失败'};
       check(Object.hasOwn(reasons,data.failure)&&typeof data.failure==='string','未知日志类型');
       return {ok:true,...failure(auth,reasons[data.failure])};
     }
-    check(data.today===today&&date(data.start)>=shift(today,-30)&&data.start<=end,'请重新读取报表日期');
-    check(['线索留资数(计费时间)','转化数'].includes(data.metric),'转化口径无效');
+    const tracked=data.historyVersion===1,backfill=data.backfill===true;
+    check(data.historyVersion===undefined||tracked&&!ad,'此账户不支持历史补采');
+    check(data.backfill===undefined||tracked&&backfill,'历史补采标记无效');
+    const start=date(data.start),end=backfill?date(data.end):yesterday;
+    check(data.today===today&&start<=end&&end<=yesterday,'请重新读取报表日期');
+    if(backfill){
+      const next=history(account,today).next;
+      check(next&&start===next.start&&end===next.end&&data.preview===undefined,'历史进度已变化，请重新整理');
+    }else{
+      check(start>=shift(today,-30)&&(data.end===undefined||data.end===end),'请重新读取报表日期');
+    }
     const {project,video}=data;
     check(Array.isArray(project)&&Array.isArray(video)&&project.length+video.length<=30000,'日报格式或规模不受支持');
-    if(ad)check(data.metric==='转化数'&&data.start===end&&!video.length&&!data.preview?.video,'巨量广告仅接收昨日项目与今日项目预览');
+    const empty=tracked&&data.empty===true;
+    if(empty){
+      check(!project.length&&!video.length&&data.metric===null&&!data.preview,'空报表不能包含明细或预览');
+    }else{
+      check(['线索留资数(计费时间)','转化数'].includes(data.metric),'转化口径无效');
+      if(tracked)check(project.length||video.length||data.preview?.project||data.preview?.video,'报表尚未确认是否为空');
+    }
+    if(tracked&&data.merchant!==undefined){
+      check(validAccount(data.merchant)&&[data.merchantName,data.accountName].every(v=>typeof v==='string'&&v.trim()&&v.length<=120),'商家或广告账户信息不完整');
+      const known=db.prepare('SELECT merchant FROM desktop_merchants WHERE account=?').get(account);
+      check(!known||known.merchant===data.merchant,'商家归属已变化，请先核对并撤销旧配对');
+    }
+    if(ad)check(data.metric==='转化数'&&start===end&&!video.length&&!data.preview?.video,'巨量广告仅接收昨日项目与今日项目预览');
     const unique=new Set(),rows=[],byLevel={};
     for(const [level,items] of [['plan',project],['material',video]]){
       if(ad&&level==='material')continue;
       const block=new Map();
       byLevel[level]=block;
       for(const v of items){
-        check(v&&typeof v.objectId==='string'&&/^\d{1,25}$/.test(v.objectId)&&v.day>=data.start&&v.day<today,'请核对对象 ID 和已结束日期');
+        check(v&&typeof v.objectId==='string'&&/^\d{1,25}$/.test(v.objectId)&&v.day>=start&&v.day<=end,'请核对对象 ID 和已结束日期');
         check(Number.isSafeInteger(v.cents)&&v.cents>=0,'报表金额错误');
         const key=level+'/'+v.day+'/'+v.objectId;
         check(!unique.has(key),'存在重复的投放明细');
@@ -100,6 +148,8 @@ export function desktopStore(db,{write,ingest}){
       }
     }
     return write(()=>{
+      // Pairings created by pre-0.6.3 workbenches lack merchant labels.
+      if(tracked&&data.merchant!==undefined)db.prepare('INSERT OR IGNORE INTO desktop_merchants VALUES(?,?,?,?)').run(account,data.merchant,data.merchantName,data.accountName);
       let skipped=0,conflicts=0;
       const details=[];
       function preserve(old,why){
@@ -137,14 +187,17 @@ export function desktopStore(db,{write,ingest}){
           live=' · 报表暂无今日数据';
         }
       }
-      const status=data.start+' 至 '+end+' · 新增 '+created+'，更新 '+updated+'，相同 '+skipped+'，保留 '+conflicts+' · '+data.metric+live;
+      if(tracked)for(let d=start;d<=end;d=shift(d,1))mark.run(account,d);
+      const result=empty?'暂无投放数据'+(conflicts?'，保留 '+conflicts+' 条旧记录':''):
+        '新增 '+created+'，更新 '+updated+'，相同 '+skipped+'，保留 '+conflicts+' · '+data.metric+live;
+      const status=(backfill?'历史补采 · ':'')+start+' 至 '+end+' · '+result;
       if(conflicts>details.length)details.push('另有 '+(conflicts-details.length)+' 条保留记录');
-      return {ok:true,written:rows.length,created,updated,skipped,conflicts,...log(account,status,details)};
+      return {ok:true,...(tracked?{history:history(account,today)}:{}),written:rows.length,created,updated,skipped,conflicts,...log(account,status,details)};
     });
   }
   function statistics({accounts,level,days}){
     check(Array.isArray(accounts)&&accounts.length>0&&accounts.every(validLink),'请勾选有效的广告账户');
-    check(['plan','material'].includes(level)&&[0,1,7,30].includes(days),'统计维度或日期范围无效');
+    check(['plan','material'].includes(level)&&[0,1,7,30,90,365,historyDays].includes(days),'统计维度或日期范围无效');
     const ids=[...new Set(accounts)],today=dayNow(),start=shift(today,-days),end=days?shift(today,-1):today;
     const links=db.prepare(`SELECT account,merchant,merchantName,accountName FROM desktop_links
       LEFT JOIN desktop_merchants USING(account) WHERE account IN (SELECT value FROM json_each(?))

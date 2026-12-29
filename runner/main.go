@@ -57,18 +57,22 @@ func pair(ctx context.Context,a Account,interactive bool)error{
 }
 
 var client=&http.Client{Timeout:30*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
-func post(key string,data []byte)(string,error){
+type dailyResult struct{OK bool; Status,Error string; Details []string; History *historyProgress}
+func post(key string,data []byte)(dailyResult,error){
  req,_:=http.NewRequest("POST",site+"/api/desktop/daily",bytes.NewReader(data))
  req.Header.Set("Content-Type","application/json")
  req.Header.Set("Authorization","Bearer "+key)
- res,err:=client.Do(req);if err!=nil{return "",errors.New("无法连接工作台")}
+ res,err:=client.Do(req);if err!=nil{return dailyResult{},errors.New("无法连接工作台")}
  defer res.Body.Close()
- var r struct{OK bool;Status,Error string;Details []string}
+ var r dailyResult
  _=json.NewDecoder(io.LimitReader(res.Body,65536)).Decode(&r)
- if res.StatusCode==401{return "",errors.New("配对已失效，请在重新扫描后勾选重新配对")}
- if res.StatusCode!=200||!r.OK||r.Status==""{return "",fmt.Errorf("工作台 HTTP %d %s",res.StatusCode,r.Error)}
+ if res.StatusCode==401{return dailyResult{},errors.New("配对已失效，请在重新扫描后勾选重新配对")}
+ if res.StatusCode==400&&(strings.Contains(r.Error,"发现别的来源或人工更正")||r.Error=="转化口径无效"&&bytes.Contains(data,[]byte(`"empty":true`))){
+  return dailyResult{},errors.New("请先将网页工作台更新至 0.6.9 或更高版本，再重新整理")
+ }
+ if res.StatusCode!=200||!r.OK||r.Status==""{return dailyResult{},fmt.Errorf("工作台 HTTP %d %s",res.StatusCode,r.Error)}
  for _,d:=range r.Details{logLine(d)}
- return r.Status,nil
+ return r,nil
 }
 func syncOne(ctx context.Context,a Account,preview bool)(string,error){
  key,e:=keyring.Get(service,a.ID)
@@ -78,12 +82,14 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
   return "",errors.New("登录失效或商家归属改变，已跳过，请重新扫描")
  }
  today:=time.Now().UTC().Add(8*time.Hour).Format("2006-01-02")
- data,err:=collect(ctx,a,today,preview)
+ if !a.isAd(){return syncLocal(ctx,a,today,preview,func(data []byte)(dailyResult,error){return post(key,data)},collectLocal)}
+ data,err:=collectAdvertising(ctx,a,today,preview)
  if err!=nil{
   _,_=post(key,[]byte(quote(map[string]string{"account":a.ID,"failure":"report"})))
   return "",err
  }
- return post(key,data)
+ result,err:=post(key,data)
+ return result.Status,err
 }
 func selected(items []Account,ids []string)[]Account{
  wanted:=map[string]bool{}
