@@ -1,5 +1,8 @@
 import {$,e,btn,badge,icon,channels,dateTime,fmt} from './view.js';
 
+const raw=id=>id?.startsWith('ad:')?id.slice(3):id;
+const product=id=>id?.startsWith('ad:')?'巨量广告':'本地推';
+const subject=id=>id?.startsWith('ad:')?'巨量广告':id?'本地推 · '+id:'未标注主体';
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
 const download='https://github.com/popowk/AdHub/releases/download/v0.6.5/AdHub-Runner-0.6.5-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
@@ -32,13 +35,12 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       </section>
       <section class="panel pad stack">
         <div class="between wrap"><h2 class="flex">${icon('Monitor')}桌面助手</h2>${badge('','Mac · Windows')}</div>
-        ${location.origin==='https://ad.tmd.pet'?`<p class="note">直接调用本机 Chrome，按登录账号、主体选择广告账户，整理后自动关闭专用窗口。首次运行请登录并确认配对。可设每小时整理，勾选「今日预览」后在这里查看当日汇总。</p>
+        ${location.origin==='https://ad.tmd.pet'?`<p class="note">直接调用本机 Chrome，自动识别巨量广告和本地推，按登录账号、主体选择广告账户，整理后自动关闭专用窗口。首次运行请登录并确认配对。可设每小时整理，勾选「今日预览」后在这里查看当日汇总。</p>
         <div class="tools wrap">${link(download+'darwin-arm64.zip','Mac 轻量版','btn')}${link(download+'win32-x64.exe','Windows EXE','btn')}</div>`:'<p class="note">助手仅连接 ad.tmd.pet。自建工作台可选择官方接口或文件导入。</p>'}
-        ${location.origin==='https://ad.tmd.pet'?`<p class="note">${link('https://github.com/popowk/AdHub/releases/download/v0.6.5/AdHub-Chrome-0.6.5.zip','下载 Chrome 扩展')} · 解压后在 chrome://extensions 开启开发者模式，加载已解压的扩展。在本地推账户页点击配对，同一账户与桌面版二选一。</p>`:''}
         <div class="tools wrap">${link('https://business.oceanengine.com/login?appKey=10168','打开本地推','btn')}${btn('manage-ocean-desktop','下载助手','Download')}</div>
       </section>
-    </div>${info.desktopLinks?.length?`<section class="panel pad stack"><div class="between wrap"><h2>本地推自动整理</h2>${btn('manage-ocean-stats','按主体统计',null,'btn primary')}</div>
-      ${[...groups].map(([id,items])=>`<h3>${id?e(items[0].merchantName)+' · '+e(id):'未标注主体'} · ${items.length} 个广告账户</h3>${items.map(t=>`<div class="between wrap setting-line"><div><b>${e(t.accountName||'账户')} · ${e(t.account)}</b>
+    </div>${info.desktopLinks?.length?`<section class="panel pad stack"><div class="between wrap"><h2>投放自动整理</h2>${btn('manage-ocean-stats','按主体统计',null,'btn primary')}</div>
+      ${[...groups].map(([id,items])=>`<h3>${id?e(items[0].merchantName)+' · '+e(subject(id)):'未标注主体'} · ${items.length} 个广告账户</h3>${items.map(t=>`<div class="between wrap setting-line"><div><b>${e(t.accountName||'账户')} · ${e(raw(t.account))}</b>
         <p class="note">${e(t.status||'已配对，等待首次同步')}</p>
         <p class="note">${t.last?'上次整理 '+dateTime(t.last)+' · ':''}授权${t.expires<=Date.now()?'已过期':'至 '+dateTime(t.expires)}</p>
         ${preview(t.preview)}
@@ -47,10 +49,10 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       </section>`:''}`;
   }
   function desktop(){
-    dialog('下载本地推助手',`<div class="stack setup ocean-guide">
+    dialog('下载投放助手',`<div class="stack setup ocean-guide">
       <section><h3>1. 打开助手</h3>
         <div class="tools wrap">${link(download+'darwin-arm64.zip','Mac · Apple 芯片','btn')}${link(download+'win32-x64.exe','Windows · x64','btn')}</div>
-        <p>仅连接 ad.tmd.pet，需安装 Google Chrome。Mac 解压后移入应用程序，Windows 直接运行 EXE。应用未商业签名或公证。</p>
+        <p>仅连接 ad.tmd.pet，需安装 Google Chrome。升级版工作台自动识别巨量广告和本地推。Mac 解压后移入应用程序，Windows 直接运行 EXE。应用未商业签名或公证。</p>
       </section>
       <section class="setting-line"><h3>2. 按主体选择账户</h3>
         <p>登录巨量后可按主体全选或逐个勾选广告账户。点击「添加登录账号」可在独立窗口继续登录，最后统一保存。新配对会替换该账户原来的助手授权。</p>
@@ -71,15 +73,15 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       <div class="between wrap"><label class="flex"><input type="checkbox" id="entity-all" checked> 全选</label>
         <span class="note" id="entity-count"></span></div>
       <div class="entity-groups">${[...groups.values()].map(list=>`<section>
-        <label><input type="checkbox" checked data-parent><b>${e(list[0].merchantName||'未标注主体')}</b> ${e(list[0].merchant)}</label>
-        ${list.map(t=>`<label><input type="checkbox" name="entity-id" value="${e(t.account)}" checked>${e(t.accountName||'广告账户')} · ${e(t.account)}</label>`).join('')}
+        <label><input type="checkbox" checked data-parent><b>${e(list[0].merchantName||'未标注主体')}</b> ${e(subject(list[0].merchant))}</label>
+        ${list.map(t=>`<label><input type="checkbox" name="entity-id" value="${e(t.account)}" checked>${e(t.accountName||'广告账户')} · ${e(raw(t.account))}</label>`).join('')}
       </section>`).join('')}</div>
       <div class="tools wrap">
         <select id="entity-days" aria-label="统计日期"><option value="0">今日预览</option><option value="1">昨日</option><option value="7" selected>近 7 天（不含今天）</option><option value="30">近 30 天（不含今天）</option></select>
         <select id="entity-level" aria-label="统计层级"><option value="plan">项目</option><option value="material">视频</option></select>
         <button class="btn primary" id="entity-query">统计</button></div>
       <div id="entity-result" class="stack" aria-live="polite"></div>
-      <p class="note">勾选仅用于本次统计，不改变助手的采集设置。缺失数据不记为零。项目和视频请分开看。</p></div>`,'wide');
+      <p class="note">勾选仅用于本次统计，不改变助手的采集设置。缺失数据不记为零。巨量广告助手同步通投与搜索项目，视频仅本地推助手支持。</p></div>`,'wide');
     const root=$('#entity-stats'),all=$('#entity-all'),run=$('#entity-query'),result=$('#entity-result');
     const boxes=[...root.querySelectorAll('[name=entity-id]')];
     let serial=0;
@@ -111,9 +113,9 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
         if(call!==serial||!root.isConnected)return;
         result.innerHTML=`<div class="hint"><b>${data.days?data.start+' 至 '+data.end:'今日暂估'} · ${data.level==='plan'?'项目':'视频'} · 有数据 ${data.total?.count||0} / ${accounts.length} 户</b>
           <p>${summary(data.total)}</p>${data.total?.conversions===null?'各户转化口径不同，暂不合计转化数。':''}</div>
-          ${data.groups.map(g=>`<section class="setting-line"><h3>${e(g.name||'未标注主体')} · ${e(g.id)}</h3>
+          ${data.groups.map(g=>`<section class="setting-line"><h3>${e(g.name||'未标注主体')} · ${e(subject(g.id))}</h3>
             <b>${summary(g.total)}</b>
-            ${g.rows.map(r=>`<p class="note">${e(r.accountName||'广告账户')} · ${e(r.account)}${r.stats?(data.days?' · 有记录 '+r.stats.covered+' 天':' · '+dateTime(r.stats.at)+' · '+e(r.stats.metric)):''}<br>${summary(r.stats)}</p>`).join('')}</section>`).join('')}`;
+            ${g.rows.map(r=>`<p class="note">${e(r.accountName||'广告账户')} · ${e(raw(r.account))}${r.stats?(data.days?' · 有记录 '+r.stats.covered+' 天':' · '+dateTime(r.stats.at)+' · '+e(r.stats.metric)):''}<br>${summary(r.stats)}</p>`).join('')}</section>`).join('')}`;
       }catch(err){if(call===serial)result.textContent=err.message}
       finally{if(call===serial)run.disabled=false}
     };
@@ -146,8 +148,8 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
     const op=b.dataset.act.slice('manage-ocean-'.length);
     if(op==='desktop')return desktop();
     if(op==='stats')return statistics();
-    if(op==='revoke')return dialog('撤销配对',`<p>停止账户 ${e(b.dataset.account)} 的桌面日报上传，已有数据仍会保留。</p>
-      <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-confirm-revoke','撤销配对',null,'btn primary','data-account="'+e(b.dataset.account)+'"')}</div>`);
+    if(op==='revoke')return dialog('撤销配对',`<p>停止账户 ${product(b.dataset.account)+' '+e(raw(b.dataset.account))} 的桌面日报上传，已有数据仍会保留。</p>
+      <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-confirm-revoke','撤销配对',null,'btn primary','data-account="'+product(b.dataset.account)+' '+e(raw(b.dataset.account))+'"')}</div>`);
     if(op==='confirm-revoke'){
       await api('desktop/link',{op:'revoke',account:b.dataset.account});
       modal.close();await refresh(true);return toast('已撤销配对');

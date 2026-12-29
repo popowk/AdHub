@@ -126,3 +126,29 @@ test('subject totals deduplicate IDs, separate same names and levels, exclude mi
   store.desktop.link({op:'revoke',account:second});
   assert.throws(()=>stats([second]),/配对/);
 });
+
+test('ad and local can share the same numeric ID without sharing uploads, spend, attribution or revocation',t=>{
+  const {store,send,auth}=setup(t);
+  const ad='ad:'+account,key=randomBytes(32).toString('hex'),adAuth='Bearer '+key;
+  const link={op:'pair',account:ad,merchant:'ad:测试企业',merchantName:'测试企业',accountName:'测试竞价',fingerprint:createHash('sha256').update(key).digest('hex')};
+  assert.throws(()=>store.desktop.link({...link,merchant:'99999'}),/不完整/);
+  store.desktop.link(link);
+  const v={...data,metric:'转化数',start:yesterday,account:ad,project:[{...row,cents:400}],video:[]};
+  const upload=p=>store.desktop.receive(adAuth,p);
+  assert.throws(()=>send(v),/授权/);
+  assert.throws(()=>upload(data),/授权/);
+  assert.throws(()=>upload({...v,video:[row]}),/巨量广告/);
+  assert.equal(send(data).written,2);
+  assert.equal(upload(v).written,1);
+  assert.equal(upload(v).written,0);
+  assert.equal(upload({...v,project:[{...row,cents:505}]}).updated,1);
+  const stats=accounts=>store.desktop.statistics({accounts,days:1,level:'plan'});
+  assert.equal(stats([account]).total.cents,301);
+  assert.equal(stats([ad]).total.cents,505);
+  assert.equal(stats([ad,account]).total.cents,806);
+  assert.equal(stats([ad,account]).groups.length,2);
+  assert.equal(store.review({account,space:'live',level:'plan',platform:'ad',start:yesterday,end:yesterday}).objects[0].cost,5.05);
+  store.desktop.link({op:'revoke',account:ad});
+  assert(!store.desktop.owner(adAuth));
+  assert.equal(store.desktop.owner(auth),account);
+});

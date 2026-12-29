@@ -37,7 +37,7 @@ func (cfg *Config) prepare()error{
  if !known[""]{return errors.New("默认账号配置缺失")}
  seen,active:=map[string]bool{},map[string]bool{}
  for _,a:=range cfg.Catalog{
-  if !known[a.Profile]||seen[a.key()]||!valid.MatchString(a.ID)||!valid.MatchString(a.Merchant)||a.Active&&active[a.ID]{return errors.New("请检查账号和广告账户配置")}
+  if !known[a.Profile]||seen[a.key()]||!a.confirmed()||a.Active&&active[a.ID]{return errors.New("请检查账号和广告账户配置")}
   seen[a.key()]=true
   if a.Active{active[a.ID]=true}
  }
@@ -116,7 +116,8 @@ func collectProfiles(ctx context.Context,cfg Config,summary *[]string)error{
     if tab.Err()!=nil{return errors.New("整理中断")}
     status,e:=syncOne(tab,a,cfg.Preview)
     if e!=nil{status=e.Error()}
-    line:=p.Name+" · "+a.Title+" / "+a.Name+" ("+a.ID+") · "+status
+    product:="本地推";if a.isAd(){product="巨量广告"}
+    line:=p.Name+" · "+product+" · "+a.Title+" / "+a.Name+" ("+strings.TrimPrefix(a.ID,"ad:")+") · "+status
     logLine(line);*summary=append(*summary,line)
    }
    return nil

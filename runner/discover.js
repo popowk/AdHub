@@ -13,9 +13,9 @@ async function discover(mode,id) {
       const a=new URL(location.href).searchParams.get('advid');
       return /^[1-9]\d{4,24}$/.test(a)?[a]:[];
     }
-    if(location.origin!=='https://business.oceanengine.com'||!location.pathname.startsWith('/ebp/account-manage/bentham/'))return [];
-    if(!list('.ovui-table__head-wrapper').some(n=>text(n).includes('账户信息')))return [];
-    return ids(list('.ovui-table__body-wrapper table.ovui-table tr').map(r=>r.cells[2]).filter(Boolean));
+    if(location.origin==='https://business.oceanengine.com'&&location.pathname.startsWith('/ebp/')&&
+      /^[1-9]\d{4,24}$/.test(new URL(location.href).searchParams.get('ebpid')||''))return ['workbench'];
+    return [];
   }
   if(location.origin!==local||!/^\/lamp\/pc\/account\/?$/.test(location.pathname)||new URL(location.href).searchParams.get('advid')!==id)return null;
   const header=()=>list('button.ovui-dropdown-button,[role=button].ovui-dropdown-button').find(n=>ids([n])[0]===id);

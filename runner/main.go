@@ -49,6 +49,7 @@ func pair(ctx context.Context,a Account)error{
    if keyring.Set(service,a.ID,key)!=nil{return errors.New("系统凭据存储不可用，请重新配对")}
    return nil
   }
+  if status==400&&a.isAd(){return errors.New("请先升级工作台到 0.6.5 或检查原主体配对")}
   if status!=401{return fmt.Errorf("工作台拒绝配对，HTTP %d",status)}
   time.Sleep(2*time.Second)
  }
@@ -72,7 +73,7 @@ func post(key string,data []byte)(string,error){
 func syncOne(ctx context.Context,a Account,preview bool)(string,error){
  key,e:=keyring.Get(service,a.ID)
  if e!=nil||len(key)!=64{return "",errors.New("请重新配对当前账户")}
- if m:=detail(ctx,a.ID);m.Merchant!=a.Merchant||m.ID!=a.ID{
+ if m:=lookup(ctx,a.ID);m.Merchant!=a.Merchant||m.ID!=a.ID{
   _,_=post(key,[]byte(quote(map[string]string{"account":a.ID,"failure":"login"})))
   return "",errors.New("登录失效或商家归属改变，已跳过，请重新扫描")
  }
@@ -90,7 +91,7 @@ func selected(items []Account,ids []string)[]Account{
  used:=map[string]bool{}
  var result []Account
  for _,a:=range items{
-  if valid.MatchString(a.ID)&&valid.MatchString(a.Merchant)&&wanted[a.key()]&&!used[a.ID]{
+  if a.confirmed()&&wanted[a.key()]&&!used[a.ID]{
    a.Active=true
    result=append(result,a)
    used[a.ID]=true
@@ -168,7 +169,8 @@ func run(daily bool)error{
    }
    if len(choice.IDs)>0&&count==0{return errors.New(strings.Join(summary,"\n"))}
    // A rollback to 0.6.4 must never run secondary accounts in the default session.
-   draft.Items=accounts(draft.Catalog,"",true)
+   draft.Items=nil
+   for _,a:=range accounts(draft.Catalog,"",true){if !a.isAd(){draft.Items=append(draft.Items,a)}}
    draft.Auto=choice.Auto&&count>0
    draft.Timing=choice.Timing
    if e:=applyConfig(cfg,draft);e!=nil{return e}
@@ -188,7 +190,7 @@ func run(daily bool)error{
 }
 func main(){
  if len(os.Args)>1&&os.Args[1]=="--self-test"{
-  if len(os.Args)!=3||version!=os.Args[2]||!semver.MatchString(version)||!strings.Contains(setup,"__CONFIG__")||collector==""||directory==""{os.Exit(2)}
+  if len(os.Args)!=3||version!=os.Args[2]||!semver.MatchString(version)||!strings.Contains(setup,"__CONFIG__")||collector==""||directory==""||advertisingScript==""||workspaceScript==""{os.Exit(2)}
   return
  }
  base,err:=os.UserConfigDir();if err!=nil{return}

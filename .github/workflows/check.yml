@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '26'
-      - run: bash -n install.sh && bash -n start.sh && node scripts/build.mjs && node scripts/clients.mjs
+      - run: bash -n install.sh && bash -n start.sh && node scripts/build.mjs
       - uses: actions/upload-artifact@v6
         with:
           name: lite
@@ -102,10 +102,6 @@ jobs:
             sudo apt-get install -y -qq fonts-noto-cjk
           fi
           node test/browser.mjs
-          curl --fail --location --retry 2 --max-time 90 https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1194/chromium-linux.zip -o "$RUNNER_TEMP/chromium.zip"
-          unzip -q "$RUNNER_TEMP/chromium.zip" -d "$RUNNER_TEMP/chrome-test"
-          export EXTENSION_BROWSER="$RUNNER_TEMP/chrome-test/chrome-linux/chrome"
-          node test/chrome.mjs
       - uses: actions/upload-artifact@v6
         if: always() && matrix.runner == 'ubuntu-24.04'
         with:
@@ -193,7 +189,7 @@ jobs:
           version=${BASH_REMATCH[1]}
           tag=v$version
           hot="AdHub-Lite-$version-hot.json"
-          clients=("AdHub-Runner-$version-win32-x64.exe" "AdHub-Runner-$version-darwin-arm64.zip" "AdHub-Chrome-$version.zip")
+          clients=("AdHub-Runner-$version-win32-x64.exe" "AdHub-Runner-$version-darwin-arm64.zip")
           for f in "$hot" "${clients[@]}"; do test -s "$f"; done
           api=repos/$GH_REPO
           if [[ $(gh api "$api/commits/main" --jq .sha) != "$GITHUB_SHA" ]]; then
@@ -207,13 +203,13 @@ jobs:
             fi
           else
             cat > notes.md <<'NOTES'
-          **本地推助手**　仅发布调用本机 Chrome 的 AdHub Runner，停止分发 Electron 完整版。0.6.4 轻量版可在助手内「检查并更新」，下次启动生效。请保留原启动文件。旧完整版用户请退出原助手，改用 Runner 并重新配对。
+          **投放助手**　仅发布调用本机 Chrome 的 AdHub Runner，停止分发 Chrome 扩展和 Electron 完整版。0.6.4 轻量版可在助手内「检查并更新」，下次启动生效。请保留原启动文件。旧完整版用户请退出原助手，改用 Runner 并重新配对。
 
-          **多账号整理**　每个巨量登录在独立 Chrome 环境中按主体选择广告账户。点击「添加登录账号」可继续添加。勾选后统一保存，按设定时间依次整理。相同广告账户只需选一次。仅支持 ad.tmd.pet 的本地推 PC 标准投放。
+          **多账号整理**　每个巨量登录在独立 Chrome 环境中按主体选择广告账户。点击「添加登录账号」可继续添加。勾选后统一保存，按设定时间依次整理。相同广告账户只需选一次。升级版工作台分别识别巨量营销竞价账户和巨量本地推。请先更新 ad.tmd.pet，再在助手重新扫描。巨量广告读取昨日通投和搜索项目，可开启今日预览。视频报表仅本地推支持。
 
           **主体统计**　工作台升级后在「数据来源 → 按主体统计」勾选已配对的主体和广告账户，分开查看项目或视频的消耗、展示、点击和转化。今日预览需在助手勾选。暂估不计入正式日报。
 
-          **安装**　Apple 芯片 Mac 解压 darwin-arm64.zip 后将应用移到「应用程序」。Windows x64 使用 win32-x64.exe。未做商业签名或公证。请安装 Chrome，定时任务需要电脑开机并登录。Chrome 扩展作为可选渠道，同一广告账户仅配对一种客户端。
+          **安装**　Apple 芯片 Mac 解压 darwin-arm64.zip 后将应用移到「应用程序」。Windows x64 使用 win32-x64.exe。未做商业签名或公证。请安装 Chrome，定时任务需要电脑开机并登录。无需浏览器扩展。
 
           **网页版**　已有 Lite 0.5.1 及以上版本可在「系统更新」安装热更新。在「数据来源」进入巨量官方 MCP 授权，勾选账户并粘贴官方连接配置。实际可同步的报表以平台开放工具和账户权限为准。
 
@@ -233,12 +229,12 @@ jobs:
             sleep "$delay"
             if gh api "$api/releases?per_page=100" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" \
               '.[] | select(.tag_name==$tag and .draft and .target_commitish==$sha
-                and (.assets|length)==5 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
+                and (.assets|length)==4 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
               break
             fi
           done
           test -s draft.json
-          jq -e '.assets | length==5' draft.json
+          jq -e '.assets | length==4' draft.json
           for f in "$archive" "$hot" "${clients[@]}"; do
             hash=$(sha256sum "$f" | cut -d' ' -f1)
             jq -e --arg file "$f" --arg digest "sha256:$hash" \

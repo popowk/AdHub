@@ -11,7 +11,7 @@ import (
  "unsafe"
 )
 func notify(msg string){
- title,_:=syscall.UTF16PtrFromString("AdHub · 本地推")
+ title,_:=syscall.UTF16PtrFromString("AdHub · 投放助手")
  body,_:=syscall.UTF16PtrFromString(msg)
  fn:=syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxTimeoutW")
  if fn.Find()==nil{fn.Call(0,uintptr(unsafe.Pointer(body)),uintptr(unsafe.Pointer(title)),0x40000,0,18000)}

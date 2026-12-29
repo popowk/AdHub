@@ -23,7 +23,7 @@ section label{overflow-wrap:anywhere}section label small{flex:none}input[type=te
 <select id="rate"><option value="-1">仅手动</option><option value="0">每天一次</option>
 <option value="15">每 15 分钟</option><option value="30">每 30 分钟</option><option value="60">每小时一次</option></select>
 <label id="anchor"><span></span><input id="clock" type="time" required></label></div>
-<label><input type="checkbox" id="preview">附带今日预览（暂估，仅上传项目、视频各自的汇总）</label></section>
+<label><input type="checkbox" id="preview">附带今日预览（暂估，巨量广告上传项目汇总，本地推另含视频汇总）</label></section>
 <p id="timing"></p>
 <p>只同步勾选账户的主体名称、ID 和投放日报。首次配对将替换该广告账户已有的助手授权。取消勾选会停止本机整理，若需撤销授权请在工作台操作。</p>
 <footer><button id="cancel">退出</button><button id="save">仅保存设置</button><button id="run">确认并整理</button></footer>
@@ -56,7 +56,7 @@ function refresh(){
   const used=new Map(boxes.filter(b=>b.checked).map(b=>[b.account,b]));
   for(const b of boxes){
     b.disabled=!b.checked&&used.has(b.account);
-    b.hint.textContent=b.disabled?'已在其他账号选中 · '+b.account:b.account;
+    b.hint.textContent=(b.disabled?'已在其他账号选中 · ':'')+b.account.replace(/^ad:/,'');
   }
   for(const {all,children} of groups){
     const n=children.filter(b=>b.checked).length;
@@ -83,7 +83,7 @@ for(const p of profiles){
       const label=document.createElement('label'),box=document.createElement('input'),n=document.createElement(bold?'strong':'span'),d=document.createElement('small');
       n.textContent=name;box.type='checkbox';box.hint=d;label.append(box,n,d);sec.append(label);return box;
     }
-    const all=line(rows[0].title+' · 主体 '+id,true);
+    const all=line(rows[0].title+(id.startsWith('ad:')?' · 巨量广告':' · 本地推 · '+id),true);
     const children=rows.map(a=>{
       const b=line(a.name+(a.kind?' · '+a.kind:''),false);
       b.checked=a.active;b.value=p.ID?p.ID+':'+a.id:a.id;
@@ -105,7 +105,7 @@ function finish(op,profile=""){
 }
 for(const op of ['save','update','rollback'])q('#'+op).onclick=()=>finish(op);
 q('#add').onclick=()=>finish('add');q('#cancel').onclick=()=>finish('cancel');q('#run').onclick=()=>finish('run');
-q('#note').textContent='勾选主体可全选下属账户。新登录使用独立 Chrome 窗口，选择完成后统一保存。';
+q('#note').textContent='自动识别巨量广告和本地推。勾选主体可全选下属账户。新登录使用独立 Chrome 窗口，选择完成后统一保存。';
 if(data.quick){
   const count=()=>{q('#note').textContent=remaining+' 秒后自动开始，点击页面任意位置可暂停倒计时。';if(--remaining<0)finish('run')};
   timer=setInterval(count,1000);count();

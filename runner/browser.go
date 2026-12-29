@@ -99,7 +99,7 @@ func seed(ctx context.Context,interactive bool)string{
  if !interactive{end=time.Now().Add(16*time.Second)}
  for time.Now().Before(end)&&ctx.Err()==nil{
   var ids []string
-  if inspect(ctx,"seed","",&ids)==nil&&len(ids)>0&&valid.MatchString(ids[0]){return ids[0]}
+  if inspect(ctx,"seed","",&ids)==nil&&len(ids)>0&&(ids[0]=="workbench"||valid.MatchString(ids[0])){return ids[0]}
   targets,e:=chromedp.Targets(ctx);if e!=nil{return ""}
   for _,t:=range targets{
    if t.Type!="page"||!strings.HasPrefix(t.URL,ads){continue}
@@ -116,10 +116,12 @@ func detail(ctx context.Context,id string)(a Account){
  return
 }
 func scan(ctx context.Context,saved []Account,interactive bool)([]Account,string){
- first:=""
- if len(saved)>0{first=saved[0].ID}
+ first:=seed(ctx,interactive)
+ if first=="workbench"{return workbench(ctx,saved)}
  for attempt:=0;attempt<2;attempt++{
-  if first==""||attempt>0{first=seed(ctx,interactive)}
+  if first==""||attempt>0{
+   for _,old:=range saved{if !old.isAd(){first=old.ID;break}}
+  }
   if !valid.MatchString(first){break}
   if nav(ctx,ads+"account/?advid="+first+"&from=%2Flamp%2Fpc%2Fhome")!=nil{continue}
   var rows []Account
@@ -155,6 +157,7 @@ func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,
  return choice,errors.New("已取消选择")
 }
 func collect(ctx context.Context,a Account,today string,preview bool)(json.RawMessage,error){
+ if a.isAd(){return collectAdvertising(ctx,a,today,preview)}
  if !valid.MatchString(a.ID)||nav(ctx,ads+"data2/standard?advid="+a.ID+"&from=%2Flamp%2Fpc%2Fhome")!=nil{return nil,errors.New("报表页面未打开")}
  var data json.RawMessage
  code:="(async()=>{"+collector+"\nreturn collect("+quote(a.ID)+","+quote(today)+","+quote(preview)+")})()"

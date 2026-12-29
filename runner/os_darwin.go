@@ -13,7 +13,7 @@ import (
 
 func notify(msg string){
  const script=`on run argv
- display dialog (item 1 of argv) with title "AdHub · 本地推" buttons {"完成"} default button "完成" giving up after 18
+ display dialog (item 1 of argv) with title "AdHub · 投放助手" buttons {"完成"} default button "完成" giving up after 18
 end run`
  _=exec.Command("/usr/bin/osascript","-e",script,msg).Run()
 }
