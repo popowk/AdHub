@@ -16,7 +16,6 @@ import (
  "strings"
  "time"
 
- "github.com/gofrs/flock"
  "github.com/zalando/go-keyring"
 )
 
@@ -35,7 +34,7 @@ func store(cfg Config)error{
  if os.WriteFile(path+".tmp",[]byte(quote(cfg)),0600)!=nil||os.Rename(path+".tmp",path)!=nil{return errors.New("无法保存本机任务配置")}
  return nil
 }
-func pair(ctx context.Context,a Account)error{
+func pair(ctx context.Context,a Account,interactive bool)error{
  raw:=make([]byte,32)
  if _,err:=rand.Read(raw);err!=nil{return errors.New("配对初始化失败")}
  key:=hex.EncodeToString(raw)
@@ -49,6 +48,7 @@ func pair(ctx context.Context,a Account)error{
    if keyring.Set(service,a.ID,key)!=nil{return errors.New("系统凭据存储不可用，请重新配对")}
    return nil
   }
+  if status==401&&!interactive{return needLogin}
   if status==400&&a.isAd(){return errors.New("请先升级工作台到 0.6.5 或检查原主体配对")}
   if status!=401{return fmt.Errorf("工作台拒绝配对，HTTP %d",status)}
   time.Sleep(2*time.Second)
@@ -101,9 +101,12 @@ func selected(items []Account,ids []string)[]Account{
 }
 var restartRequested bool
 func run(daily bool)error{
- lock:=flock.New(filepath.Join(dir,"job.lock"))
- if ok,e:=lock.TryLock();e!=nil||!ok{return errors.New("已有整理任务运行或目录不可用")}
- defer lock.Unlock()
+ var release func()
+ defer func(){if release!=nil{release()}}()
+ if daily{
+  unlock,e:=acquire("job");if e!=nil{return e}
+  release=unlock
+ }
  var cfg Config
  data,err:=os.ReadFile(filepath.Join(dir,"accounts.json"))
  if err==nil&&json.Unmarshal(data,&cfg)!=nil{return errors.New("任务配置损坏")}
@@ -112,9 +115,10 @@ func run(daily bool)error{
  var summary []string
  if daily{
   if !cfg.Auto{return nil}
-  return collectProfiles(nil,cfg,&summary)
+  return collectProfiles(cfg)
  }
- err=browser(filepath.Join(dir,"Chrome"),false,func(ctx context.Context)error{
+ var background *Config
+ err=controller(func(ctx context.Context)error{
    draft:=cfg
    draft.Catalog=append([]Account(nil),cfg.Catalog...)
    var warning string
@@ -124,11 +128,11 @@ func run(daily bool)error{
    for {
     choice,err=choose(ctx,draft.Catalog,warning,draft,quick,len(cfg.Catalog)>0)
     if err!=nil{return err}
-    if choice.Op=="scan"||choice.Op=="add"||choice.Op=="source"{
+    if choice.Op=="scan"||choice.Op=="add"||choice.Op=="source"||choice.Op=="login"{
      if e:=draft.mark(choice.IDs);e!=nil{return e}
      draft.Auto=choice.Auto;draft.Timing=choice.Timing
      quick=false
-     warning,err=draft.discover(ctx,choice)
+     warning,err=discoverInBackground(ctx,&draft,choice)
      if err!=nil{warning=err.Error()}
      if warning!=""{logLine(warning)}
      if ctx.Err()!=nil{return errors.New("已取消扫描")}
@@ -146,28 +150,17 @@ func run(daily bool)error{
     }
     if choice.Op!="run"&&choice.Op!="save"{return nil}
     if _,e:=choice.slots(time.Now());e!=nil{return e}
+    if e:=draft.mark(choice.IDs);e!=nil{return e}
+    draft.Auto=choice.Auto;draft.Timing=choice.Timing
+    unlock,e:=acquire("job")
+    if e!=nil{quick=false;warning=e.Error();continue}
+    release=unlock
     break
    }
-   if err:=draft.mark(choice.IDs);err!=nil{return err}
    previous:=map[string]string{}
    for _,a:=range cfg.Catalog{if a.Active{previous[a.ID]=a.Merchant}}
-   hasWorkspace:=false
-   count:=0
-   for i,a:=range draft.Catalog{
-    if !a.Active{continue}
-    paired:=previous[a.ID]==a.Merchant
-    if choice.Repair||!paired{
-     if !hasWorkspace{
-      if nav(ctx,site+"/#data")!=nil{return errors.New("无法打开工作台")}
-      hasWorkspace=true
-     }
-     if e:=pair(ctx,a);e!=nil{
-      summary=append(summary,a.Name+" · "+e.Error())
-      if !paired{draft.Catalog[i].Active=false;continue}
-     }
-    }
-    count++
-   }
+   count,e:=pairAccounts(&draft,previous,choice.Repair,&summary)
+   if e!=nil{return e}
    if len(choice.IDs)>0&&count==0{return errors.New(strings.Join(summary,"\n"))}
    // A rollback to 0.6.4 must never run secondary accounts in the default session.
    draft.Items=nil
@@ -181,9 +174,17 @@ func run(daily bool)error{
     summary=append(summary,fmt.Sprintf("设置已保存 · %d 个登录账号 · %d 个广告账户 · %s",len(draft.Profiles),count,label))
     return nil
    }
-   return collectProfiles(ctx,draft,&summary)
+   background=&draft
+   return nil
  })
- if err==nil&&!daily&&len(summary)>0{
+ if background!=nil&&err==nil{
+  for _,msg:=range summary{logLine(msg)}
+  // The controller and visible Chrome have already exited. Manual and
+  // scheduled collections now share the exact same non-interactive path.
+  if release==nil{return errors.New("后台任务未启动")}
+  if e:=collectProfiles(*background);e!=nil{return e}
+ }
+ if err==nil&&len(summary)>0{
   if len(summary)>8{summary=append(summary[:8],"其余记录请查看工作台同步日志")}
   notify(strings.Join(summary,"\n"))
  }

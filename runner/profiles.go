@@ -9,6 +9,8 @@ import (
  "path/filepath"
  "regexp"
  "strings"
+ "time"
+ "os"
 )
 
 // The empty ID keeps the pre-0.6.5 Chrome directory. Labels are never paths.
@@ -76,10 +78,30 @@ func (cfg *Config) replaceProfile(p Profile,rows []Account){
  for _,old:=range cfg.Profiles{if old.ID==p.ID{return}}
  cfg.Profiles=append(cfg.Profiles,p)
 }
-func withProfile(ctx context.Context,p Profile,hidden bool,fn func(context.Context)error)error{
- if p.ID==""&&ctx!=nil{return fn(ctx)}
+// Every data read, including the default account, gets its own headless
+// browser. The controller has no login data and is never a collection tab.
+var startProfile=launchBrowser
+func withProfile(parent context.Context,p Profile,hidden bool,fn func(context.Context)error)error{
  path,err:=profileDir(p.ID);if err!=nil{return err}
- return browser(path,hidden,fn)
+ if parent.Err()!=nil{return parent.Err()}
+ return startProfile(parent,path,hidden,fn)
+}
+var needLogin=errors.New("登录已过期，请点击「重新登录」")
+func visibleLogin(parent context.Context,p Profile)error{
+ return withProfile(parent,p,false,func(tab context.Context)error{
+  if seed(tab,true)==""{return errors.New("登录未完成，请点「重新登录」再试")}
+  // Allow the official login redirect to settle before closing the window.
+  select{case <-time.After(time.Second):return nil;case <-tab.Done():return tab.Err()}
+ })
+}
+func scanProfile(parent context.Context,p Profile,loginFirst bool,read func(context.Context)error)error{
+ if !loginFirst{
+  err:=withProfile(parent,p,true,read)
+  if !errors.Is(err,needLogin)||parent.Err()!=nil{return err}
+ }
+ // Close the hidden process before opening this same Chrome directory.
+ if err:=visibleLogin(parent,p);err!=nil{return err}
+ return withProfile(parent,p,true,read)
 }
 func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
  var p Profile
@@ -97,11 +119,14 @@ func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
  }
  var warning string
  var rows []Account
- err:=withProfile(ctx,p,false,func(tab context.Context)error{
+ id:=sourceID(c.Source)
+ if c.Op=="source"&&id==""{return "",errors.New("请粘贴本地推或巨量广告账户页链接，也可以直接填本地推广告账户 ID")}
+ path,e:=profileDir(p.ID);if e!=nil{return "",e}
+ _,statErr:=os.Stat(filepath.Join(path,"Default"))
+ loginFirst:=c.Op=="add"||c.Op=="login"||os.IsNotExist(statErr)
+ err:=scanProfile(ctx,p,loginFirst,func(tab context.Context)error{
   saved:=accounts(cfg.Catalog,p.ID,false)
   if c.Op=="source"{
-   id:=sourceID(c.Source)
-   if id==""{return errors.New("请粘贴本地推或巨量广告账户页链接，也可以直接填本地推广告账户 ID")}
    if strings.HasPrefix(id,"ad:"){
     a:=lookup(tab,id)
     if !a.confirmed(){return errors.New("未确认广告账户主体，请先登录并重试")}
@@ -110,9 +135,18 @@ func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
    for i,a:=range rows{
     for _,old:=range saved{if old.ID==a.ID&&old.Merchant==a.Merchant{rows[i].Active=old.Active}}
    }
-  }else{rows,warning=scan(tab,saved,true)}
+  }else{
+   first:=seed(tab,false)
+   if first==""{
+    var expired bool
+    if evaluate(tab,"location.origin==='https://business.oceanengine.com' && location.pathname==='/login' && /登录|验证码/.test(document.body.innerText)",&expired,3*time.Second)==nil&&expired{return needLogin}
+    return errors.New("工作台加载失败，登录状态未确认。请重试或点击「重新登录」。")
+   }
+   rows,warning=scan(tab,saved,first)
+  }
   return nil
  })
+ if ctx.Err()!=nil{return "",errors.New("已停止扫描，保留原有勾选")}
  if err!=nil{return "",err}
  if len(rows)==0{
   if warning==""{warning="账户列表未加载，请重试。"}
@@ -123,25 +157,38 @@ func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
  return warning,nil
 }
 
-func collectProfiles(ctx context.Context,cfg Config,summary *[]string)error{
+var readAndSync=syncOne
+func collectProfiles(cfg Config)error{
+ receipt:=reportReceipt{Running:true}
+ for _,a:=range cfg.Catalog{if a.Active{receipt.Total++}}
+ if receipt.Total==0{return nil}
+ receipt.save()
+ logLine(fmt.Sprintf("后台整理开始 · %d 户",receipt.Total))
  for _,p:=range cfg.Profiles{
   rows:=accounts(cfg.Catalog,p.ID,true)
   if len(rows)==0{continue}
-  err:=withProfile(ctx,p,true,func(tab context.Context)error{
+  processed:=0
+  err:=withProfile(context.Background(),p,true,func(tab context.Context)error{
    for _,a:=range rows{
     if tab.Err()!=nil{return errors.New("整理中断")}
-    status,e:=syncOne(tab,a,cfg.Preview)
-    if e!=nil{status=e.Error()}
+    status,e:=readAndSync(tab,a,cfg.Preview)
+    if e!=nil{status=e.Error()}else{receipt.Success++}
     product:="本地推";if a.isAd(){product="巨量广告"}
-    line:=p.Name+" · "+product+" · "+a.Title+" / "+a.Name+" ("+strings.TrimPrefix(a.ID,"ad:")+") · "+status
-    logLine(line);*summary=append(*summary,line)
+    logLine(p.Name+" · "+product+" · "+a.Title+" / "+a.Name+" ("+strings.TrimPrefix(a.ID,"ad:")+") · "+status)
+    processed++
+    receipt.Finished++
+    receipt.save()
    }
    return nil
   })
   if err!=nil{
-   line:=p.Name+" · "+err.Error()
-   logLine(line);*summary=append(*summary,line)
+   logLine(p.Name+" · "+err.Error())
+   receipt.Finished+=len(rows)-processed
+   receipt.save()
   }
  }
+ receipt.Running=false
+ receipt.save()
+ logLine(fmt.Sprintf("后台整理结束 · 成功 %d 户 · 未完成 %d 户",receipt.Success,receipt.Total-receipt.Success))
  return nil
 }

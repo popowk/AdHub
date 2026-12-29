@@ -20,11 +20,13 @@ section label{overflow-wrap:anywhere}section label small{flex:none}input[type=te
 .source summary{cursor:pointer;color:#545664}.source .login{margin:10px 0 4px}
 .source input[type=text]{flex:1;width:auto;min-width:160px}
 [hidden]{display:none!important}button:disabled{cursor:default;opacity:.45}
+#last{margin:10px 0;padding:10px 12px;border:1px solid #dedfe6;background:white;border-radius:8px;font-variant-numeric:tabular-nums}
+#scanBox{max-width:540px;margin:10vh auto;padding:24px}#scanBox h1{margin:14px 0 6px}#scanBox button{margin-top:10px}
 #updateState{color:#555ac8;font-size:13px;margin:9px 0 0}#updateState:empty{display:none}
 #controls[inert]{opacity:.55}#update.available{background:#555ac8;border-color:#555ac8;color:white}
 </style><header><i>A</i> AdHub <small id="version"></small><button id="update">检查并更新</button><button id="rollback" hidden>回退</button></header>
 <div id="updateState" role="status" aria-live="polite"></div>
-<div id="controls"><h1></h1><p id="note"></p><div class="login"><input id="name" type="text" maxlength="40" aria-label="新账号备注" placeholder="新账号备注（选填）"><button id="add">＋ 添加登录账号</button></div>
+<div id="controls"><h1></h1><p id="last" role="status" hidden></p><p id="note"></p><div class="login"><input id="name" type="text" maxlength="40" aria-label="新账号备注" placeholder="新账号备注（选填）"><button id="add">＋ 添加登录账号</button></div>
 <p id="warning" role="alert"></p><div id="picked"></div><div id="list"></div>
 <label><input type="checkbox" id="repair">重新配对已选账户（授权到期时使用）</label>
 <section><div class="schedule">
@@ -35,11 +37,14 @@ section label{overflow-wrap:anywhere}section label small{flex:none}input[type=te
 <label><input type="checkbox" id="preview">附带今日预览（暂估，巨量广告上传项目汇总，本地推另含视频汇总）</label></section>
 <p id="timing"></p>
 <p>只同步勾选账户的主体名称、ID 和投放日报。首次配对将替换该广告账户已有的助手授权。取消勾选会停止本机整理，若需撤销授权请在工作台操作。</p>
-<footer><button id="cancel">退出</button><button id="save">仅保存设置</button><button id="run">确认并整理</button></footer></div>
+<footer><button id="cancel">退出</button><button id="save">仅保存设置</button><button id="run">后台整理</button></footer></div>
+<section id="scanBox" hidden><strong>AdHub · 投放助手</strong><h1 id="stage"></h1><p id="detail"></p><small id="elapsed" role="status"></small><div><button id="stop" hidden>停止扫描</button></div></section>
 <script>
 const q=s=>document.querySelector(s);
 const data=__CONFIG__;
 const empty=!data.items.length;
+window.reportStatus=msg=>{q('#last').textContent=msg||'';q('#last').hidden=!msg};
+window.reportStatus(data.last);
 if(empty){
   for(const id of ['#run','#save','#picked'])q(id).hidden=true;
   q('#repair').closest('label').hidden=true;
@@ -87,7 +92,8 @@ for(const p of profiles){
   const hasRows=data.items.some(a=>a.profile===p.ID);
   scan.className='scan';scan.textContent=hasRows?'重新扫描':data.warning?'重新扫描':'登录并扫描';
   scan.onclick=()=>finish('scan',p.ID);
-  head.append(title,scan);q('#list').append(head);
+  const login=document.createElement('button');login.textContent='重新登录';login.onclick=()=>finish('login',p.ID);
+  head.append(title,login,scan);q('#list').append(head);
   const alternate=document.createElement('details');
   alternate.className='source';alternate.open=!hasRows&&!!data.warning;
   const caption=document.createElement('summary'),line=document.createElement('div'),source=document.createElement('input'),read=document.createElement('button');
@@ -153,17 +159,26 @@ function finish(op,profile="",source=""){
   if(['run','save'].includes(op)&&+rate.value>=0&&!clock.validity.valid){clock.reportValidity();return}
   if(['run','save'].includes(op)&&!ids.length&&!data.saved){q('#warning').textContent='请至少选择一个广告账户。';return}
   window.result={op,ids,profile,source,name:q('#name').value.trim(),repair:q('#repair').checked,auto:+rate.value>=0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
-  document.body.replaceChildren();const p=document.createElement('p');p.textContent=['scan','source'].includes(op)?'正在核对账户主体，请保持窗口打开。':op==='add'?'请在新的 Chrome 窗口登录另一个巨量账号，扫描后会自动返回。':'正在处理，请稍候。完成后将关闭助手专用 Chrome。';document.body.append(p);
+  window.scanning=['scan','source','login','add'].includes(op);
+  q('header').hidden=q('#controls').hidden=q('#updateState').hidden=true;q('#scanBox').hidden=false;
+  const login=['add','login'].includes(op);
+  q('#stage').textContent=window.scanning?(login?'等待登录并后台扫描':'正在后台核对账户'):(op==='run'?'正在准备后台整理':'正在处理');
+  q('#detail').textContent=window.scanning?'可以最小化此页。需要登录时会打开专用窗口，完成后自动返回账户列表。':op==='run'?'配对完成后助手窗口自动关闭。查看结果请打开工作台「数据来源」，或稍后重新打开助手。':'完成后将关闭助手窗口。';
+  const started=Date.now();
+  const tick=()=>q('#elapsed').textContent='已用时 '+Math.floor((Date.now()-started)/1000)+' 秒';
+  tick();setInterval(tick,1000);
+  q('#stop').hidden=!window.scanning;
+  q('#stop').onclick=()=>{window.scanning=false;q('#stop').disabled=true;q('#stage').textContent='正在停止扫描…'};
 }
 for(const op of ['save','update','rollback'])q('#'+op).onclick=()=>finish(op);
 q('#add').onclick=()=>finish('add');q('#cancel').onclick=()=>finish('cancel');q('#run').onclick=()=>finish('run');
-q('#note').textContent='自动识别巨量广告和本地推。勾选主体可全选下属账户。新登录使用独立 Chrome 窗口，选择完成后统一保存。';
+q('#note').textContent='勾选主体或广告账户后点「后台整理」。助手窗口会关闭，结果可在工作台「数据来源」查看。';
 if(empty){
   q('h1').textContent=data.warning?'等待重新扫描':'连接巨量引擎工作台';
   q('#note').textContent='登录后自动核对巨量广告和本地推账户。完成勾选并保存后才会创建定时任务。';
 }
-if(data.quick&&!data.warning){
-  const count=()=>{q('#note').textContent=remaining+(empty?' 秒后登录并扫描':' 秒后开始整理')+'，点击页面任意位置可暂停倒计时。';if(--remaining<0)finish(empty?'scan':'run')};
+if(data.quick&&!data.warning&&!data.last?.startsWith('后台整理中')){
+  const count=()=>{q('#note').textContent=remaining+(empty?' 秒后登录并扫描':' 秒后在后台整理并关闭此窗口')+'，点击页面任意位置可暂停倒计时。';if(--remaining<0)finish(empty?'scan':'run')};
   timer=setInterval(count,1000);count();
   for(const type of ['pointerdown','keydown','input','change','wheel'])document.addEventListener(type,()=>{clearInterval(timer);q('#note').textContent='倒计时已暂停。可修改账户或重新扫描。'},{once:true});
 }
