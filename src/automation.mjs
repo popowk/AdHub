@@ -1,3 +1,4 @@
+import {selected,visible} from './subjects.mjs';
 import { check, pick, num, ident, platforms, levels, shift, span, windowDays, resolveQuery, digest, BadInput } from './domain.mjs';
 import { getReport, getBreakdown, discoverAccounts } from './ocean.mjs';
 
@@ -62,7 +63,7 @@ export function jobStore(db){
     return db.prepare('SELECT id,completedAt FROM review_tasks WHERE scope=?').get(scope);
   }
   function tasks(limit=20,offset=0,all=false){
-    const filter=all?'':` WHERE completedAt IS NULL AND NOT EXISTS (
+    let filter=all?'':` WHERE completedAt IS NULL AND NOT EXISTS (
       SELECT 1 FROM sync_runs r WHERE r.status='running' AND r.platform=json_extract(query,'$.platform')
         AND r.account=json_extract(query,'$.account') AND r.level=json_extract(query,'$.level')
         AND r.start<=json_extract(query,'$.end') AND r.end>=json_extract(query,'$.start')) AND NOT EXISTS (
@@ -70,6 +71,7 @@ export function jobStore(db){
         AND i.level=json_extract(query,'$.level') AND i.day BETWEEN json_extract(query,'$.start') AND json_extract(query,'$.end')
         AND (i.axis='daily' OR i.axis IN (SELECT value FROM ad_accounts a,json_each(a.dimensions)
           WHERE a.platform=i.platform AND a.account=i.account)))`;
+    if(selected())filter+=(all?' WHERE ':' AND ')+"visible_account(json_extract(query,'$.platform'),json_extract(query,'$.account'))";
     const items=db.prepare('SELECT id,query,createdAt,completedAt FROM review_tasks'+filter+' ORDER BY createdAt DESC,id DESC LIMIT ? OFFSET ?')
       .all(limit,offset).map(t=>({...t,query:JSON.parse(t.query)}));
     return {total:db.prepare('SELECT count(*) n FROM review_tasks'+filter).get().n,items};
@@ -86,7 +88,7 @@ export function jobStore(db){
   }
   return {save,set,begin,finish,enqueue,tasks,complete,find,
     recover:()=>db.exec("UPDATE schedules SET status='error',message='上次运行被中断，请重新执行' WHERE status='running'"),
-    list:()=>db.prepare('SELECT * FROM schedules ORDER BY at,id').all()};
+    list:()=>db.prepare('SELECT * FROM schedules ORDER BY at,id').all().filter(visible)};
 }
 
 export function automation(store,auth,{request=fetch,clock=Date.now}={}){

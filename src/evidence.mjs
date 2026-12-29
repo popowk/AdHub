@@ -42,7 +42,7 @@ export function evidenceService({cpa,creativeReview,review,planning,knowledge,al
       return different;
     }
     if(item.creativeId)changed('creative',[q,item.creativeId],()=>{
-      const data=creativeReview.read({space,id:item.creativeId,platform:q.platform,start:q.start,end:q.end},view);
+      const data=creativeReview.read({space,subject:q.subject,id:item.creativeId,platform:q.platform,start:q.start,end:q.end},view);
       return {snapshot:data.creativeSnapshot,unavailable:!data.canSubmit};
     },'视频关联账户、素材档案或投放对照已变化，请重新核对同一视频。');
     if(item.cpaSnapshot)changed('cpa',[q],()=>{

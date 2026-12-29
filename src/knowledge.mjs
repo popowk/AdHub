@@ -1,6 +1,7 @@
+import {visibleQuery,ideaClause} from './subjects.mjs';
 import { check,digest,num,pick,platforms,word } from './domain.mjs';
 
-const spaceOf=s=>pick(s??'live',['live','demo'],'空间');
+const spaceOf=s=>pick(s??'live',['live'],'空间');
 const modes=['use','avoid','retest'];
 const metrics=['projectCost','cpa'];
 const metricRow=(v,metric)=>({cost:v.cost,volume:v[metric==='cpa'?'conversions':'qualified'],unit:v[metric]});
@@ -25,7 +26,9 @@ export function knowledgeStore(db,{write,studio,idea}){
     pick(kind,['experiment','suggestion'],'依据来源');
     id=num(id,'依据编号');
     if(kind==='experiment'){
-      const t=studio.studies({space,id}).items[0],s=t.spec,r=t.result;
+      const t=studio.studies({space,id}).items[0];
+      if(!t)return null;
+      const s=t.spec,r=t.result;
       if(t.status!=='closed'||t.lastDecision.changed||!['direction','close'].includes(r.status))return null;
       const evidence={kind,id,platform:t.query.platform,account:t.query.account,metric:s.goal,title:s.title,
         start:s.start,end:s.end,left:metricRow(r.a,s.goal),right:metricRow(r.b,s.goal),changePct:-r.improvement,
@@ -48,7 +51,7 @@ export function knowledgeStore(db,{write,studio,idea}){
     return result;
   }
   function candidates(space){
-    const choices=db.prepare(`SELECT 'suggestion' kind,id,ts stamp FROM ideas WHERE space=? AND status='applied'
+    const choices=db.prepare(`SELECT 'suggestion' kind,id,ts stamp FROM ideas WHERE space=? AND status='applied'${ideaClause()}
       UNION ALL SELECT 'experiment',id,updated FROM experiments WHERE space=? AND status='closed' ORDER BY stamp DESC`).all(space,space);
     const result=[];
     for(const c of choices){
@@ -60,6 +63,7 @@ export function knowledgeStore(db,{write,studio,idea}){
   }
   function describe(row,web,detail=false){
     const body=JSON.parse(row.body),ev=body.evidence;
+    if(ev&&!visibleQuery(ev))return null;
     const current=ev?source(row.space,ev.kind,ev.id)?.evidence:null;
     const stale=!!ev&&ev.snapshot!==current?.snapshot;
     if(!web&&(stale||!row.share||row.archived))return null;
@@ -69,7 +73,7 @@ export function knowledgeStore(db,{write,studio,idea}){
       if(detail){
         if(stale)item.latest=current||null;
         item.suggestions=db.prepare(`SELECT id,status,json_extract(payload,'$.title') title FROM ideas
-          WHERE space=? AND json_extract(payload,'$.strategyId')=? ORDER BY id DESC`).all(row.space,row.id);
+          WHERE space=?${ideaClause()} AND json_extract(payload,'$.strategyId')=? ORDER BY id DESC`).all(row.space,row.id);
       }
     }
     return item;
@@ -139,13 +143,5 @@ export function knowledgeStore(db,{write,studio,idea}){
     }),'建议的平台或考核指标与策略不符');
     return {strategyId:item.id,strategySnapshot:item.snapshot,goal:item.metric};
   }
-  function seed(){
-    save({space:'demo',op:'save',title:'工程报价开场与安装实拍分组观察',mode:'retest',platform:'ad',metric:'projectCost',
-      context:'工程商获客，同一地域、相同受众和回访周期。',action:'保留报价问题版作对照，只更换前三秒为安装现场，分别跟踪有效项目成本。',
-      verify:'每组至少 3 个有效项目后复核。回访未齐时不判定优劣。',share:true});
-    save({space:'demo',op:'save',title:'站房改造先核实需求，再评估预算',mode:'use',platform:'local',metric:'projectCost',
-      context:'站房改造项目中，待核实线索占比较高。',action:'按原获客日期补齐建设时间、点位和改造需求的回访统计。',
-      verify:'补齐回访后核对有效项目数和成本。若项目数过少，继续观察。',share:true});
-  }
-  return {list,candidate,validate,seed,change:v=>write(()=>save(v))};
+  return {list,candidate,validate,change:v=>write(()=>save(v))};
 }

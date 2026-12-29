@@ -1,8 +1,9 @@
+import {visibleQuery,visible} from './subjects.mjs';
 import { check,date,dayNow,digest,ident,levels,num,pick,platforms,shift,windowDays,word } from './domain.mjs';
 import { evaluate,scoringGoal } from './insights.mjs';
 
 export const kinds=['budget','bid','audience','creative','schedule','status','other'];
-const spaceOf=s=>pick(s??'live',['live','demo'],'空间');
+const spaceOf=s=>pick(s??'live',['live'],'空间');
 export function adjustmentFields(v){
   check(v&&typeof v==='object','缺少调整内容');
   const kind=pick(v.kind,kinds,'调整类型'),from=word(v.from,180,'调整前'),to=word(v.to,180,'调整后');
@@ -20,7 +21,7 @@ function tally(counts,f){
 const sameScope=(a,b)=>a.level===b.level&&['platform','account','objectId'].every(k=>
   !a[k]||!b[k]||k==='platform'&&(a[k]==='all'||b[k]==='all')||a[k]===b[k]);
 
-export function adjustmentStore(db,{write,records,rules,readIdea,knowledge,journal}){
+export function adjustmentStore(db,{write,records,rules,readIdea,knowledge,journal,historical}){
   db.exec(`CREATE TABLE IF NOT EXISTS adjustments(
     id INTEGER PRIMARY KEY,space TEXT NOT NULL,day TEXT NOT NULL,stamp TEXT NOT NULL,
     signature TEXT NOT NULL,body TEXT NOT NULL,voidAt TEXT,voidReason TEXT
@@ -73,9 +74,12 @@ export function adjustmentStore(db,{write,records,rules,readIdea,knowledge,journ
       result.push({id:'manual-'+row.id,day:row.day,query,idea,change,note,name,
         recordId:row.id,stamp:row.stamp,voidAt:row.voidAt,voidReason:row.voidReason});
     }
-    return result.sort((a,b)=>b.day.localeCompare(a.day)||b.id.localeCompare(a.id,'en',{numeric:true}));
+    return result.filter(r=>visibleQuery(r.query)).sort((a,b)=>b.day.localeCompare(a.day)||b.id.localeCompare(a.id,'en',{numeric:true}));
   }
   function assess(idea,all,id){
+    return historical(idea.observationQuery,()=>evaluateWindow(idea,all,id));
+  }
+  function evaluateWindow(idea,all,id){
     const q=idea.observationQuery;
     const data=records(q,shift(q.start,-idea.days-1),q.end);
     const f=evaluate(idea,data);
@@ -146,6 +150,6 @@ export function adjustmentStore(db,{write,records,rules,readIdea,knowledge,journ
   const targets=space=>db.prepare(`SELECT level,platform,account,objectId,name FROM (
     SELECT level,platform,account,objectId,name,day,
       ROW_NUMBER() OVER (PARTITION BY level,platform,account,objectId ORDER BY day DESC) AS seq
-    FROM facts WHERE space=?) WHERE seq=1 ORDER BY day DESC,level,platform,account,objectId`).all(spaceOf(space));
+    FROM facts WHERE space=?) WHERE seq=1 ORDER BY day DESC,level,platform,account,objectId`).all(spaceOf(space)).filter(visible);
   return {change:v=>write(()=>save(v)),targets,list,assess,effects:(q,web)=>list(q,web,true)};
 }

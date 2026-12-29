@@ -1,7 +1,7 @@
 import { connections } from './connect.js';
 import { $,e,btn,badge,icon,platform,levels,channels,empty,dateTime } from './view.js';
 
-export function management({info,state,jobs,api,heading,field,selectField,dialog,refresh,modal,copy,toast,switchSpace}){
+export function management({info,state,jobs,api,heading,field,selectField,dialog,refresh,modal,copy,toast}){
   const oauth=info.oauth,u=info.updates;
   const upstream=connections({info,dialog,modal,api,refresh,copy,toast});
   const ids=()=>`<datalist id="account-list">${[...new Set([...oauth.accounts,...info.live.map(x=>x.account)])]
@@ -80,11 +80,9 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
       </section></div>`;
   }
   function jobsPage(){
-    if(state.space!=='live')return heading('定时同步只在正式空间运行。')+
-      `<div class="panel">${empty('Clock3','切换到正式空间配置任务','演示报表不会生成自动任务。',btn('manage-live','切换到正式空间','ArrowRight','btn primary'))}</div>`;
     const {schedules,pending,recent}=jobs;
     const item=(j,done=false)=>`<div class="between wrap setting-line"><div><div class="flex wrap">${platform(j.query.platform)}
-      <b>${e(j.query.account)} · ${levels[j.query.level]}</b>${badge(done?'good':'demo',done?'已回传':'待复盘')}</div>
+      <b>${e(j.query.account)} · ${levels[j.query.level]}</b>${badge(done?'good':'medium',done?'已回传':'待复盘')}</div>
       <p class="note">#${j.id} · ${j.query.start} 至 ${j.query.end}${done?' · '+dateTime(j.completedAt):''}</p></div>
       ${done?'<a class="link" href="#ideas">查看建议</a>':btn('manage-copy','复制任务指令','Copy','btn','data-id="'+j.id+'"')}</div>`;
     return heading('按北京时间每天运行，统计截至昨天的完整自然日。',btn('manage-job','新增任务','Plus','btn primary'))+
@@ -121,11 +119,9 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
   async function act(b){
     const op=b.dataset.act.slice(7),id=Number(b.dataset.id)||undefined;
     if(op.startsWith('ocean-'))return upstream.act(b);
-    if(op==='live'){switchSpace('live');return refresh(true)}
     if(op==='setup')return setup();
     if(op==='accounts'){
       modal.close();
-      if(state.space!=='live')switchSpace('live');
       if(location.hash==='#accounts')return refresh(true);
       location.hash='#accounts';return;
     }

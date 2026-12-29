@@ -44,7 +44,7 @@ test('alerts require comparable windows, obey per-space thresholds and can be re
   db.importRows([row({...crm,clicks:60,cost:410})]);
   assert(flags().some(f=>f.code==='cpa'));
   assert.throws(()=>db.resolveAlert({query:q,id:original.id,resolved:false}));
-  db.saveRules({space:'demo',values:{...defaults,changePct:90}});
+  assert.throws(()=>db.saveRules({space:'demo',values:{...defaults,changePct:90}}),/空间/);
   assert(flags().some(f=>f.code==='cpa'));
   db.saveRules({space:'live',values:{...defaults,changePct:90}});
   assert(!flags().some(f=>f.code==='cpa'));

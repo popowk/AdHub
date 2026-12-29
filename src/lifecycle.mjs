@@ -1,3 +1,4 @@
+import {filterAccounts} from './subjects.mjs';
 import { dayNow,shift,span,targetKey } from './domain.mjs';
 
 const delta=(n,b)=>b>0?(n/b-1)*100:null;
@@ -11,6 +12,7 @@ export function lifecycle(db,view,rows,p,today=dayNow(),adsOnly=false,gaps=new S
   for(const k of ['platform','account','objectId'])if(q[k]&&(k!=='platform'||q[k]!=='all')){
     where.push(k+'=?');args.push(q[k]);
   }
+  filterAccounts(where,args);
   const history=db.prepare(`SELECT platform,account,objectId,MIN(day) firstSeen,
     MIN(CASE WHEN cents>0 THEN day END) firstSpend,MAX(CASE WHEN cents>0 THEN day END) lastSpend,
     SUM(cents>0) spendDays,SUM(cents)/100.0 lifetimeCost

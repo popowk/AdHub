@@ -1,3 +1,4 @@
+import {subjectStore,selected,visible,visibleQuery,filterAccounts,ideaClause} from './subjects.mjs';
 import { creativeReviewService } from './creative-review.mjs';
 import { cpaService } from './cpa.mjs';
 import { salesReview } from './sales.mjs';
@@ -24,13 +25,12 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync } from 'node:fs';
 import { check, pick, word, num, normalize, rowKey, digest, targetKey, ident, platforms, resolveQuery, span, shift,
   summarize, priorities, statuses, BadInput } from './domain.mjs';
-import { seedDemo } from './demo.mjs';
 
 const projectDir=fileURLToPath(new URL('../',import.meta.url));
 export const defaultDB=process.env.ADHUB_DB===':memory:'?':memory:':process.env.ADHUB_DB?
   resolve(projectDir,process.env.ADHUB_DB):resolve(projectDir,process.env.ADHUB_DATA_DIR||'data','adhub.sqlite');
 const now=()=>new Date().toISOString();
-export const spaceOf=v=>pick(v??'live',['live','demo'],'空间');
+export const spaceOf=v=>pick(v??'live',['live'],'空间');
 const fields='day,platform,level,account,objectId,name,cents,impressions,clicks,conversions,leads,qualified,pending,quoted,won';
 function within(db,fn) {
   db.exec('BEGIN IMMEDIATE');
@@ -52,7 +52,7 @@ function readIdea({payload,history,...meta}){
   return idea;
 }
 
-export function openStore(filename=defaultDB, demo=true) {
+export function openStore(filename=defaultDB) {
   if(filename!==':memory:')mkdirSync(dirname(filename),{recursive:true,mode:0o700});
   const db=new DatabaseSync(filename);
   db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
@@ -102,10 +102,14 @@ export function openStore(filename=defaultDB, demo=true) {
   const quality=qualityStore(db,{catalog,records,journal});
   const reports=reportStore(db,{write:fn=>within(db,fn),review,quality,records});
   const analysis=analysisStore(db,{write:changed,records,review,rules,catalog,journal});
-  const adjustments=adjustmentStore(db,{write:changed,records,rules,readIdea,knowledge,journal});
   const cpa=cpaService({records,review,rules});
+  const desktop=desktopStore(db,{write:changed,ingest:(rows,source)=>ingest(rows,source,'live',false)});
+  const {scoped,subjects}=subjectStore(db);
+  const historical=(query,fn)=>scoped(query.subject,fn,true);
+  const adjustments=adjustmentStore(db,{write:changed,records,rules,readIdea,knowledge,journal,historical});
   const creativeReview=creativeReviewService(db,{journal,rules,review});
   const evidence=evidenceService({cpa,creativeReview,review,planning,knowledge,allocation,analysis,reports,studio});
+  const inspect=(item,cache)=>historical(item.query,()=>evidence.inspect(item,cache));
   const save=db.prepare(`INSERT INTO facts(space,${fields}) VALUES(${Array(16).fill('?').join(',')})
     ON CONFLICT DO UPDATE SET name=excluded.name,cents=excluded.cents,impressions=excluded.impressions,
     clicks=excluded.clicks,conversions=excluded.conversions,leads=COALESCE(excluded.leads,facts.leads),
@@ -115,7 +119,7 @@ export function openStore(filename=defaultDB, demo=true) {
   const crm=db.prepare('UPDATE facts SET leads=?,qualified=?,pending=?,quoted=?,won=? WHERE space=? AND day=? AND platform=? AND level=? AND account=? AND objectId=?');
   const catalogStmt=db.prepare(`SELECT level,platform,account,MIN(day) start,MAX(day) end,COUNT(*) records,
     COUNT(leads) crmRows FROM facts WHERE space=? GROUP BY level,platform,account ORDER BY end DESC,level DESC,platform`);
-  function catalog(space='live'){return catalogStmt.all(spaceOf(space))}
+  function catalog(space='live'){return catalogStmt.all(spaceOf(space)).filter(visible)}
   function rules(space){
     const row=db.prepare('SELECT v FROM meta WHERE k=?').get('policy:'+spaceOf(space));
     return row?policy(JSON.parse(row.v)):defaults;
@@ -183,10 +187,13 @@ export function openStore(filename=defaultDB, demo=true) {
     for(const [f,v] of Object.entries({platform,account,objectId})) if(v && (f!=='platform'||v!=='all')){
       where.push(f+'=?');args.push(v);
     }
+    filterAccounts(where,args);
     return db.prepare('SELECT '+fields+' FROM facts WHERE '+where.join(' AND ')+' ORDER BY day,platform,account,objectId').all(...args);
   }
   function review(q={},includeInsights=false,showPending=false) {
+    if(q.subject&&selected()?.id!==q.subject)return scoped(q.subject,()=>review(q,includeInsights,showPending));
     const space=spaceOf(q.space);
+    if(q.account)check(visible(q),'账户不属于当前主体');
     const last=catalog(space).find(c=>c.level===(q.level??'plan') && (!q.platform||q.platform==='all'||q.platform===c.platform) && (!q.account||q.account===c.account));
     const query=resolveQuery(q,last?.end),{level,start,end}=query;
     const rows=records(query,shift(start,-span(start,end)),end);
@@ -216,7 +223,7 @@ export function openStore(filename=defaultDB, demo=true) {
     if(includeInsights){
       if(showPending){
         const cache=new Map();
-        view.pendingIdeas=pendingIdeas(db,query).map(it=>({...it,stale:evidence.inspect(idea(space,it.id),cache).stale}));
+        view.pendingIdeas=pendingIdeas(db,query).map(it=>({...it,stale:inspect(idea(space,it.id),cache).stale}));
       }
       const cleared=new Map(db.prepare('SELECT id,ts FROM resolved_alerts WHERE space=?').all(space).map(v=>[v.id,v.ts]));
       view.insights=analyze(view,rows,rules(space),cleared,undefined,journal,q.focus==='ads');
@@ -238,9 +245,9 @@ export function openStore(filename=defaultDB, demo=true) {
   }
   function idea(space,id){
     const row=db.prepare('SELECT id,ts,status,payload,history FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
-    check(row,'建议不存在');return withEffect(row);
+    check(row&&visibleQuery(JSON.parse(row.payload).query),'建议不存在');return withEffect(row);
   }
-  function detailIdea(space,id){return evidence.inspect(idea(space,id))}
+  function detailIdea(space,id){return inspect(idea(space,id))}
   function propose(input) {
     const {query,snapshot,suggestions}=input;
     check(query && typeof query==='object' && query.space && query.start && query.end,'需原样传回复盘查询条件');
@@ -285,10 +292,10 @@ export function openStore(filename=defaultDB, demo=true) {
   function list(space='live',status,limit=100,offset=0) {
     const args=[spaceOf(space)];
     if(status)args.push(pick(status,statuses,'状态'));
-    const filter=' FROM ideas WHERE space=?'+(status?' AND status=?':'');
+    const filter=' FROM ideas WHERE space=?'+(status?' AND status=?':'')+ideaClause();
     const data=db.prepare('SELECT id,ts,status,payload,history'+filter+' ORDER BY id DESC LIMIT ? OFFSET ?')
       .all(...args,num(limit,'数量',200),num(offset,'偏移',1e7));
-    const cache=new Map(),items=data.map(r=>evidence.inspect(withEffect(r),cache));
+    const cache=new Map(),items=data.map(r=>inspect(withEffect(r),cache));
     return {total:db.prepare('SELECT count(*) n'+filter).get(...args).n,items};
   }
   function decide({id,space,status,note,expected,goal,change,staleSnapshot}) {
@@ -300,7 +307,7 @@ export function openStore(filename=defaultDB, demo=true) {
     const event={ts:now(),status,note:note?word(note,500,'操作记录'):''};
     const item=JSON.parse(row.payload);
     if((row.status==='new'&&status==='accepted')||status==='applied'){
-      const result=evidence.inspect({...item,id:Number(id)});
+      const result=inspect({...item,id:Number(id)});
       if(result.stale){
         check(status==='applied','建议依据已变化，请重新分析后再采纳');
         check(result.staleSnapshot===staleSnapshot&&event.note.trim(),'建议依据已变化，请刷新、核对并填写实际执行说明');
@@ -317,63 +324,17 @@ export function openStore(filename=defaultDB, demo=true) {
     db.prepare('UPDATE ideas SET status=?,history=? WHERE id=?').run(status,JSON.stringify(history),id);
     return {id,status};
   }
-  if(demo&&!db.prepare("SELECT 1 FROM meta WHERE k='demo'").get()){
-    within(db,()=>{
-      if(!db.prepare("SELECT 1 FROM meta WHERE k='demo'").get()){
-        seedDemo({ingest,review,propose});
-        db.exec("INSERT INTO meta VALUES ('demo','1')");
-      }
-    });
-  }
-  // A historical, explicitly simulated observation keeps demo scores separate from live decisions.
-  if(demo&&!db.prepare("SELECT 1 FROM meta WHERE k='demo-observation'").get()){
-    within(db,()=>{
-      if(db.prepare("SELECT 1 FROM meta WHERE k='demo-observation'").get())return;
-      for(const o of db.prepare("SELECT DISTINCT platform,account,objectId FROM facts WHERE space='demo' AND level='material'").all()){
-        const scene=['站房改造','工程商获客','车牌识别','充电车位','电梯安全','渠道合作'][Number(o.objectId[2])];
-        if(scene)db.prepare('INSERT OR IGNORE INTO material_labels VALUES(?,?,?,?,?,?)')
-          .run('demo',o.platform,o.account,o.objectId,scene,o.objectId.endsWith('0')?'问题切入':'实拍演示');
-      }
-      const end=catalog('demo').find(c=>c.platform==='ad'&&c.level==='plan')?.end;
-      if(end){
-        const day=shift(end,-11);
-        const sample=review({space:'demo',level:'plan',platform:'ad',account:'8002',objectId:'101',start:shift(day,-7),end:shift(day,-1)});
-        if(sample.objects.length){
-          const [{id}]=propose({...sample,source:'AdHub · 模拟',suggestions:[{
-            title:'测试工程商报价开场',priority:'medium',target:sample.objects[0].key,goal:'projectCost',days:7,
-            evidence:'示例数据，用来演示已执行建议的前后变化。',action:'用安装现场替换开场画面，保持人群和预算一致。',
-            verify:'对比执行前后各 7 天的有效项目成本和项目数。'
-          }]});
-          const history=[{ts:day+'T01:00:00Z',status:'accepted',note:'模拟采纳'},
-            {ts:day+'T02:00:00Z',status:'applied',note:'模拟执行',goal:'projectCost',minimum:3}];
-          db.prepare("UPDATE ideas SET ts=?,status='applied',history=? WHERE id=? AND space='demo'")
-            .run(day+'T00:10:00Z',JSON.stringify(history),id);
-        }
-      }
-      db.exec("INSERT INTO meta VALUES ('demo-observation','1')");
-    });
-  }
-  if(demo&&!db.prepare("SELECT 1 FROM meta WHERE k='demo-studio'").get()){
-    within(db,()=>{
-      if(db.prepare("SELECT 1 FROM meta WHERE k='demo-studio'").get())return;
-      studio.seed();
-      db.exec("INSERT INTO meta VALUES ('demo-studio','1')");
-    });
-  }
-  if(demo&&!db.prepare("SELECT 1 FROM meta WHERE k='demo-planning'").get()){
-    within(db,()=>{
-      if(db.prepare("SELECT 1 FROM meta WHERE k='demo-planning'").get())return;
-      planning.seed();knowledge.seed();
-      db.exec("INSERT INTO meta VALUES ('demo-planning','1')");
-    });
-  }
-  if(demo&&!db.prepare("SELECT 1 FROM meta WHERE k='demo-breakdowns'").get()){
-    within(db,()=>{
-      if(db.prepare("SELECT 1 FROM meta WHERE k='demo-breakdowns'").get())return;
-      analysis.seed();
-      db.exec("INSERT INTO meta VALUES ('demo-breakdowns','1')");
-    });
-  }
+  // Preserve any manually uploaded originals and their metadata. They are never
+  // linked to a real account by this migration.
+  if(!db.prepare("SELECT 1 FROM meta WHERE k='live-only-v1' AND NOT EXISTS(SELECT 1 FROM meta WHERE k='demo')").get())within(db,()=>{
+    for(const table of ['facts','batches','ideas','material_labels','resolved_alerts','creative_links',
+      'experiments','budget_goals','strategies','adjustments','breakdowns','report_periods','report_queue'])
+      db.exec(`DELETE FROM ${table} WHERE space='demo'`);
+    db.exec(`DELETE FROM creatives WHERE space='demo' AND id NOT IN (SELECT assetId FROM creative_media);
+      UPDATE creatives SET space='archived-upload' WHERE space='demo';
+      DELETE FROM meta WHERE k IN ('demo','demo-observation','demo-studio','demo-planning','demo-breakdowns','mcp:demo','policy:demo');
+      INSERT OR IGNORE INTO meta VALUES('live-only-v1','1');`);
+  });
   reports.update();
   return {
     cpa,creativeReview,
@@ -381,7 +342,7 @@ export function openStore(filename=defaultDB, demo=true) {
     catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
-    desktop:desktopStore(db,{write:changed,ingest:(rows,source)=>ingest(rows,source,'live',false)}),
+    desktop,scoped,subjects,
     readWebPassword:()=>db.prepare("SELECT v FROM meta WHERE k='web-password'").get()?.v,
     replaceWebPassword:(expected,value)=>{
       if(expected===undefined)return db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES('web-password',?)").run(value).changes===1;
@@ -397,11 +358,11 @@ export function openStore(filename=defaultDB, demo=true) {
       if(!crmOnly)journal.confirmed(rows);
       return result;
     }),
-    submit:input=>within(db,()=>{
+    submit:input=>scoped(input.query?.subject,()=>within(db,()=>{
       const receipts=propose(input);
       jobs.complete(input,receipts);
       return receipts;
-    }),
+    })),
     decide:args=>changed(()=>decide(args)),
     revision:()=>revision.get()?.v||'0',
     batches:space=>db.prepare('SELECT * FROM batches WHERE space=? ORDER BY id DESC LIMIT 30').all(spaceOf(space)),

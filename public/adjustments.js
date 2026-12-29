@@ -31,7 +31,7 @@ export function executed(item){
   const last=item.history.at(-1);
   return item.status==='applied'&&last?.change?`<div><h3>实际调整 · ${kinds[last.change.kind]}</h3>${details(last.change)}</div>`:'';
 }
-const query=s=>({space:s.space,platform:s.logPlatform,...(s.logLevel?{level:s.logLevel}:{}),
+const query=s=>({space:s.space,...s.subject?{subject:s.subject}:{},platform:s.logPlatform,...(s.logLevel?{level:s.logLevel}:{}),
   ...(s.logGoal?{goal:s.logGoal}:{}),...(s.logStart?{start:s.logStart,end:s.logEnd}:{}),
   ...(s.logTab==='effects'?{}:{type:s.logTab}),...(s.logGroup?{group:s.logGroup}:{})});
 export async function adjustmentRequest(state,api){
@@ -83,7 +83,7 @@ export function adjustmentCenter({state,data,info,api,dialog,modal,field,selectF
     const preferred=key?state.level+'/'+key:id(targets.find(r=>(!state.logLevel||r.level===state.logLevel)&&
       (state.logPlatform==='all'||state.logPlatform===r.platform))||targets[0]);
     const items=targets.map(r=>({id:id(r),label:r.name+' · '+scope(r)}));
-    dialog('记录投放调整',`<div class="hint">${state.space==='demo'?'演示空间 · ':''}请填写已在广告平台完成的操作。采纳 AI 建议后，在建议中记录执行即可，无需重复登记。</div>
+    dialog('记录投放调整',`<div class="hint">请填写已在广告平台完成的操作。采纳 AI 建议后，在建议中记录执行即可，无需重复登记。</div>
       ${field('查找计划或素材','<input id="adj-search" type="search" placeholder="名称、账户或对象 ID">')}
       ${field('投放对象','<select id="adj-target"></select>')}
       ${form(field,selectField)}

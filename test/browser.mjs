@@ -1,3 +1,4 @@
+import {createFixture} from './fixtures.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {checkAllocation,checkAccounts} from './account-browser.mjs';
 import { checkAnalysis,checkBreakdown } from './analysis-browser.mjs';
@@ -21,6 +22,7 @@ const token=randomBytes(24).toString('hex'), password=randomBytes(15).toString('
 const origin='http://127.0.0.1:18787';
 for(const name of ['app.js','server.mjs','mcp.mjs','package.json','runtime.mjs','src','public'])
   cpSync(join(process.env.ADHUB_TEST_ROOT||'.',name),join(dir,name),{recursive:true});
+createFixture(join(dir,'test.sqlite')).close();
 const srv=spawn(process.execPath,['--import',resolve('test/fake-network.mjs'),'app.js'],{cwd:dir,env:{
   ADHUB_OCEAN_APP_ID:'1234',ADHUB_OCEAN_SECRET:'local-test-app-only',
   PATH:process.env.PATH,ADHUB_DB:join(dir,'test.sqlite'),ADHUB_DATA_DIR:join(dir,'persist'),ADHUB_PORT:'18787',
@@ -118,6 +120,17 @@ try{
   const subjects=await context.newPage();
   await subjects.setViewportSize({width:360,height:780});
   await subjects.goto(origin+'/#data');
+  await subjects.waitForSelector('#subject',{state:'attached'});
+  assert.equal(await subjects.locator('#subject option').count(),4);
+  assert.equal(await subjects.locator('#subject option[value="10001"]').innerText(),'同名主体 · 本地推 · 10001 · 2 个账户');
+  await subjects.selectOption('#subject','10001',{force:true});
+  await subjects.getByText('还没有正式数据',{exact:true}).waitFor({timeout:9000});
+  assert.equal(await subjects.locator('[data-act=open-data]').count(),0);
+  await subjects.reload();
+  await subjects.getByText('还没有正式数据',{exact:true}).waitFor({timeout:9000});
+  assert.equal(await subjects.inputValue('#subject'),'10001');
+  await subjects.selectOption('#subject','',{force:true});
+  await subjects.waitForSelector('[data-act=open-data]');
   await subjects.click('[data-act="manage-ocean-stats"]',{timeout:9000});
   await subjects.uncheck('#entity-all');
   assert(await subjects.isDisabled('#entity-query'));
@@ -164,7 +177,7 @@ try{
   await desktopPage.fill('#paste-daily','');
   assert(await desktopPage.isDisabled('#commit'));
   await desktopPage.close();
-  assert.equal(await page.evaluate(async()=>(await (await fetch('/api/info')).json()).live.length),0);
+  assert.equal(await page.evaluate(async()=>(await (await fetch('/api/info')).json()).live.length),4);
   console.log('Passed: mobile connection, masked official config, disconnection and desktop preview without writing');
   await page.setViewportSize({width:1440,height:920});
   await click('.side a[href="#home"]');await heading('投放总览');
@@ -191,7 +204,7 @@ try{
   await page.selectOption('#cpa-filter','up');
   await page.selectOption('#cpa-filter','all');
   const [csvCPA]=await Promise.all([page.waitForEvent('download'),page.click('#cpa-export')]);
-  assert.match(csvCPA.suggestedFilename(),/demo-CPA-plan/);
+  assert.match(csvCPA.suggestedFilename(),/live-CPA-plan/);
   await page.setViewportSize({width:360,height:800});
   assert(await page.locator('.cpa-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
   await byAction('close').click();
@@ -229,7 +242,7 @@ try{
   await page.waitForSelector('#sales-table tbody tr');
   assert(await page.locator('.sales-dialog').getByText(/已排除近期/).count());
   const [salesCSV]=await Promise.all([page.waitForEvent('download'),page.click('#sales-export')]);
-  assert.match(salesCSV.suggestedFilename(),/demo-material-sales/);
+  assert.match(salesCSV.suggestedFilename(),/live-material-sales/);
   await page.setViewportSize({width:360,height:800});
   assert(await page.locator('.sales-dialog').evaluate(d=>d.scrollWidth<=d.clientWidth+1));
   await page.selectOption('#sales-age','30');
@@ -265,12 +278,23 @@ try{
   await click('[data-act=detail]');await page.waitForSelector('dialog #detail-plot svg');
   await byAction('close').click();
   await page.setViewportSize({width:1280,height:800});
+  await checkClients(join(dir,'test.sqlite'),origin,token,true);
+  // End the synthetic-data phase before exercising first import in this same temporary site.
+  const clean=new DatabaseSync(join(dir,'test.sqlite'));
+  for(const table of ['creative_links','creative_media','creatives','experiments','strategies','budget_goals','material_labels',
+    'adjustments','breakdowns','report_periods','report_queue','resolved_alerts','ideas','facts','batches'])
+    clean.exec('DELETE FROM '+table);
+  clean.exec("DELETE FROM meta WHERE k='policy:live'");
+  clean.close();
+  await page.reload();
+  await page.getByText('当前范围暂无报表',{exact:true}).waitFor();
+  assert.equal(await page.locator('#subject option').count(),1);
   await click('[data-act=import]');
   await page.setInputFiles('#file',{name:'plan.csv',mimeType:'text/csv',buffer:Buffer.from(
     '日期,账户ID,素材ID,名称,消耗(元),展示,点击,转化数,去重留资,有效项目,待核实,已报价,已成交\n2026-10-02,123,9007199254740993,回传测试素材,200,1100,58,3,3,2,1,1,0\n')});
   await page.click('#commit');
   await page.getByText('回传测试素材',{exact:true}).first().waitFor();
-  assert.equal(await page.locator('#space').inputValue(),'live');
+  assert.equal(await page.locator('#subject').inputValue(),'');
   const {query,snapshot,objects}=await tool('get_review',{level:'material'});
   assert.equal(objects[0].projectCost,100);
   assert.equal(objects[0].objectId,'9007199254740993');
@@ -336,7 +360,7 @@ try{
   await page.getByText('已绑定 OAuth',{exact:true}).first().waitFor();
   assert(!page.url().includes('auth_code'));
   await byAction('manage-accounts').click();await heading('账户管理');
-  assert.equal(await page.inputValue('#space'),'live');
+  assert.equal(await page.inputValue('#subject'),'');
   assert(await byAction('ac-discover').isVisible());
   const info=await page.evaluate(async()=>await (await fetch('/api/info')).json());
   assert(!JSON.stringify(info).includes('private-credential'));

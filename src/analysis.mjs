@@ -1,3 +1,4 @@
+import {filterAccounts} from './subjects.mjs';
 import {aggregate,check,dayNow,digest,normalize,num,pick,rowKey,span,targetKey,word} from './domain.mjs';
 import {lifecycle} from './lifecycle.mjs';
 import {fields} from './feedback.mjs';
@@ -129,6 +130,7 @@ export function analysisStore(db,{write,records,review,rules,catalog,journal}){
     if(platform!=='all'){clauses.push('platform=?');args.push(platform)}
     if(account){clauses.push('account=?');args.push(account)}
     if(objectId){clauses.push('objectId=?');args.push(objectId)}
+    filterAccounts(clauses,args);
     const raw=weekly?rows.map(r=>({...r,bucket:weekdays[(new Date(r.day).getUTCDay()+6)%7]})):
       db.prepare('SELECT * FROM breakdowns WHERE '+clauses.join(' AND ')+' ORDER BY day,platform,account,objectId,bucket').all(...args);
     const daily=Map.groupBy(raw,rowKey),groups=Map.groupBy(raw,r=>r.bucket);
@@ -201,15 +203,5 @@ export function analysisStore(db,{write,records,review,rules,catalog,journal}){
     return {analysisDimension:result.dimension,analysisSnapshot:result.analysisSnapshot,
       ...(result.dimension==='lifecycle'?{analysisFocus:result.analysisFocus||'all'}:{})};
   }
-  function seed(){
-    const rows=db.prepare("SELECT * FROM facts WHERE space='demo' ORDER BY day,platform,account,objectId").all();
-    for(const r of rows)for(const axis of axes){
-      const names=axis==='province'?['山东','江苏','浙江']:axis==='city'?['济南','南京','杭州']:['08','11','14','17','20'];
-      const weights=names.length===3?[.46,.34,.2]:[.11,.23,.14,.18,.34];
-      const part=(n,i)=>Math.round(n*weights.slice(0,i+1).reduce((s,n)=>s+n,0))-Math.round(n*weights.slice(0,i).reduce((s,n)=>s+n,0));
-      names.forEach((b,i)=>add.run('demo',axis,r.level,r.day,r.platform,r.account,r.objectId,b,
-        ...metrics.map(k=>part(r[k],i)),null,null,null,null,null));
-    }
-  }
-  return {preview,apply,sync,read,validate,seed};
+  return {preview,apply,sync,read,validate};
 }

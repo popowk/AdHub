@@ -1,3 +1,4 @@
+import {visible} from './subjects.mjs';
 import {check,dayNow,ident,levels,pick,platforms,windowDays,word} from './domain.mjs';
 import {axes} from './analysis.mjs';
 
@@ -37,7 +38,7 @@ export function accountStore(db,{write,catalog,jobs}){
     for(const r of catalog('live'))group(r).data.push(r);
     for(const r of jobs.list())group(r).tasks.push(r);
     for(const r of db.prepare('SELECT * FROM ad_sync_status ORDER BY finished DESC').all())group(r).latest.push(r);
-    return {items:[...all.values()].sort((a,b)=>a.team.localeCompare(b.team,'zh')||key(a).localeCompare(key(b)))};
+    return {items:[...all.values()].filter(visible).sort((a,b)=>a.team.localeCompare(b.team,'zh')||key(a).localeCompare(key(b)))};
   }
   function save(v){
     const items=selected(v.accounts);

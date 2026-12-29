@@ -24,7 +24,7 @@ export async function checkPlanning({page,tool,click,byAction,heading,width}){
   await page.waitForSelector('dialog .pl-chart');
   assert.equal(await page.locator('dialog img').count(),0);
   const goalId=Number(await page.getAttribute('dialog [data-act=pl-edit-goal]','data-id'));
-  const getGoal=async()=> (await tool('get_goals',{space:'demo',id:goalId})).items[0];
+  const getGoal=async()=> (await tool('get_goals',{space:'live',id:goalId})).items[0];
   assert.equal((await getGoal()).spec.budget,3000.26);
   await act('edit-goal');
   assert(await page.locator('#pl-account').isDisabled());
@@ -42,7 +42,7 @@ export async function checkPlanning({page,tool,click,byAction,heading,width}){
   await page.fill('#pl-name','回访周期复核');await page.fill('#pl-context','测试环境');
   await act('save-strategy');
   await page.waitForSelector('dialog [data-act=pl-edit-strategy]');
-  const search=()=>tool('get_strategies',{space:'demo',search:'回访周期复核'});
+  const search=()=>tool('get_strategies',{space:'live',search:'回访周期复核'});
   assert.equal((await search()).total,0);
   await act('edit-strategy');await page.check('#pl-share');await act('save-strategy');
   await page.waitForSelector('dialog [data-act=pl-ask-strategy]');

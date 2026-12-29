@@ -1,3 +1,4 @@
+import {fixtureStore} from './fixtures.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openStore } from '../src/store.mjs';
@@ -18,8 +19,8 @@ const read=(db,name,args={})=>{
   const r=tool(db,name,args);assert(!r.isError,r.content[0].text);
   return r.structuredContent;
 };
-function create(t,demo=false){
-  const db=openStore(':memory:',demo);
+function create(t,samples=false){
+  const db=samples?fixtureStore(t):openStore(':memory:');
   t.after(()=>db.close());
   db.importRows(rows);
   return db;
@@ -107,7 +108,7 @@ test('goals preserve per-level isolation, enforce overlapping scopes and revisio
   p.change(spec);
   assert.throws(()=>p.change({...archived,op:'restore'}),/重叠/);
   assert.equal(p.list({status:'archived'}).total,1);
-  assert.equal(p.list({space:'demo'}).total,0);
+  assert.throws(()=>p.list({space:'demo'}),/空间/);
 });
 
 test('strategy sharing is opt-in, platform-scoped and revocable, and MCP cannot publish or modify entries',t=>{
@@ -141,20 +142,20 @@ test('strategy sharing is opt-in, platform-scoped and revocable, and MCP cannot 
 
 test('applied suggestions can become strategies without exposing operator notes and are withheld after revocation',t=>{
   const db=create(t,true),k=db.knowledge;
-  const candidate=k.list({space:'demo',status:'candidates'},true).items[0];
+  const candidate=k.list({space:'live',status:'candidates'},true).items[0];
   assert.equal(candidate.evidence.kind,'suggestion');
-  const save={...manual,space:'demo',origin:candidate.evidence,share:true};
+  const save={...manual,space:'live',origin:candidate.evidence,share:true};
   const created=k.change(save);
-  const q={space:'demo',id:created.id};
-  assert.equal(k.list({space:'demo',status:'candidates'},true).total,0);
-  assert.equal(k.candidate({space:'demo',kind:'suggestion',id:candidate.evidence.id}).existing,created.id);
+  const q={space:'live',id:created.id};
+  assert.equal(k.list({space:'live',status:'candidates'},true).total,0);
+  assert.equal(k.candidate({space:'live',kind:'suggestion',id:candidate.evidence.id}).existing,created.id);
   assert.throws(()=>k.change(save),/已经/);
   const visible=read(db,'get_strategies',q).items[0];
   assert.equal(visible.platform,'ad');
   assert(!JSON.stringify(visible).includes('模拟采纳'));
-  db.decide({space:'demo',id:candidate.evidence.id,status:'accepted',expected:'applied',note:'内部工作记录'});
+  db.decide({space:'live',id:candidate.evidence.id,status:'accepted',expected:'applied',note:'内部工作记录'});
   assert(tool(db,'get_strategies',q).isError);
-  assert.equal(k.list({space:'demo',status:'review'},true).total,1);
+  assert.equal(k.list({space:'live',status:'review'},true).total,1);
   assert.throws(()=>k.change({...save,...created}),/变化/);
 });
 
@@ -184,6 +185,6 @@ test('experiment evidence is pinned until a human reviews changed metrics and co
   assert.throws(()=>k.change({...manual,...stored,origin:ev,share:true}),/变化/);
   k.change({...manual,...stored,origin:latest,share:true});
   assert.equal(readAll().items[0].evidence.changePct,-50);
-  assert.equal(db.planning.list({space:'demo'}).total,0);
+  assert.throws(()=>db.planning.list({space:'demo'}),/空间/);
   assert.equal(db.planning.list().today,dayNow());
 });

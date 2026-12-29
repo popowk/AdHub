@@ -16,7 +16,7 @@ const day='2025-11-03',account='9007199254740993',objectId='001',platform='local
 const base={day,platform,level,account,objectId};
 const row=(o={})=>({...base,name:'站房  实拍',cost:140,impressions:1200,clicks:50,conversions:7,...o});
 const crm=(o={})=>({leads:8,qualified:4,pending:1,quoted:2,won:1,...o});
-const create=(t,demo=false)=>{const db=openStore(':memory:',demo);t.after(()=>db.close());return db};
+const create=t=>{const db=openStore(':memory:');t.after(()=>db.close());return db};
 const call=(db,name,args={})=>rpc(db,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:JSON.parse(JSON.stringify(args))}}).result;
 const read=(db,name,args={})=>{const c=call(db,name,args);assert(!c.isError,c.content[0].text);return c.structuredContent};
 const add=(db,rows,options={})=>db.feedback.apply({rows,snapshot:db.feedback.preview({rows}).snapshot,...options});
@@ -61,7 +61,7 @@ test('line-level CRM collapses identical leads locally and blocks conflicting st
 });
 
 test('matching is live-only, exact ID wins over name, cross-platform or level ambiguity needs a matching manual choice',t=>{
-  const db=create(t,true);
+  const db=create(t);
   db.importRows([row(),row({level:'plan'}),row({platform:'ad'}),row({account:'42'}),row({objectId:'002',name:'车牌识别'})]);
   const input={day,objectId,...crm()};
   const a=db.feedback.preview({rows:[input]}).items[0];
@@ -78,7 +78,8 @@ test('matching is live-only, exact ID wins over name, cross-platform or level am
   assert.deepEqual(b.items.map(x=>x.status),['ambiguous','ready','missing','unchanged']);
   assert.equal(b.items[1].method,'name');
   assert.throws(()=>db.feedback.preview({space:'demo',rows:[input]}));
-  const testDay=db.catalog('demo')[0].end;
+  assert.throws(()=>db.catalog('demo'),/空间/);
+  const testDay=day;
   assert.equal(db.feedback.preview({rows:[{day:testDay,objectId:'8000',...crm()}]}).counts.missing,1);
 });
 

@@ -43,7 +43,7 @@ test('sales aggregation weights actual volumes, permits overlapping stages and s
   assert.equal(all.byPlatform.ad.cost,1600);
   assert.equal(db.sales({...scope,level:'plan'}).total,1);
   assert.equal(db.sales({...scope,objectId:'002'}).totals.won,1);
-  assert.equal(db.sales({...scope,space:'demo'}).total,0);
+  assert.throws(()=>db.sales({...scope,space:'demo'}),/空间/);
 });
 
 test('minimum age uses an inclusive Beijing cutoff, excludes recent spend and pins the effective review',t=>{

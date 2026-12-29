@@ -63,7 +63,7 @@ test('same video uses explicit links, combines IDs once per account and recomput
   assert.equal(remote.creativeSnapshot,v.creativeSnapshot);
   assert.deepEqual(remote.items,v.items);
   assert.doesNotMatch(JSON.stringify(remote),/PRIVATE|"script"|"qualified"|"won"|"quoted"|"leads"|"pending"|"crmRows"|"projectCost"/);
-  assert.throws(()=>read({space:'demo'}),/不存在/);
+  assert.throws(()=>read({space:'demo'}),/空间/);
   assert.throws(()=>read({end:shift(start,-1)}),/日期范围/);
 });
 

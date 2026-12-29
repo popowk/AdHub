@@ -42,6 +42,13 @@ textarea{resize:vertical;min-height:85px}
 .workspace{position:relative;display:flex;align-items:center;gap:9px;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);padding:9px;font-size:12.5px;font-weight:550;color:var(--label);margin-bottom:10px}
 .workspace select,.select select{position:absolute;inset:0;width:100%;height:100%;opacity:0}
 .workspace:focus-within,.select:focus-within{outline:2px solid var(--violet)}
+.workspace{flex:none;cursor:pointer}
+.workspace select{cursor:pointer}
+.workspace:hover{border-color:var(--muted)}
+.workspace .mini,.workspace>.icon{flex-shrink:0}
+.subject-text{min-width:0;display:grid;gap:2px}
+.subject-name,.subject-detail{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.subject-detail{color:var(--muted);font-size:10.5px;font-weight:400}
 .workspace>.icon{width:14px;margin-left:auto;color:var(--muted)}
 .mini{width:23px;height:23px;justify-content:center;border-radius:6px;background:var(--accent-bg);color:var(--accent)}
 .navlabel{color:var(--muted);font-size:11.5px;font-weight:500;margin:17px 9px 4px}
@@ -71,7 +78,7 @@ dialog.password-dialog{width:min(408px,94vw)}
 .top-left,.top-right{gap:10px}
 .chip{width:fit-content;display:inline-flex;border-radius:5px;padding:2px 7px;color:var(--label);background:var(--tint);font-size:11.5px;gap:5px;white-space:nowrap;font-weight:500;line-height:1.55}
 .chip .icon,.link .icon{width:14px;height:14px}
-.chip.demo,.medium{background:var(--warn-bg);color:var(--warn)}
+.medium{background:var(--warn-bg);color:var(--warn)}
 .chip.high{background:var(--bad-bg);color:var(--bad)}
 .chip.good,.applied{background:var(--good-bg);color:var(--good)}
 .chip.active,.accepted,.new{background:var(--accent-bg);color:var(--accent)}
