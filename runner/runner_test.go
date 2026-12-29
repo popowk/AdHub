@@ -56,6 +56,19 @@ func TestRunner(t *testing.T){
   if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',true)})()",&big,20000000000);e!=nil||big.Error!=""||len(big.Project)!=117||len(big.Video)!=99||big.Project[116].ObjectID!="900116"{t.Fatalf("large report %v %s %d/%d",e,big.Error,len(big.Project),len(big.Video))}
   var pageSize string
   if e:=evaluate(ctx,"document.querySelector('.oc-pagination input').value",&pageSize,2000000000);e!=nil||pageSize!="100条/页"{t.Fatal("large pages",e,pageSize)}
+  for _,kind:=range []string{"hours","pairs"}{
+   if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?detail=1&advid="+id);e!=nil{return e}
+   var r detailResult
+   options:=map[string]string{"start":"2026-10-01","end":"2026-10-06","mode":kind}
+   if kind=="pairs"{options["planId"]="9000000000000000002"}
+   code:="(async()=>{"+collector+"\nreturn collect("+quote(id)+",'2026-10-07',false,null,"+quote(options)+")})()"
+   if e:=evaluate(ctx,code,&r,20000000000);e!=nil||r.Error!=""||len(r.Rows)!=2{t.Fatalf("detail %s %v %+v",kind,e,r)}
+   if kind=="hours"&&r.Rows[1].Bucket!="09"||kind=="pairs"&&r.Rows[0].ObjectID!="9000000000000000003"{t.Fatal("detail scope",r)}
+  }
+  if e:=nav(ctx,srv.URL+"/lamp/pc/cdp_promotion/promote-manage/project?isOC=1&advid="+id);e!=nil{return e}
+  var conf []configuration
+  settings:="(async()=>{"+strings.ReplaceAll(settingScript,"https://localads.chengzijianzhan.cn",srv.URL)+"\nreturn readSettings("+quote(id)+",['9000000000000000002'],true)})()"
+  if e:=evaluate(ctx,settings,&conf,20000000000);e!=nil||len(conf)!=1||conf[0].Fields["地域"]!="测试城市"{t.Fatal("settings",conf,e)}
   a.Active=true
   choice,err:=choose(ctx,[]Account{a},"",Config{},true,true)
   if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatalf("account selection %v %v",choice,err)}

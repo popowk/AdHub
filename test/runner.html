@@ -87,3 +87,43 @@ if(new URL(location.href).searchParams.has('large')){
   for(const t of tabs)t.onclick=()=>large(t,1,10);
 }
 </script>
+
+<script>
+if(location.search.includes('detail=1')){
+  document.querySelector('input[placeholder=结束时间]').value='2026-10-06';
+  const gran=document.querySelector('input.ovui-input');
+  const sel=document.createElement('div');sel.className='ovui-select';
+  document.body.append(sel);sel.append(gran);
+  const opt=document.createElement('button');opt.className='ovui-option';opt.innerText='分时';opt.hidden=true;sel.append(opt);
+  gran.onclick=()=>opt.hidden=false;
+  opt.onclick=()=>{opt.hidden=true;gran.value='分时';render(tabs[0])};
+  const box=document.createElement('div');document.body.append(box);
+  box.innerHTML='<div class="ovui-input__wrapper"><span class="ovui-input__prefix">项目:</span><input class="ovui-input" placeholder="请选择" readonly></div>'+
+    '<div class="ovui-modal" hidden>选择项目<input placeholder="请输入项目名称/ID回车搜索"><label class="oc-item-group"><input type="checkbox"><span class="oc-typography-value-int">ID：9000000000000000002</span></label><div hidden>已选(1/100) ID: 9000000000000000002</div><button>确定</button></div>';
+  const pick=box.querySelector('input'),modal=box.querySelector('.ovui-modal');
+  pick.onclick=()=>modal.hidden=false;
+  modal.querySelector('input[type=checkbox]').onchange=()=>modal.querySelector('div').hidden=false;
+  modal.querySelector('button').onclick=()=>{pick.value='已选择1个';modal.hidden=true;render(tabs[1])};
+  function render(t){
+    tabs.forEach(tab=>tab.classList.toggle('ovui-tabs__tab--active',t===tab));
+    const hour=gran.value==='分时',project=t===tabs[0];
+    const data=document.createElement('table');data.className='ovui-table';
+    const line=arr=>{const r=data.insertRow();arr.forEach(v=>r.insertCell().innerText=v);return r};
+    line([t.innerText,hour?'时间-小时':'时间-天','消耗(元)','展示次数','点击次数','转化数']);
+    line(['共2条数据','','2.01','6','2','0']).className='ovui-t-summary';
+    for(const h of ['08','09'])line(['演示 ID: '+(project?'9000000000000000002':pick.value?'9000000000000000003':'99999'),
+      hour?'2026-10-06 '+h+':00':h==='08'?'2026-10-05':'2026-10-06','1.00','3','1','0']);
+    document.querySelector('.data-wrap-new').replaceChildren(data);
+  }
+  for(const t of tabs)t.onclick=()=>{pick.value='';render(t)};
+  render(tabs[0]);
+}
+if(location.pathname.endsWith('/promote-manage/project')){
+  document.body.insertAdjacentHTML('beforeend',
+   '<div class="ovui-table__head-wrapper"><table class="ovui-table"><tr><th>项目名称</th><th>操作</th><th>项目状态</th></tr></table></div>'+
+   '<div class="ovui-table__body-wrapper"><table class="ovui-table"><tr><td>ID: 9000000000000000002</td><td><button id="inspect">详情</button></td><td>投放中</td></tr></table></div>'+
+   '<div class="info-drawer" hidden>项目ID: 9000000000000000002<div class="oc-promotion-detail-card-body-item"><div class="oc-promotion-detail-card-body-item-label">地域</div><div class="oc-promotion-detail-card-body-item-right">测试城市</div></div><button class="oc-drawer-close">关闭</button></div>');
+  document.querySelector('#inspect').onclick=()=>document.querySelector('.info-drawer').hidden=false;
+  document.querySelector('.oc-drawer-close').onclick=()=>document.querySelector('.info-drawer').hidden=true;
+}
+</script>

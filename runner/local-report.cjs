@@ -107,7 +107,7 @@ async function readCheckedRange(range,load,depth=0){
 
 // Runs in a separate Chromium world. Only read the visible standard report.
 // Only report tabs, the date picker, video dimension and pagination are used.
-async function collect(account,today,preview=false,history=null){
+async function collect(account,today,preview=false,history=null,detail=null){
   const visible=n=>n&&n.getClientRects().length>0&&getComputedStyle(n).visibility!=='hidden';
   const all=s=>Array.from(document.querySelectorAll(s)).filter(visible);
   const text=n=>n.innerText.trim();
@@ -134,10 +134,12 @@ async function collect(account,today,preview=false,history=null){
   const busy=()=>all('.ovui-spin__block').length>0;
   const readDate=placeholder=>all('input[placeholder="'+placeholder+'"]')[0]?.value;
   const day=offset=>new Date(Date.parse(today)+offset*86400000).toISOString().slice(0,10);
-  let target=history||{start:day(-6),end:preview?today:day(-1)};
+  const hourly=detail?.mode==='hours',filtered=detail?.mode==='pairs';
+  const dateLabel=hourly?'时间-小时':'时间-天';
+  let target=detail||history||{start:day(-6),end:preview?today:day(-1)};
   const dates=()=>{
     const start=readDate('开始时间'),end=readDate('结束时间');
-    requireValue(all('input.ovui-input').some(n=>n.value==='分日')&&/^\d{4}-\d\d-\d\d$/.test(start)&&
+    requireValue(all('input.ovui-input').some(n=>n.value===(hourly?'分时':'分日'))&&/^\d{4}-\d\d-\d\d$/.test(start)&&
       start===target.start&&end===target.end,'分日报表与指定日期不符');
     return {start,end};
   };
@@ -149,6 +151,48 @@ async function collect(account,today,preview=false,history=null){
     requireValue(Number.isSafeInteger(n),'报表数字不完整');
     return n;
   };
+  // Opening 素材 clears the report's project filter. Select and check the
+  // full ID in the *report* picker, never a campaign-management control.
+  const projectInput=()=>{
+    const labels=all('.ovui-input__prefix').filter(n=>/^项目[:：]$/.test(clean(n)));
+    return labels.length===1&&labels[0].closest('.ovui-input__wrapper')?.querySelector('input.ovui-input');
+  };
+  const single=()=>/^已选择1个$/.test(projectInput()?.value?.replace(/\s/g,'')||'');
+  async function filterPlan(id){
+    requireValue(/^[1-9]\d{4,24}$/.test(id),'项目 ID 无效');
+    const input=await wait(()=>!busy()&&projectInput(),'未找到报表项目筛选');
+    requireValue(!input.value&&input.placeholder==='请选择','请先清空其他项目筛选');
+    checkAccount();input.click();
+    const picker=await wait(()=>all('.ovui-modal').find(n=>clean(n).includes('选择项目')&&n.querySelector('input[placeholder="请输入项目名称/ID回车搜索"]')),'项目选择未就绪');
+    const inside=s=>Array.from(picker.querySelectorAll(s)).filter(visible);
+    const choices=()=>inside('.oc-typography-value-int').filter(n=>/^ID[:：]/.test(clean(n))&&clean(n).slice(3)===id&&n.closest('.oc-item-group')?.querySelector('input[type="checkbox"]'));
+    const find=async()=>{
+      if(choices().length===1)return choices()[0];
+      const search=inside('input[placeholder="请输入项目名称/ID回车搜索"]')[0];
+      if(!search)return;
+      search.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(search,id);
+      search.dispatchEvent(new Event('input',{bubbles:true}));
+      for(const type of ['keydown','keyup'])search.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
+      return wait(()=>choices().length===1&&choices()[0],'未匹配项目',3500).catch(()=>null);
+    };
+    await pause(450);
+    let match=await find();
+    if(!match){
+      const legacy=inside('*').filter(n=>!n.childElementCount&&clean(n)==='旧版项目');
+      if(legacy.length===1){legacy[0].click();await pause(500);match=await find()}
+    }
+    requireValue(match&&choices().length===1,'未匹配唯一项目');
+    checkAccount();match.click();
+    await wait(()=>clean(picker).includes('已选(1/100)')&&
+      Array.from(text(picker).matchAll(/ID[:：]\s*(\d+)/g)).filter(m=>m[1]===id).length>=2&&
+      match.closest('.oc-item-group')?.querySelector('input[type="checkbox"]')?.checked,'选中项目 ID 不一致',4000);
+    const ok=inside('button').filter(n=>clean(n)==='确定');
+    requireValue(ok.length===1&&active('素材'),'项目筛选未确认');
+    checkAccount();ok[0].click();
+    await wait(()=>single()&&!busy()&&!visible(picker),'筛选未生效');
+    await pause(1000);
+  }
   const read=async name=>{
     checkAccount();
     const video=name==='素材';
@@ -157,6 +201,10 @@ async function collect(account,today,preview=false,history=null){
     if(video){
       const option=await wait(()=>all('.ovui-radio-item').find(n=>clean(n)==='视频'),'未找到视频维度');
       if(!option.classList.contains('ovui-radio-item--checked'))option.click();
+      if(filtered){
+        await wait(()=>all('.ovui-radio-item--checked').some(n=>clean(n)==='视频')&&!busy(),'视频维度未就绪');
+        await filterPlan(detail.planId);
+      }
     }
     const rows=[],seen=new Set();
     let total,summary,metric,last='',range,resized=false;
@@ -187,8 +235,8 @@ async function collect(account,today,preview=false,history=null){
         emptySince=0;
         const n=table(),idx=activePage();
         if(!n||clean(n.rows[0].cells[0])!==name||(idx&&text(idx)!==String(page))){snapshot='';return}
-        const col=Array.from(n.rows[0].cells,clean).indexOf('时间-天');
-        if(col>=0&&Array.from(n.rows).slice(2).some(r=>{const d=text(r.cells[col]);return d<target.start||d>target.end})){snapshot='';return}
+        const col=Array.from(n.rows[0].cells,clean).indexOf(dateLabel);
+        if(col>=0&&Array.from(n.rows).slice(2).some(r=>{const d=text(r.cells[col]).slice(0,10);return d<target.start||d>target.end})){snapshot='';return}
         // A new page number can be rendered while the old, asynchronously
         // enriched rows are still visible. Use IDs and dates to detect a turn.
         const ids=Array.from(n.rows).slice(2).map(r=>text(r.cells[0]).match(/ID[:：]\s*(\d+)\s*$/i)?.[1]);
@@ -202,6 +250,7 @@ async function collect(account,today,preview=false,history=null){
       },name+'报表未就绪、空表未确认或翻页未完成');
       checkAccount();
       if(video)requireValue(all('.ovui-radio-item--checked').some(n=>clean(n)==='视频'),'视频维度未选中');
+      if(filtered)requireValue(single(),'项目筛选已变化');
       const current=dates();
       if(t==='empty')return {...current,metric:null,rows:[],totals:null,empty:true};
       range??=current;
@@ -213,7 +262,7 @@ async function collect(account,today,preview=false,history=null){
         requireValue(i>=0&&i===labels.lastIndexOf(label),'报表缺少唯一的'+label+'列');
         return i;
       };
-      const dateCol=get('时间-天');
+      const dateCol=get(dateLabel);
       const conversion=labels.includes('线索留资数(计费时间)')?'线索留资数(计费时间)':'转化数';
       metric??=conversion;
       const cols=['消耗(元)','展示次数','点击次数',conversion].map(get);
@@ -236,23 +285,29 @@ async function collect(account,today,preview=false,history=null){
         field.blur();
       }
       total??=count;
-      summary??=values(sum);
+      const checkSum=values(sum);
+      summary??=checkSum;
+      requireValue(summary.every((v,i)=>v===checkSum[i]),'翻页期间汇总有变化，等待重新核对');
       requireValue(count===total&&total>0&&total<=30000&&metric===conversion,'明细总数或指标在翻页时变化');
       for(const r of lines){
         const label=text(r.cells[0]),id=label.match(/(?:^|\s)ID[:：]\s*(\d+)\s*$/i)?.[1];
-        const day=text(r.cells[dateCol]);
+        const stamp=text(r.cells[dateCol]),day=hourly?stamp.slice(0,10):stamp;
+        const bucket=hourly?stamp.match(/^\d{4}-\d\d-\d\d\s+([01]\d|2[0-3]):00$/)?.[1]:undefined;
+        requireValue(!hourly||bucket,'分时小时格式不符');
         requireValue(id&&/^\d{4}-\d\d-\d\d$/.test(day)&&day>=range.start&&day<=range.end,'缺少原始 ID 或日期');
-        requireValue(!seen.has(day+'/'+id),'重复的日期和对象 ID');
-        seen.add(day+'/'+id);
+        requireValue(!seen.has(stamp+'/'+id),'重复的日期和对象 ID');
+        seen.add(stamp+'/'+id);
         const [cents,impressions,clicks,conversions]=values(r);
-        rows.push({objectId:id,name:label.replace(/\s*ID[:：]\s*\d+\s*$/i,'').replace(/\s*新版$/,'').trim().slice(0,140)||id,
+        rows.push({objectId:id,...(hourly?{bucket}:{}),name:label.replace(/\s*ID[:：]\s*\d+\s*$/i,'').replace(/\s*新版$/,'').trim().slice(0,140)||id,
           day,cents,impressions,clicks,conversions});
       }
       if(rows.length>=total)break;
     }
     requireValue(rows.length===total,'明细数量与汇总不符');
     const sums=['cents','impressions','clicks','conversions'].map(k=>rows.reduce((s,r)=>s+r[k],0));
-    requireValue(sums.every((v,i)=>v===summary[i]),'翻页期间汇总有变化，等待重新核对');
+    // Monetary cells are individually rounded. Never relax integer counters
+    // or the invariant that every page reported the same grand total.
+    requireValue(sums.every((v,i)=>v===summary[i]||(!history&&i===0&&Math.abs(v-summary[i])<=Math.floor(rows.length/2))),'翻页期间汇总有变化，等待重新核对');
     const live=preview?rows.filter(r=>r.day===today):[];
     const totals=live.length?Object.fromEntries(['cents','impressions','clicks','conversions'].map(k=>[k,live.reduce((s,r)=>s+r[k],0)])):null;
     return {...range,metric,totals,rows:rows.filter(r=>r.day<today)};
@@ -263,6 +318,23 @@ async function collect(account,today,preview=false,history=null){
     await wait(()=>tab('项目')&&tab('素材')&&!busy()&&readDate('开始时间')&&readDate('结束时间')&&
       all('button.ovui-dropdown-button,[role="button"].ovui-dropdown-button').some(n=>text(n).includes(account)),'请检查本地推登录状态和标准投放权限');
     checkAccount();
+    if(detail){
+      requireValue(!history&&!preview&&(filtered||hourly)&&target.start===day(-6)&&target.end===day(-1),'明细日期不符');
+      if(!active('项目'))tab('项目').click();
+      await wait(()=>active('项目')&&!busy(),'项目报表未就绪');
+      if(hourly&&!all('input.ovui-input').some(n=>n.value==='分时')){
+        const selector=all('.ovui-select input.ovui-input').filter(n=>n.value==='分日');
+        requireValue(selector.length===1,'未找到分时选项');
+        selector[0].click();
+        const option=await wait(()=>all('.ovui-option').find(n=>clean(n)==='分时'),'未找到分时选项');
+        option.click();
+        await wait(()=>all('input.ovui-input').some(n=>n.value==='分时')&&!busy(),'分时未就绪');
+        await pause(600);
+      }
+      await selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause});
+      const result=await read(hourly?'项目':'素材');
+      return {account,...result,planId:detail.planId||''};
+    }
     const load=async period=>{
       target=period;
       await selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause});

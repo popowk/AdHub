@@ -9,6 +9,7 @@ import { evidenceService } from './evidence.mjs';
 import { syncJournal } from './sync-log.mjs';
 import { allocationService } from './allocation.mjs';
 import { accountStore } from './accounts.mjs';
+import { deliveryStore } from './delivery.mjs';
 import { analysisStore } from './analysis.mjs';
 import { adjustmentStore,adjustmentFields } from './adjustments.mjs';
 import { feedbackStore } from './feedback.mjs';
@@ -102,6 +103,7 @@ export function openStore(filename=defaultDB) {
   const quality=qualityStore(db,{catalog,records,journal});
   const reports=reportStore(db,{write:fn=>within(db,fn),review,quality,records});
   const analysis=analysisStore(db,{write:changed,records,review,rules,catalog,journal});
+  const delivery=deliveryStore(db,changed);
   const cpa=cpaService({records,review,rules});
   const desktop=desktopStore(db,{write:changed,ingest:(rows,source)=>ingest(rows,source,'live',false)});
   const {scoped,subjects}=subjectStore(db);
@@ -218,6 +220,11 @@ export function openStore(filename=defaultDB) {
         creatives.push([item.key,item.creative]);
       }
       if(creatives.length)view.snapshot=digest([view.snapshot,creatives]);
+    }
+    if(query.objectId){
+      view.delivery=delivery.read(query,view.daily);
+      if(view.delivery.settings||view.delivery.hours.length||view.delivery.related.length)
+        view.snapshot=digest([view.snapshot,view.delivery]);
     }
     view.comparisonStatus=comparisonStatus(view,rows);
     if(includeInsights){
@@ -342,7 +349,7 @@ export function openStore(filename=defaultDB) {
     catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
-    desktop,scoped,subjects,
+    desktop,delivery,scoped,subjects,
     readWebPassword:()=>db.prepare("SELECT v FROM meta WHERE k='web-password'").get()?.v,
     replaceWebPassword:(expected,value)=>{
       if(expected===undefined)return db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES('web-password',?)").run(value).changes===1;

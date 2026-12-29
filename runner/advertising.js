@@ -56,7 +56,14 @@ async function advertising(id,today,yesterday,search,preview){
     const objectId=cell.match(/(?:^|\s)ID[:：]\s*([1-9]\d{4,24})(?!\d)/)?.[1];
     assert(objectId&&!seen.has(objectId)&&!cell.includes('这里是一个项目标题'),'项目 ID 重复或处于演示页');
     const [cents,impressions,clicks,conversions]=values(row);
-    seen.set(objectId,{day,objectId,name:cell.split('\n')[0].slice(0,120),cents,impressions,clicks,conversions});
+    const settings={};
+    for(const key of ['项目预算','预算','出价','项目出价','项目状态','状态','投放目的','优化目标','投放时间','投放模式','营销场景','竞价策略','投放时段']){
+      const i=labels.indexOf(key);
+      if(i<0||!row.cells[i])continue;
+      const value=text(row.cells[i]);
+      if(value&&value!=='-'&&value.length<=800)settings[key]=value;
+    }
+    seen.set(objectId,{day,objectId,settings,name:cell.split('\n')[0].slice(0,120),cents,impressions,clicks,conversions});
    }
    if(seen.size===count)break;
    const next=list('.oc-pagination .ovui-page-turner__item').find(n=>text(n)===String(page+1));
