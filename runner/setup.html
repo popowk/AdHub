@@ -14,6 +14,12 @@ select,input[type=time],input[type=text]{font:inherit;padding:5px 8px;border:1px
 #picked{position:sticky;top:0;background:#fafafa;border-bottom:1px solid #dedfe6;padding:9px 0;color:#555ac8;font-weight:600}
 section label{overflow-wrap:anywhere}section label small{flex:none}input[type=text]{width:180px;max-width:100%}
 @media(max-width:510px){section label{flex-wrap:wrap}section label small{flex-basis:100%;padding-left:22px}section label+label{padding-left:24px}}
+#warning:not(:empty){padding:12px 14px;border-radius:8px;background:#fff6e6;line-height:1.7}
+.login .scan{background:#555ac8;color:white;border-color:#555ac8;padding:7px 14px}
+.source{background:white;padding:10px 14px;border:1px solid #dedfe6;border-radius:8px}
+.source summary{cursor:pointer;color:#545664}.source .login{margin:10px 0 4px}
+.source input[type=text]{flex:1;width:auto;min-width:160px}
+[hidden]{display:none!important}button:disabled{cursor:default;opacity:.45}
 </style><header><i>A</i> AdHub <small id="version"></small><button id="update">检查并更新</button><button id="rollback" hidden>回退</button></header>
 <h1></h1><p id="note"></p><div class="login"><input id="name" type="text" maxlength="40" aria-label="新账号备注" placeholder="新账号备注（选填）"><button id="add">＋ 添加登录账号</button></div>
 <p id="warning" role="alert"></p><div id="picked"></div><div id="list"></div>
@@ -30,6 +36,11 @@ section label{overflow-wrap:anywhere}section label small{flex:none}input[type=te
 <script>
 const q=s=>document.querySelector(s);
 const data=__CONFIG__;
+const empty=!data.items.length;
+if(empty){
+  for(const id of ['#run','#save','#picked'])q(id).hidden=true;
+  q('#repair').closest('label').hidden=true;
+}
 const profiles=data.profiles?.length?data.profiles:[{ID:'',Name:'默认账号'}];
 const boxes=[],groups=[];
 q('h1').textContent=profiles.length+' 个登录账号 · '+new Set(data.items.map(a=>a.merchant)).size+' 个主体 · '+new Set(data.items.map(a=>a.id)).size+' 个广告账户';
@@ -70,8 +81,19 @@ function refresh(){
 for(const p of profiles){
   const head=document.createElement('div'),title=document.createElement('b'),scan=document.createElement('button');
   head.className='login';title.textContent=p.Name;scan.textContent='重新扫描';
+  const hasRows=data.items.some(a=>a.profile===p.ID);
+  scan.className='scan';scan.textContent=hasRows?'重新扫描':data.warning?'重新扫描':'登录并扫描';
   scan.onclick=()=>finish('scan',p.ID);
   head.append(title,scan);q('#list').append(head);
+  const alternate=document.createElement('details');
+  alternate.className='source';alternate.open=!hasRows&&!!data.warning;
+  const caption=document.createElement('summary'),line=document.createElement('div'),source=document.createElement('input'),read=document.createElement('button');
+  caption.textContent='用账户链接识别';line.className='login';
+  source.type='text';source.autocomplete='off';source.placeholder='投放后台链接或本地推账户 ID';source.setAttribute('aria-label',source.placeholder);
+  read.textContent='核对主体';read.onclick=()=>finish('source',p.ID,source.value.trim());
+  const hint=document.createElement('small');
+  hint.textContent='只提取账户 ID，在本机用当前登录核对。不会打开粘贴的地址。';
+  line.append(source,read);alternate.append(caption,line,hint);q('#list').append(alternate);
   const catalog=new Map();
   for(const a of data.items.filter(a=>a.profile===p.ID)){
     if(!catalog.has(a.merchant))catalog.set(a.merchant,[]);
@@ -95,19 +117,23 @@ for(const p of profiles){
 }
 refresh();
 let timer,remaining=7;
-function finish(op,profile=""){
+function finish(op,profile="",source=""){
   clearInterval(timer);
   const ids=boxes.filter(b=>b.checked).map(b=>b.value);
   if(['run','save'].includes(op)&&+rate.value>=0&&!clock.validity.valid){clock.reportValidity();return}
   if(['run','save'].includes(op)&&!ids.length&&!data.saved){q('#warning').textContent='请至少选择一个广告账户。';return}
-  window.result={op,ids,profile,name:q('#name').value.trim(),repair:q('#repair').checked,auto:+rate.value>=0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
-  document.body.replaceChildren();const p=document.createElement('p');p.textContent=op==='add'?'请在新的 Chrome 窗口登录另一个巨量账号，扫描后会自动返回。':'正在处理，请稍候。完成后将关闭助手专用 Chrome。';document.body.append(p);
+  window.result={op,ids,profile,source,name:q('#name').value.trim(),repair:q('#repair').checked,auto:+rate.value>=0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
+  document.body.replaceChildren();const p=document.createElement('p');p.textContent=['scan','source'].includes(op)?'正在核对账户主体，请保持窗口打开。':op==='add'?'请在新的 Chrome 窗口登录另一个巨量账号，扫描后会自动返回。':'正在处理，请稍候。完成后将关闭助手专用 Chrome。';document.body.append(p);
 }
 for(const op of ['save','update','rollback'])q('#'+op).onclick=()=>finish(op);
 q('#add').onclick=()=>finish('add');q('#cancel').onclick=()=>finish('cancel');q('#run').onclick=()=>finish('run');
 q('#note').textContent='自动识别巨量广告和本地推。勾选主体可全选下属账户。新登录使用独立 Chrome 窗口，选择完成后统一保存。';
-if(data.quick){
-  const count=()=>{q('#note').textContent=remaining+' 秒后自动开始，点击页面任意位置可暂停倒计时。';if(--remaining<0)finish('run')};
+if(empty){
+  q('h1').textContent=data.warning?'等待重新扫描':'连接巨量引擎工作台';
+  q('#note').textContent='登录后自动核对巨量广告和本地推账户。完成勾选并保存后才会创建定时任务。';
+}
+if(data.quick&&!data.warning){
+  const count=()=>{q('#note').textContent=remaining+(empty?' 秒后登录并扫描':' 秒后开始整理')+'，点击页面任意位置可暂停倒计时。';if(--remaining<0)finish(empty?'scan':'run')};
   timer=setInterval(count,1000);count();
   for(const type of ['pointerdown','keydown','input','change','wheel'])document.addEventListener(type,()=>{clearInterval(timer);q('#note').textContent='倒计时已暂停。可修改账户或重新扫描。'},{once:true});
 }

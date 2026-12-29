@@ -17,23 +17,50 @@ async function workspace(mode,id){
  if(url.origin!=='https://business.oceanengine.com'||!url.pathname.startsWith('/ebp/'))return null;
  const org=url.searchParams.get('ebpid');
  if(!/^[1-9]\d{4,24}$/.test(org||''))return null;
+ const localPath=/^\/ebp\/account-manage\/bentham\/standard\/(all|superior)\/account\/?$/;
+ const marketingPath=/^\/ebp\/account-manage\/smart\/ad\/bidding\/all\/?$/;
+ const tableKind=marketingPath.test(url.pathname)?'ad':localPath.test(url.pathname)?'local':'';
+ const table=()=>{
+  const header=list('.ovui-table__head-wrapper table.ovui-table tr').find(r=>Array.from(r.cells).some(c=>text(c)==='账户信息'));
+  if(!header)return null;
+  const col=Array.from(header.cells).findIndex(c=>text(c)==='账户信息');
+  const cells=list('.ovui-table__body-wrapper table.ovui-table tr').map(r=>{
+   const candidates=[r.cells[col],...Array.from(r.cells).filter(c=>c.querySelector('.id'))];
+   return candidates.find(c=>c&&parse(c));
+  }).filter(Boolean);
+  const raw=list('.ovui-table__head-wrapper').map(text).join('')+' '+list('.oc-pagination').map(text).join('');
+  const counts=[...raw.matchAll(/(?:合计\s*[（(]|共)\s*([\d,]+)\s*(?:项|条记录)/g)].map(m=>Number(m[1].replaceAll(',','')));
+  const count=counts.find(n=>n>0)??counts[0];
+  const busy=list('.ovui-loading__mask,.ovui-loading__spinner,.ovui-loading-mask,[aria-busy=true]').length;
+  return {cells,count,busy,empty:list('.ovui-table__empty,.ovui-empty,.oc-empty,.ovui-table__body-wrapper').some(n=>/暂无(?:数据|账户|记录)|没有(?:可用)?账户/.test(text(n)))};
+ };
+ const entries=cells=>cells.map(n=>({id:(tableKind==='ad'?'ad:':'')+parse(n),name:text(n).split('\n')[0].slice(0,120)}));
  if(mode==='portal'){
   const orgs=new Set([org]),rows=new Map();
   const panel=()=>list('.org-select-panel')[0];
-  if(!panel()){
-   const head=await wait(()=>list('.bp-tree-container-name')[0],20);
-   if(head){
-    head.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
-    if(!list('.node-ebp-card-switch').length)head.click();
-    const open=await wait(()=>list('.node-ebp-card-switch').find(n=>text(n)==='访问其他组织/账户'),12);
-    open?.click();
+  // The organization popover mounts after the navigation bar. Hover and
+  // click are separate triggers on different workbench builds.
+  for(let attempt=0;attempt<2&&!panel();attempt++){
+   const head=await wait(()=>list('.bp-tree-container-name,.ebp-header-account-info .bp-tree-container')[0],attempt?12:45);
+   if(!head)continue;
+   const control=()=>list('.node-ebp-card-switch').find(n=>/访问其他组织.*账户/.test(text(n)));
+   if(!control()){
+    for(let n=head,i=0;n&&i<4;n=n.parentElement,i++){
+     n.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+     n.dispatchEvent(new MouseEvent('mouseenter'));
+    }
+    if(!await wait(control,5)&&!panel())head.click();
    }
+   const open=await wait(()=>panel()||control(),20);
+   if(open&&!panel())open.click();
+   await wait(panel,24);
   }
-  const root=await wait(panel,12);
+  const root=panel();
   let partial=!root;
   if(root){
    const pill=re=>list('.org-select-panel__pill',root).find(n=>re.test(text(n)));
-   pill(/^升级版组织$/)?.click();
+   const orgTab=await wait(()=>pill(/^升级版组织$/),20);
+   if(!list('.org-card',root).length)orgTab?.click();
    await wait(()=>list('.org-card',root).length,16);
    for(let i=0;i<30;i++){
     for(const n of list('.org-card__id',root)){const value=parse(n);if(value)orgs.add(value)}
@@ -45,7 +72,7 @@ async function workspace(mode,id){
    if(extra){
     extra.click();
     const tabs=()=>list('.org-select-panel__biz-tabs .ebp-main-tool-tabs__tab',root);
-    await wait(()=>tabs().length,20);
+    if(!await wait(()=>tabs().length,40))partial=true;
     for(const label of ['巨量本地推','巨量营销','巨量广告']){
      const tab=tabs().find(n=>text(n)===label);if(!tab)continue;
      const prefix=label==='巨量本地推'?'':'ad:';
@@ -64,37 +91,48 @@ async function workspace(mode,id){
        const value=parse(n.querySelector('.account-card__id'));
        if(value)rows.set(prefix+value,{id:prefix+value,name:text(n.querySelector('.account-card__title')).slice(0,120)});
       }
-      if(text(box).includes('没有更多了'))break;
+      if(text(box).includes('没有更多了')&&list('.account-card__id',box).some(parse))break;
       box.scrollTop=box.scrollHeight;
       if(i===44)partial=true;
      }
     }
    }
   }
+  if(tableKind){
+   const shown=table();
+   if(shown&&!shown.busy)for(const row of entries(shown.cells))rows.set(row.id,row);
+  }
   return {orgs:[...orgs],rows:[...rows.values()],partial};
  }
- const ad=mode==='ad';
- if(org!==id||url.pathname!==(ad?'/ebp/account-manage/smart/ad/bidding/all':'/ebp/account-manage/bentham/standard/all/account'))return null;
- const header=()=>list('.ovui-table__head-wrapper table.ovui-table tr').find(n=>Array.from(n.cells).some(c=>text(c)==='账户信息'));
- const head=await wait(header,65);
- if(!head)return null;
- const col=Array.from(head.cells).findIndex(c=>text(c)==='账户信息');
- const read=()=>list('.ovui-table__body-wrapper table.ovui-table tr').map(r=>r.cells[col]).filter(c=>c&&parse(c));
- const total=()=>Number(list('.ovui-table__head-wrapper').map(text).join('').match(/合计[（(]\s*([\d,]+)\s*项[）)]/)?.[1].replaceAll(',',''));
- if(!await wait(()=>total()===0||read().length,30))return null;
- const count=total(),rows=new Map();
+ if(org!==id||tableKind!==mode)return null;
+ const rows=new Map();
+ let count;
  for(let i=1;i<=150;i++){
-  if(total()!==count||!Number.isSafeInteger(count))return null;
-  const old=read().map(parse).join(',');
-  for(const n of read()){
-   const value=parse(n);
-   rows.set(value,{id:(ad?'ad:':'')+value,name:text(n).split('\n')[0].slice(0,120)});
-  }
+  let last='',stable=0,empty=0;
+  const current=await wait(()=>{
+   if(new URL(location.href).searchParams.get('ebpid')!==org||location.pathname!==url.pathname)return null;
+   const t=table();
+   if(!t||t.busy){stable=empty=0;return null}
+   // The initial SSR shell shows a total of zero, even for populated accounts.
+   // A real empty state must be explicit and remain visible for six seconds.
+   if(!t.cells.length&&t.count===0&&t.empty&&!rows.size){
+    if(++empty>=30)return {count:0,items:[]};
+    return null;
+   }
+   empty=0;
+   if(!t.cells.length||!Number.isSafeInteger(t.count)||t.count<t.cells.length){stable=0;return null}
+   const items=entries(t.cells),key=t.count+'|'+items.map(r=>r.id).join(',');
+   if(!items.some(r=>!rows.has(r.id)))return null;
+   stable=key===last?stable+1:1;last=key;
+   return stable>=3?{count:t.count,items}:null;
+  },i===1?90:45);
+  if(!current||count!==undefined&&count!==current.count)return null;
+  count=current.count;
+  for(const item of current.items)rows.set(item.id,item);
   if(rows.size===count)return {rows:[...rows.values()]};
   const next=list('.oc-pagination .ovui-page-turner__item').find(n=>text(n)===String(i+1));
   if(!next)return null;
   next.click();
-  if(!await wait(()=>read().length&&read().map(parse).join(',')!==old,50))return null;
  }
  return null;
 }
