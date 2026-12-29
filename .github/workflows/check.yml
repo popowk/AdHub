@@ -131,9 +131,12 @@ jobs:
       fail-fast: false
       matrix:
         runner: ${{ fromJSON(needs.package.outputs.platforms || '["darwin-arm64","windows-latest"]') }}
-    # Keep the artifact keyed by architecture when the hosted Mac queue
-    # times out. A retry uses the other Apple Silicon image and the same tests.
-    runs-on: ${{ matrix.runner == 'darwin-arm64' && (github.run_attempt == '1' && 'macos-26' || 'macos-15') || matrix.runner }}
+    # A universal build keeps the arm64 update URL and tests the very same
+    # signed app on an Intel Mac when Apple Silicon hosts cannot be allocated.
+    runs-on: >-
+      ${{ matrix.runner == 'darwin-arm64' &&
+          (contains(github.event.head_commit.message, '[universal-mac]') && 'macos-15-intel' ||
+           github.run_attempt == '1' && 'macos-26' || 'macos-15') || matrix.runner }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
