@@ -69,3 +69,15 @@ test('seeded rows join only after exact match, preserve missing items and limit 
   assert.equal(store.desktop.list()[0].logs.length,12);
   assert.equal(store.batches('live').length,3);
 });
+test('merchant grouping uses verified string IDs and separates account credentials',t=>{
+ const {store}=setup(t);
+ const link=(id,merchant)=>store.desktop.link({op:'pair',account:id,merchant,accountName:'测试户',merchantName:'同名商家',fingerprint:randomBytes(32).toString('hex')});
+ link(account,'9999912345678901234');
+ link('9999123400000002','9999912345678901234');
+ link('9999123400000003','9999912345678901235');
+ assert.deepEqual(store.desktop.list().map(t=>t.merchant),['9999912345678901234','9999912345678901234','9999912345678901235']);
+ assert.throws(()=>link(account,'9999912345678901235'),/归属/);
+ assert.throws(()=>link(account,'xyz'),/不完整/);
+ store.desktop.link({op:'revoke',account});
+ assert.equal(store.desktop.list().length,2);
+});

@@ -7,8 +7,9 @@ export function desktopStore(db,{write,ingest}){
   db.exec('CREATE TABLE IF NOT EXISTS desktop_links(account TEXT PRIMARY KEY, fingerprint TEXT UNIQUE, expires INTEGER, last TEXT, status TEXT) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_rows(account TEXT,level TEXT,day TEXT,objectId TEXT,stamp TEXT,PRIMARY KEY(account,level,day,objectId)) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_logs(id INTEGER PRIMARY KEY,account TEXT,at TEXT,status TEXT,details TEXT) STRICT; CREATE INDEX IF NOT EXISTS desktop_recent ON desktop_logs(account,id)');
+  db.exec('CREATE TABLE IF NOT EXISTS desktop_merchants(account TEXT PRIMARY KEY,merchant TEXT,merchantName TEXT,accountName TEXT) STRICT');
   const recent=db.prepare('SELECT at,status,details FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 12');
-  const list=()=>db.prepare('SELECT account,expires,last,status FROM desktop_links ORDER BY account').all().map(t=>({...t,logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
+  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName FROM desktop_links LEFT JOIN desktop_merchants USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
   function log(account,status,details=[]){
     const at=new Date().toISOString();
     db.prepare('INSERT INTO desktop_logs(account,at,status,details) VALUES(?,?,?,?)').run(account,at,status,JSON.stringify(details));
@@ -20,16 +21,23 @@ export function desktopStore(db,{write,ingest}){
     const account=owner(auth);
     if(account)return log(account,'同步失败 · '+message.slice(0,160));
   }
-  function link({account,fingerprint,op}){
+  function link({account,fingerprint,op,merchant,merchantName,accountName}){
     check(validAccount(account),'本地推账户 ID 无效');
     if(op==='revoke'){
       db.prepare('DELETE FROM desktop_logs WHERE account=?').run(account);
+      db.prepare('DELETE FROM desktop_merchants WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_links WHERE account=?').run(account);
       return {ok:true};
     }
     check(op==='pair'&&typeof fingerprint==='string'&&/^[0-9a-f]{64}$/.test(fingerprint),'配对信息无效');
+    if(merchant!==undefined){
+      check(validAccount(merchant)&&[merchantName,accountName].every(s=>typeof s==='string'&&s.trim()&&s.length<=120),'商家或广告账户信息不完整');
+      const known=db.prepare('SELECT merchant FROM desktop_merchants WHERE account=?').get(account);
+      check(!known||known.merchant===merchant,'商家归属已变化，请先核对并撤销旧配对');
+    }
     const expires=Date.now()+90*86400000;
     db.prepare('INSERT INTO desktop_links(account,fingerprint,expires) VALUES(?,?,?) ON CONFLICT(account) DO UPDATE SET fingerprint=excluded.fingerprint,expires=excluded.expires').run(account,fingerprint,expires);
+    if(merchant)db.prepare('INSERT OR REPLACE INTO desktop_merchants VALUES(?,?,?,?)').run(account,merchant,merchantName,accountName);
     return {account,expires};
   }
   function owner(auth){

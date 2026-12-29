@@ -103,10 +103,18 @@ jobs:
       - run: npm install --no-save --no-package-lock --ignore-scripts @electron/packager@20.3.1 @resvg/resvg-js@2.6.2
         shell: bash
       - run: node scripts/desktop.mjs
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: node scripts/runner.mjs
       - uses: actions/upload-artifact@v6
         with:
           name: desktop-${{ matrix.runner }}
-          path: dist/AdHub-Desktop-*.zip
+          path: |
+            dist/AdHub-Desktop-*.zip
+            dist/AdHub-Runner-*.zip
+            dist/AdHub-Runner-*.exe
           if-no-files-found: error
           retention-days: 3
 
@@ -142,7 +150,7 @@ jobs:
           version=${BASH_REMATCH[1]}
           tag=v$version
           hot="AdHub-Lite-$version-hot.json"
-          clients=("AdHub-Desktop-$version-hot.json" "AdHub-Chrome-$version.zip" "AdHub-Desktop-$version-darwin-arm64.zip" "AdHub-Desktop-$version-win32-x64.zip")
+          clients=("AdHub-Runner-$version-win32-x64.exe" "AdHub-Runner-$version-darwin-arm64.zip" "AdHub-Desktop-$version-hot.json" "AdHub-Chrome-$version.zip" "AdHub-Desktop-$version-darwin-arm64.zip" "AdHub-Desktop-$version-win32-x64.zip")
           for f in "$hot" "${clients[@]}"; do test -s "$f"; done
           api=repos/$GH_REPO
           if [[ $(gh api "$api/commits/main" --jq .sha) != "$GITHUB_SHA" ]]; then
@@ -156,6 +164,8 @@ jobs:
             fi
           else
             cat > notes.md <<'NOTES'
+          **本机 Chrome 可执行版**　使用 ad.tmd.pet 的用户可以直接运行 AdHub-Runner 的 Windows EXE 或解压 Mac APP。首次在专用 Chrome 中登录，按商家勾选广告账户，按需开启每日任务。整理完成自动关闭专用 Chrome。应用未商业签名或公证。重新扫描可发现新增商家，配对会替换所选账户的其他助手。
+
           **后台整理**　在助手填工作台地址，点「开启本地推自动整理」，登录后按账户配对一次。每日北京时间 08:00 读取标准投放的项目及视频素材，跳过今天，自动翻页、核对和去重。请保持助手运行。网页的「数据来源」可以撤销授权。
 
           **同步修复**　逐行核对，保护人工更正和缺失行。工作台与助手可查看最近 12 次同步日志。
@@ -184,12 +194,12 @@ jobs:
             sleep "$delay"
             if gh api "$api/releases?per_page=100" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" \
               '.[] | select(.tag_name==$tag and .draft and .target_commitish==$sha
-                and (.assets|length)==6 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
+                and (.assets|length)==8 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
               break
             fi
           done
           test -s draft.json
-          jq -e '.assets | length==6' draft.json
+          jq -e '.assets | length==8' draft.json
           for f in "$archive" "$hot" "${clients[@]}"; do
             hash=$(sha256sum "$f" | cut -d' ' -f1)
             jq -e --arg file "$f" --arg digest "sha256:$hash" \
