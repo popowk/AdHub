@@ -8,6 +8,10 @@ import (
  "fmt"
  "strings"
  "time"
+ "net/url"
+
+ "github.com/chromedp/chromedp"
+ "github.com/chromedp/cdproto/target"
 )
 
 //go:embed workspace.js
@@ -28,6 +32,47 @@ func readWorkbench(ctx context.Context,mode,id string,out any)error{
  code:="(async()=>{"+workspaceScript+"\nreturn workspace("+quote(mode)+","+quote(id)+")})()"
  return evaluate(ctx,code,out,100*time.Second)
 }
+// Only a new product tab for the expected advertiser can complete a handoff.
+func matchesProduct(raw,kind,id string)bool{
+ u,e:=url.Parse(raw)
+ if e!=nil||u.Scheme!="https"||u.User!=nil||!valid.MatchString(id){return false}
+ key:="advid"
+ if kind=="ad"{
+  if u.Host!="ad.oceanengine.com"{return false}
+  key="aadvid"
+ }else if kind!="local"||u.Host!="localads.chengzijianzhan.cn"||!strings.HasPrefix(u.Path,"/lamp/pc/"){return false}
+ values:=u.Query()[key]
+ return len(values)==1&&values[0]==id
+}
+type entrance struct{path,org,kind,id string}
+func (entry entrance)open(ctx context.Context)bool{
+ if entry.id==""||nav(ctx,entry.path)!=nil{return false}
+ previous,e:=chromedp.Targets(ctx);if e!=nil{return false}
+ known:=map[target.ID]bool{}
+ for _,t:=range previous{known[t.TargetID]=true}
+ var clicked bool
+ if readWorkbench(ctx,"enter",entry.org+":"+entry.kind+":"+entry.id,&clicked)!=nil||!clicked{return false}
+ current:=chromedp.FromContext(ctx).Target.TargetID
+ for i:=0;i<60&&ctx.Err()==nil;i++{
+  targets,e:=chromedp.Targets(ctx);if e!=nil{return false}
+  for _,t:=range targets{
+   if t.Type!="page"||!matchesProduct(t.URL,entry.kind,entry.id){continue}
+   if t.TargetID!=current&&known[t.TargetID]{continue}
+   tab:=ctx
+   if t.TargetID!=current{
+    var closeTab context.CancelFunc
+    tab,closeTab=chromedp.NewContext(ctx,chromedp.WithTargetID(t.TargetID))
+    defer closeTab()
+   }
+   check,stop:=context.WithTimeout(tab,12*time.Second);defer stop()
+   if chromedp.Run(check,chromedp.WaitReady("body",chromedp.ByQuery))!=nil{return false}
+   time.Sleep(600*time.Millisecond)
+   return true
+  }
+  time.Sleep(250*time.Millisecond)
+ }
+ return false
+}
 func lookup(ctx context.Context,id string)Account{
  if !strings.HasPrefix(id,"ad:"){return detail(ctx,id)}
  raw:=id[3:]
@@ -41,6 +86,15 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
  if readWorkbench(ctx,"portal","",&d)!=nil||len(d.Orgs)==0{return nil,"升级版组织目录未加载"}
  logLine(fmt.Sprintf("组织扫描 · %d 个组织 · %d 个初始账户 · 分配列表完整 %t",len(d.Orgs),len(d.Rows),!d.Partial))
  pending:=d.Rows
+ entries:=map[string]entrance{}
+ recovered:=map[string]bool{}
+ recoverLogin:=func(kind string)bool{
+  if recovered[kind]||entries[kind].id==""{return false}
+  recovered[kind]=true
+  ok:=entries[kind].open(ctx)
+  logLine(fmt.Sprintf("工作台账户跳转 · %s · 已进入投放平台 %t",kind,ok))
+  return ok
+ }
  notices:=[]string{}
  if d.Partial{notices=append(notices,"部分分配账户尚未加载")}
  for _,org:=range d.Orgs{
@@ -65,16 +119,25 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
     notices=append(notices,view.label+"组织账户目录未能完整读取")
     continue
    }
+   if len(page.Rows)>0&&entries[view.kind].id==""{
+    entries[view.kind]=entrance{path,org,view.kind,strings.TrimPrefix(page.Rows[0].ID,"ad:")}
+   }
    pending=append(pending,page.Rows...)
   }
  }
  // The single-account switcher can also include delegated local accounts.
  for _,a:=range pending{
   if a.isAd()||!valid.MatchString(a.ID){continue}
-  if nav(ctx,ads+"account/?advid="+a.ID+"&from=%2Flamp%2Fpc%2Fhome")==nil{
+  read:=func()[]Account{
    var more []Account
-   if inspect(ctx,"directory",a.ID,&more)==nil&&len(more)>0{pending=append(pending,more...);break}
+   if nav(ctx,ads+"account/?advid="+a.ID+"&from=%2Flamp%2Fpc%2Fhome")==nil{
+    _=inspect(ctx,"directory",a.ID,&more)
+   }
+   return more
   }
+  more:=read()
+  if len(more)==0&&recoverLogin("local"){more=read()}
+  if len(more)>0{pending=append(pending,more...);break}
  }
  seen:=map[string]bool{}
  var rows []Account
@@ -82,6 +145,10 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
   if seen[r.ID]{continue}
   seen[r.ID]=true
   a:=lookup(ctx,r.ID)
+  if a.ID==""{
+   kind:="local";if r.isAd(){kind="ad"}
+   if recoverLogin(kind){a=lookup(ctx,r.ID)}
+  }
   if a.ID==""{continue}
   if !a.isAd(){a.Name=r.Name}
   for _,old:=range saved{if old.ID==a.ID&&old.Merchant==a.Merchant{a.Active=old.Active}}
@@ -89,6 +156,7 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
  }
  logLine(fmt.Sprintf("主体核对 · 发现 %d 户 · 通过 %d 户",len(seen),len(rows)))
  if n:=len(seen)-len(rows);n>0{notices=append(notices,fmt.Sprintf("%d 个账户未能确认主体，已跳过",n))}
+ if recovered["local"]&&len(rows)<len(seen){notices=append(notices,"若缺少本地推账户，请从工作台点账户名称进入本地推，再重新扫描。")}
  if len(rows)==0{notices=append(notices,"没有读到可核对主体的账户。请重试，或使用投放后台的账户链接继续识别。")}
  return rows,strings.Join(notices," · ")
 }

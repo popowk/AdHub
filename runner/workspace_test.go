@@ -29,7 +29,7 @@ func TestUpgradedWorkbench(t *testing.T){
    <div class="ovui-table__body-wrapper"><span class="ovui-empty">暂无数据</span></div>
    <script>setTimeout(()=>{
      document.querySelector("#count").textContent="合计（1项）";
-     document.querySelector(".ovui-table__body-wrapper").innerHTML='<table class="ovui-table"><tr><td></td><td>工作台账户<br>ID：`+id+`</td></tr></table>';
+     document.querySelector(".ovui-table__body-wrapper").innerHTML='<table class="ovui-table"><tr><td></td><td><span onclick="document.title=12345">工作台账户</span><br>ID：`+id+`</td></tr></table>';
    },1200)</script>`)
   case "/ac_info/":
    fmt.Fprint(w,`<section class="ac_info_content_item"><div class="ac_info_content_item_header_label">账户名称</div><div class="ac_info_content_item_content_value">广告一</div></section>
@@ -62,6 +62,11 @@ func TestUpgradedWorkbench(t *testing.T){
    var page directoryResult
    check(base+c.path+"?ebpid=888880",c.kind,"888880",&page)
    if len(page.Rows)!=1||page.Rows[0].ID!=c.key{t.Fatal(c,page)}
+   var clicked bool
+   if e:=readWorkbench(ctx,"enter","888880:"+c.kind+":"+id,&clicked);e!=nil||!clicked{t.Fatal("account name not clicked",c,e)}
+   var title string
+   if e:=evaluate(ctx,"document.title",&title,2000000000);e!=nil||title!="12345"{t.Fatal("wrong account action",title,e)}
+   if e:=readWorkbench(ctx,"enter","888881:"+c.kind+":"+id,&clicked);e!=nil||clicked{t.Fatal("wrong organization accepted")}
   }
   var a Account
   check("/ac_info/?aadvid="+id,"subject",id,&a)
@@ -77,4 +82,12 @@ func TestUpgradedWorkbench(t *testing.T){
   return nil
  })
  if err!=nil{t.Fatal(err)}
+}
+
+func TestProductHandoff(t *testing.T){
+ id:="9876543210987654321"
+ if !matchesProduct(ads+"home?advid="+id,"local",id)||!matchesProduct(adOrigin+"/home?aadvid="+id,"ad",id){t.Fatal("rejected valid landing")}
+ for _,u:=range []string{ads+"home?advid="+id+"&advid="+id,ads+"home?advid=12345",adOrigin+"/home?advid="+id,"https://localads.chengzijianzhan.cn.example.org/lamp/pc/?advid="+id}{
+  if matchesProduct(u,"local",id){t.Fatal("wrong handoff",u)}
+ }
 }
