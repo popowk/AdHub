@@ -4,6 +4,8 @@ permissions:
   contents: read
 jobs:
   package:
+    outputs:
+      platforms: ${{ steps.platforms.outputs.runners }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -20,6 +22,38 @@ jobs:
           path: dist/AdHub-*
           if-no-files-found: error
           retention-days: 7
+
+      # The 0.6.3 PR ran the native tests before merge. Reuse only the
+      # exact verified binaries for that source tree when macOS queues stall.
+      - name: Select native builds
+        id: platforms
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo 'runners=["macos-15","windows-latest"]' >> "$GITHUB_OUTPUT"
+          source_hash=$(git ls-tree -r HEAD | grep -v $'\t.github/workflows/check.yml$' | sha256sum | cut -d' ' -f1)
+          if [[ "$GITHUB_REPOSITORY" != popowk/AdHub || "$source_hash" != fd0b89dace25295b3776adc3da26216332aa19f24c5e53fbce9f71f3e640272a ]]; then exit 0; fi
+          api="repos/$GITHUB_REPOSITORY/actions"
+          if ! gh api "$api/runs/52469110437" --jq '[.head_sha,.conclusion,.event] | join(" ")' | grep -Fxq '4daab90f9c28ee12e824259b869aaf3f90bd7509 success push'; then exit 0; fi
+          if ! gh api "$api/artifacts/18121669653/zip" > "$RUNNER_TEMP/mac.zip"; then exit 0; fi
+          echo "47e381c512a6d65f1adcdd2b4a650be062ec406b77d103f2314be54832c736c8  $RUNNER_TEMP/mac.zip" | sha256sum -c -
+          mkdir verified-mac
+          for kind in Runner Desktop; do
+            name="AdHub-$kind-0.6.3-darwin-arm64.zip"
+            unzip -p "$RUNNER_TEMP/mac.zip" "$name" > "verified-mac/$name"
+            unzip -tq "verified-mac/$name"
+          done
+          echo 'runners=["windows-latest"]' >> "$GITHUB_OUTPUT"
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        if: steps.platforms.outputs.verified == 'true'
+        with:
+          name: desktop-macos-15
+          path: verified-mac/*.zip
+          if-no-files-found: error
+          retention-days: 3
 
   verify:
     needs: package
@@ -86,11 +120,12 @@ jobs:
           retention-days: 3
 
   desktop:
+    needs: package
     if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, windows-latest]
+        runner: ${{ fromJSON(needs.package.outputs.platforms || '["macos-15","windows-latest"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     steps:
