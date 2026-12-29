@@ -43,9 +43,15 @@ func (h *historyProgress) validate(today string, previous int) error {
 type readReport func(context.Context, Account, string, bool, *reportRange) (json.RawMessage, error)
 type deliverReport func([]byte) (dailyResult, error)
 
+// Once a batch is acknowledged the account may still have a history gap.
+// Keep this distinct from a failure to deliver any recent data.
+type pendingHistory struct{ message string }
+
+func (p *pendingHistory) Error() string { return p.message }
+
 // Only a positive acknowledgement from a history-aware workbench can start
 // a backfill. Never send older ranges to legacy servers that assume yesterday.
-func syncLocal(ctx context.Context, a Account, today string, preview bool, send deliverReport, read readReport) (string, error) {
+func syncLocal(ctx context.Context, a Account, today string, preview bool, send deliverReport, read readReport) (status string, failure error) {
 	fail := func(kind string) { _, _ = send([]byte(quote(map[string]string{"account": a.ID, "failure": kind}))) }
 	data, err := read(ctx, a, today, preview, nil)
 	note := ""
@@ -67,6 +73,13 @@ func syncLocal(ctx context.Context, a Account, today string, preview bool, send 
 	if err = h.validate(today, 0); err != nil {
 		return "", err
 	}
+	defer func() {
+		if failure != nil {
+			failure = &pendingHistory{fmt.Sprintf("%s · 已核对 %d / %d 天", failure.Error(), h.Checked, h.Days)}
+		} else if h.Next != nil {
+			failure = &pendingHistory{status}
+		}
+	}()
 	deadline := time.Now().Add(4 * time.Minute)
 	for i := 0; h.Next != nil && i < 26 && time.Now().Before(deadline); i++ {
 		if ctx.Err() != nil {
@@ -86,7 +99,7 @@ func syncLocal(ctx context.Context, a Account, today string, preview bool, send 
 			return "", err
 		}
 		h = part.History
-		logLine(fmt.Sprintf("本地推 · %s · %s · 已核对 %d / %d 天", a.Name, part.Status, h.Checked, h.Days))
+		logLine(fmt.Sprintf("本地推 · %s · %s · 已核对 %d / %d 天", a.label(), part.Status, h.Checked, h.Days))
 	}
 	label := "未见正消耗"
 	if h.First != "" {

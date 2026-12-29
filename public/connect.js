@@ -4,7 +4,7 @@ const raw=id=>id?.startsWith('ad:')?id.slice(3):id;
 const product=id=>id?.startsWith('ad:')?'巨量广告':'本地推';
 const subject=id=>id?.startsWith('ad:')?'巨量广告':id?'本地推 · '+id:'未标注主体';
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
-const download='https://github.com/popowk/AdHub/releases/download/v0.6.9/AdHub-Runner-0.6.9-';
+const download='https://github.com/popowk/AdHub/releases/download/v0.6.10/AdHub-Runner-0.6.10-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
 
 export function connections({info,dialog,modal,api,refresh,copy,toast}){
@@ -43,7 +43,7 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       </section>
       <section class="panel pad stack">
         <div class="between wrap"><h2 class="flex">${icon('Monitor')}桌面助手</h2>${badge('','Mac · Windows')}</div>
-        ${location.origin==='https://ad.tmd.pet'?`<p class="note">用本机 Chrome 在后台读取巨量广告和本地推。登录配对后，按主体勾选账户，点击「后台整理」即可关闭助手窗口。首次自动补齐本地推标准投放历史。可设每小时整理，勾选「今日预览」后在这里查看当日汇总。</p>
+        ${location.origin==='https://ad.tmd.pet'?`<p class="note">用本机 Chrome 在后台读取巨量广告和本地推。登录配对后，按主体勾选账户，点击「保存设置并开始整理」后助手窗口自动关闭。首次自动补齐本地推标准投放历史。可设每小时整理，勾选「今日预览」后在这里查看当日汇总。</p>
         <div class="tools wrap">${link(download+'darwin-arm64.zip','Mac 轻量版','btn')}${link(download+'win32-x64.exe','Windows EXE','btn')}</div>`:'<p class="note">助手仅连接 ad.tmd.pet。自建工作台可选择官方接口或文件导入。</p>'}
         <div class="tools wrap">${link('https://business.oceanengine.com/login?appKey=10168','打开本地推','btn')}${btn('manage-ocean-desktop','下载助手','Download')}</div>
       </section>

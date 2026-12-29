@@ -14,9 +14,10 @@ import (
 )
 
 func workerFixtures(t *testing.T){
- oldDir,oldStart,oldSync:=dir,startProfile,readAndSync
+ oldDir,oldStart,oldSync,oldIdentify:=dir,startProfile,readAndSync,identifySaved
+ identifySaved=func(context.Context,Profile,[]Account)error{return nil}
  dir=t.TempDir()
- t.Cleanup(func(){dir=oldDir;startProfile=oldStart;readAndSync=oldSync})
+ t.Cleanup(func(){dir=oldDir;startProfile=oldStart;readAndSync=oldSync;identifySaved=oldIdentify})
 }
 
 func TestBackgroundScanTransitions(t *testing.T){

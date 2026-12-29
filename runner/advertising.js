@@ -69,7 +69,7 @@ async function advertising(id,today,yesterday,search,preview){
   return rows;
  };
  try{
-  await wait(()=>match()&&head());
+  await wait(()=>match()&&head(),125);
   const live=preview?await read(today):[];
   const rows=await read(yesterday);
   return {rows,live};

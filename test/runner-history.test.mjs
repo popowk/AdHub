@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {confirmedEmpty,selectReportDates} from '../runner/local-report.cjs';
+import {confirmedEmpty,selectReportDates,readCheckedRange} from '../runner/local-report.cjs';
 import {shift} from '../src/domain.mjs';
 
 test('empty reports require an explicit placeholder and three zero counters, with no table or warning',()=>{
@@ -21,8 +21,9 @@ test('empty reports require an explicit placeholder and three zero counters, wit
   data['.oc-promotion-data-overview-content .oc-statistic'].pop();assert(!check());
 });
 
-function picker(start,end){
+function picker(start,end,reuse=false){
   const fields=['开始时间','结束时间'],values=[start,end],visited=[];
+  const slots=[];
   let panel,index,first;
   const draw=d=>{
     const date=new Date(d);
@@ -43,7 +44,9 @@ function picker(start,end){
           else{panel=null;visited.push(values.slice())}
         }});
       }
-      return days;
+      // The calendar can repaint the same first cell in place. In particular
+      // 2026-03-01 and 2026-02-01 are both Sundays.
+      return reuse?days.map((day,i)=>Object.assign(slots[i]??={},day)):days;
     }
     if(!s.startsWith('.ovui-date__header-'))return [];
     return [{action(){const d=new Date(panel);d.setUTCMonth(d.getUTCMonth()+(s.includes('-prev-')?-1:1)*(s.includes('-year')?12:1));draw(d)}}];
@@ -58,4 +61,47 @@ test('calendar can resume across two years in either direction, and stops at dis
   }
   assert(p.visited.length>4);
   await assert.rejects(selectReportDates({start:'2024-12-09',end:'2024-12-20'},p.ui),/平台未开放/);
+});
+
+test('in-place calendar redraw resumes at the exact February gap and reaches all 749 days',async()=>{
+  const p=picker('2026-03-28','2026-04-26',true);
+  let end='2026-03-27',days=276;
+  while(end>='2024-12-10'){
+    const start=shift(end,-29)<'2024-12-10'?'2024-12-10':shift(end,-29);
+    await selectReportDates({start,end},p.ui);
+    assert.deepEqual(p.values,[start,end]);
+    days+=1+(Date.parse(end)-Date.parse(start))/86400000;
+    end=shift(start,-1);
+  }
+  assert.equal(days,749);
+  const cold=picker('2026-12-23','2026-12-29',true);
+  await selectReportDates({start:'2026-02-26',end:'2026-03-27'},cold.ui);
+  assert.deepEqual(cold.values,['2026-02-26','2026-03-27']);
+});
+
+test('overlapping pages are re-read as disjoint halves and acknowledged as one window',async()=>{
+  const range={start:'2026-03-28',end:'2026-04-26'},calls=[];
+  const sample=async r=>{
+    calls.push(r);
+    if(r===range)throw Error('重复的日期和对象 ID');
+    return {...r,backfill:true,account:'12345',today:'2026-12-29',metric:'转化数',
+      project:[{day:r.start,objectId:'33333'}],video:[{day:r.end,objectId:'44444'}]};
+  };
+  const whole=await readCheckedRange(range,sample);
+  assert.deepEqual(calls,[range,{start:range.start,end:'2026-04-11'},{start:'2026-04-12',end:range.end}]);
+  assert.equal(whole.start,range.start);
+  assert.equal(whole.end,range.end);
+  assert.deepEqual(whole.project.map(v=>v.day),[range.start,'2026-04-12']);
+  assert.deepEqual(whole.video.map(v=>v.day),['2026-04-11',range.end]);
+  for(const field of ['account','today','start','end','metric','backfill']){
+    await assert.rejects(readCheckedRange(range,async r=>{
+      const v=await sample(r);
+      return r.start===range.start?v:{...v,[field]:field==='backfill'?false:'unexpected'};
+    }),/分段报表/);
+  }
+  let attempts=0;
+  await assert.rejects(readCheckedRange(range,()=>{attempts++;throw Error('重复的日期和对象 ID')}),/重复/);
+  assert.equal(attempts,3);
+  await assert.rejects(readCheckedRange(range,()=>{attempts++;throw Error('登录失败')}),/登录失败/);
+  assert.equal(attempts,4);
 });

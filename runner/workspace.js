@@ -7,7 +7,7 @@ async function workspace(mode,id){
  const parse=n=>text(n).match(/ID\s*[:：]\s*([1-9]\d{4,24})(?!\d)/i)?.[1];
  const url=new URL(location.href);
  if(mode==='subject'){
-  if(url.origin!=='https://ad.oceanengine.com'||url.pathname!=='/ac_info/'||url.searchParams.get('aadvid')!==id)return null;
+  if(url.origin!=='https://ad.oceanengine.com'||!/^\/ac_info\/?$/.test(url.pathname)||url.searchParams.getAll('aadvid').length!==1||url.searchParams.get('aadvid')!==id)return null;
   const field=k=>text(list('.ac_info_content_item').find(n=>text(n.querySelector('.ac_info_content_item_header_label'))===k)?.querySelector('.ac_info_content_item_content_value'));
   return await wait(()=>{
    const name=field('账户名称'),title=field('主体名称');
@@ -16,7 +16,23 @@ async function workspace(mode,id){
  }
  if(url.origin!=='https://business.oceanengine.com'||!url.pathname.startsWith('/ebp/'))return null;
  const org=url.searchParams.get('ebpid');
- if(!/^[1-9]\d{4,24}$/.test(org||''))return null;
+ if(url.searchParams.getAll('ebpid').length!==1||!/^[1-9]\d{4,24}$/.test(org||''))return null;
+ if(mode==='identity'){
+  const head=await wait(()=>list('.ebp-header-account-info .bp-tree-container-name,.ebp-header-account-info .bp-tree-container')[0],25);
+  if(!head)return null;
+  for(let n=head,i=0;n&&i<4;n=n.parentElement,i++){
+   n.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
+   n.dispatchEvent(new MouseEvent('mouseenter'));
+  }
+  // The visible tree header is the organization, never the signed-in user.
+  return await wait(()=>{
+   const names=list('.contont-bottom-user-info-name,.content-bottom-user-info-name');
+   if(names.length!==1)return null;
+   const name=text(names[0]);
+   if(!name||name.length>80||/[\r\n@]|\d{7,}|^[-—]+$/.test(name))return null;
+   return {nickname:name};
+  },12)||null;
+ }
  const localPath=/^\/ebp\/account-manage\/bentham\/standard\/(all|superior)\/account\/?$/;
  const marketingPath=/^\/ebp\/account-manage\/smart\/ad\/bidding\/all\/?$/;
  const tableKind=marketingPath.test(url.pathname)?'ad':localPath.test(url.pathname)?'local':'';
@@ -35,7 +51,7 @@ async function workspace(mode,id){
   return {cells,count,busy,empty:list('.ovui-table__empty,.ovui-empty,.oc-empty,.ovui-table__body-wrapper').some(n=>/暂无(?:数据|账户|记录)|没有(?:可用)?账户/.test(text(n)))};
  };
  const entries=cells=>cells.map(n=>({id:(tableKind==='ad'?'ad:':'')+parse(n),name:text(n).split('\n')[0].slice(0,120)}));
- if(mode==='portal'){
+ if(mode==='portal'||mode==='organizations'){
   const orgs=new Set([org]),rows=new Map();
   const panel=()=>list('.org-select-panel')[0];
   // The organization popover mounts after the navigation bar. Hover and
@@ -69,7 +85,7 @@ async function workspace(mode,id){
     box.scrollTop=box.scrollHeight;await delay(400);
    }
    const extra=pill(/^非升级版组织分配/);
-   if(extra){
+   if(extra&&mode==='portal'){
     extra.click();
     const tabs=()=>list('.org-select-panel__biz-tabs .ebp-main-tool-tabs__tab',root);
     if(!await wait(()=>tabs().length,40))partial=true;
@@ -98,7 +114,7 @@ async function workspace(mode,id){
     }
    }
   }
-  if(tableKind){
+  if(tableKind&&mode==='portal'){
    const shown=table();
    if(shown&&!shown.busy)for(const row of entries(shown.cells))rows.set(row.id,row);
   }
@@ -113,7 +129,7 @@ async function workspace(mode,id){
    const t=table();
    return !t?.busy&&t?.cells.find(c=>parse(c)===account);
   });
-  if(!cell)return false;
+  if(!cell||location.href!==url.href)return false;
   const title=text(cell).split('\n')[0].trim();
   if(!title||/^(ID\s*[:：]|查看|操作|编辑|删除|充值|转账|启用|停用)/i.test(title))return false;
   const label=list('a,span,div,strong,p',cell).reverse().find(n=>

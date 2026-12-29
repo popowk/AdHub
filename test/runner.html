@@ -52,3 +52,38 @@ function openDate(i){
 }
 dates[0].onclick=()=>openDate(0);
 </script>
+<script>
+// A larger report keeps the same row nodes while the page indicator changes.
+// Simulate delayed data plus a cosmetic change to the outgoing page.
+if(new URL(location.href).searchParams.has('large')){
+  function large(tab,page,size){
+    tabs.forEach(t=>t.classList.toggle('ovui-tabs__tab--active',t===tab));
+    const name=tab.innerText,count=name==='项目'?117:99;
+    const table=document.createElement('table');table.className='ovui-table';
+    const line=values=>{const tr=table.insertRow();for(const v of values)tr.insertCell().innerText=v;return tr};
+    line([name,'时间-天','消耗(元)','展示次数','点击次数','转化数']);
+    line(['共'+count+'条数据','',count,count*20,count*2,count]).className='ovui-t-summary';
+    for(let i=(page-1)*size;i<Math.min(count,page*size);i++){
+      line(['样例 ID: '+(900000+i),'2026-10-06','1.00','20','2','1']);
+    }
+    document.querySelector('.data-wrap-new').replaceChildren(table);
+    const bar=document.querySelector('.oc-pagination');
+    bar.innerHTML='<div class="ovui-select__input"><input readonly></div><div class="ovui-option" hidden>100条/页</div>';
+    const field=bar.querySelector('input'),option=bar.querySelector('.ovui-option');
+    field.value=size+'条/页';field.onclick=()=>option.hidden=!option.hidden;
+    option.onclick=()=>large(tab,page,100);
+    for(let i=1;i<=Math.ceil(count/size);i++){
+      const b=document.createElement('button');
+      b.innerText=i;b.className='ovui-page-turner__item'+(i===page?' ovui-page-turner__item--active':'');
+      b.onclick=()=>{
+        bar.querySelector('.ovui-page-turner__item--active').classList.remove('ovui-page-turner__item--active');
+        b.classList.add('ovui-page-turner__item--active');
+        table.rows[2].cells[0].innerText='加载缩略图 '+table.rows[2].cells[0].innerText;
+        setTimeout(()=>large(tab,i,size),650);
+      };
+      bar.append(b);
+    }
+  }
+  for(const t of tabs)t.onclick=()=>large(t,1,10);
+}
+</script>

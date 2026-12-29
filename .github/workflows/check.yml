@@ -36,13 +36,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          echo 'runners=["macos-15","windows-latest"]' >> "$GITHUB_OUTPUT"
+          echo 'runners=["darwin-arm64","windows-latest"]' >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_REF" != refs/heads/main || "$GITHUB_EVENT_NAME" != push ]]; then exit 0; fi
           parent=$(git rev-parse --verify HEAD^2) || exit 0
           [[ $(git rev-parse HEAD^{tree}) == $(git rev-parse "$parent^{tree}") ]] || exit 0
           api="repos/$GITHUB_REPOSITORY/actions"
           run=$(gh api "$api/workflows/check.yml/runs?head_sha=$parent&event=push&status=success" | jq -er --arg sha "$parent" --arg repo "$GITHUB_REPOSITORY" '[.workflow_runs[] | select(.head_sha==$sha and .head_repository.full_name==$repo and .event=="push" and .conclusion=="success")][0].id') || exit 0
-          meta=$(gh api "$api/runs/$run/artifacts" | jq -er '.artifacts[] | select(.name=="desktop-macos-15" and .expired==false) | [.id,.digest] | @tsv') || exit 0
+          meta=$(gh api "$api/runs/$run/artifacts" | jq -er '.artifacts[] | select(.name=="desktop-darwin-arm64" and .expired==false) | [.id,.digest] | @tsv') || exit 0
           read -r artifact digest <<< "$meta"
           [[ $artifact =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || exit 0
           gh api "$api/artifacts/$artifact/zip" > "$RUNNER_TEMP/mac.zip" || exit 0
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: steps.platforms.outputs.verified == 'true'
         with:
-          name: desktop-macos-15
+          name: desktop-darwin-arm64
           path: verified-mac/*.zip
           if-no-files-found: error
           retention-days: 3
@@ -130,8 +130,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(needs.package.outputs.platforms || '["macos-15","windows-latest"]') }}
-    runs-on: ${{ matrix.runner }}
+        runner: ${{ fromJSON(needs.package.outputs.platforms || '["darwin-arm64","windows-latest"]') }}
+    # A universal build keeps the arm64 update URL and tests the very same
+    # signed app on an Intel Mac when Apple Silicon hosts cannot be allocated.
+    runs-on: >-
+      ${{ matrix.runner == 'darwin-arm64' &&
+          (contains(github.event.head_commit.message, '[universal-mac]') && 'macos-15-intel' ||
+           github.run_attempt == '1' && 'macos-26' || 'macos-15') || matrix.runner }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v6
@@ -203,6 +208,8 @@ jobs:
             fi
           else
             cat > notes.md <<'NOTES'
+          **0.6.10 账号识别与历史续采**　助手支持「识别账号」，登录账号和广告账户可单独编辑本机备注，优先显示备注。修复日历翻月和大报表分页重复，已同步但历史未齐的账户单独显示。巨量广告未确认主体时尝试从工作台重新进入同一账户。网页 0.6.9 可直接配合使用。助手「检查并更新」后点「保存设置并开始整理」或等待原定时任务，自动从已确认的进度继续。
+
           **0.6.9 历史补采**　请先更新网页工作台，再在助手「检查并更新」。自动查找已选本地推账户的最早标准投放消耗，分段补采近 749 个已结束日的项目及视频。中断可续，空报表单独确认。网页「数据来源」查看进度、按主体统计或重新核对历史。已有投放、人工更正、登录及定时设置均保留。
 
           **0.6.8 后台整理**　账户扫描、主体核对、手动与定时报表都改为后台查询。扫描时可最小化控制页，点击「后台整理」后自动关闭控制页。重新打开可查看整理进度与结果。保留原有登录及定时设置。

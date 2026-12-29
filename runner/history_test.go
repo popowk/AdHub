@@ -77,6 +77,10 @@ func TestBackfillProtocol(t *testing.T) {
 			if e != nil {
 				msg = e.Error()
 			}
+			var partial *pendingHistory
+			if errors.As(e, &partial) != (tc.mode == "stale" || tc.mode == "interrupted") {
+				t.Fatal("incorrect receipt category", e)
+			}
 			if !strings.Contains(msg, tc.want) || reads != tc.reads || writes != tc.writes {
 				t.Fatal(msg, reads, writes)
 			}

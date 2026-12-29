@@ -19,6 +19,9 @@ func TestRunner(t *testing.T){
   w.Header().Set("Content-Type","text/html;charset=utf-8")
   if r.URL.Path=="/lamp/pc/account/"{
    w.Write([]byte(`<button class="ovui-dropdown-button" onmouseover="document.querySelector('.current-account-info').hidden=false">总户 ID：9000000012345678</button>
+   <div class="account-info"><div class="login-info">
+   <div class="info-item"><span class="name">登录 ID</span><span class="value">123456780001</span></div>
+   <div class="info-item"><span class="name">手机号</span><span class="value">13000000002</span></div></div></div>
    <div class="current-account-info" hidden><button onclick="document.querySelector('.ovui-infinite-scroll').hidden=false">切换</button></div>
    <div hidden class="ovui-infinite-scroll ovui-infinite-scroll--nomore">
    <div class="navigator-account"><div class="oc-item-group-content-title">A</div>ID：9000000012345678</div>
@@ -37,6 +40,8 @@ func TestRunner(t *testing.T){
  err=browser(profile,true,func(ctx context.Context)error{
   pid=chromedp.FromContext(ctx).Browser.Process().Pid
   if e:=nav(ctx,srv.URL+"/lamp/pc/account/?advid="+id);e!=nil{return e}
+  var hint loginIdentity
+  if e:=inspect(ctx,"identity",id,&hint);e!=nil||hint.Mobile!="130****0002"||hint.Tail!="0001"{t.Fatal("masked login",e,hint)}
   var rows []Account
   if e:=inspect(ctx,"directory",id,&rows);e!=nil||len(rows)!=2||rows[0].Name!="A"{t.Fatalf("directory %v %v",rows,e)}
   var a Account
@@ -46,6 +51,11 @@ func TestRunner(t *testing.T){
   if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',true)})()",&r,50000000000);e!=nil||len(r.Project)!=2||len(r.Video)!=2||r.Preview.Project.Cents!=441||r.Preview.Video.Cents!=441{t.Fatalf("read %v %v",e,r)}
   var prior struct{Account,Start,End,Error string; Empty,Backfill bool; Project,Video []any}
   if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',false,{start:'2026-09-01',end:'2026-09-30'})})()",&prior,30000000000);e!=nil||!prior.Empty||!prior.Backfill||prior.Start!="2026-09-01"||prior.End!="2026-09-30"||prior.Account!=id||prior.Project==nil||prior.Video==nil||len(prior.Project)+len(prior.Video)!=0{t.Fatalf("history %v %v",e,prior)}
+  if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?large=1&advid="+id);e!=nil{return e}
+  var big struct{Project,Video []projectRow;Error string}
+  if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',true)})()",&big,20000000000);e!=nil||big.Error!=""||len(big.Project)!=117||len(big.Video)!=99||big.Project[116].ObjectID!="900116"{t.Fatalf("large report %v %s %d/%d",e,big.Error,len(big.Project),len(big.Video))}
+  var pageSize string
+  if e:=evaluate(ctx,"document.querySelector('.oc-pagination input').value",&pageSize,2000000000);e!=nil||pageSize!="100条/页"{t.Fatal("large pages",e,pageSize)}
   a.Active=true
   choice,err:=choose(ctx,[]Account{a},"",Config{},true,true)
   if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatalf("account selection %v %v",choice,err)}
@@ -54,6 +64,19 @@ func TestRunner(t *testing.T){
   setup=strings.Replace(setup,"</script>",`q('#rate').value='60';q('#clock').value='08:15';q('#preview').checked=true;q('#save').click();</script>`,1)
   choice,err=choose(ctx,[]Account{a},"",Config{},false,true)
   if err!=nil||choice.Op!="save"||!choice.Auto||!choice.Preview||choice.Minutes!=60||choice.Clock!="08:15"{t.Fatalf("hourly save %v %v",choice,err)}
+  setup=strings.Replace(original,"</script>",`try{
+    q('.login .edit').click();q('#noteValue').value='登录备注';q('#applyNote').click();
+    q('.account .edit').click();q('#noteValue').value='户备注';q('#applyNote').click();
+    if(q('.identity b').textContent==='登录备注'&&q('.original').textContent===data.items[0].name&&boxes[0].checked&&q('#run').textContent.includes('保存设置'))q('#run').click();
+  }finally{if(!window.result)finish('cancel')}</script>`,1)
+  choice,err=choose(ctx,[]Account{a},"",Config{},false,true)
+  if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||len(choice.Notes)!=2||choice.Notes[0]!=(noteEdit{"login:","登录备注"})||choice.Notes[1]!=(noteEdit{"account:"+id,"户备注"}){t.Fatalf("edit choices %v %v",choice,err)}
+  setup=strings.Replace(original,"</script>",`try{
+    q('.login .edit').click();q('#clearNote').click();q('#applyNote').click();
+    if(q('.identity b').textContent==='默认账号')q('.identify').click();
+  }finally{if(!window.result)finish('cancel')}</script>`,1)
+  choice,err=choose(ctx,[]Account{a},"",Config{Profiles:[]Profile{{Name:"原备注",Remark:"原备注"}}},false,true)
+  if err!=nil||choice.Op!="identify"||len(choice.IDs)!=1||len(choice.Notes)!=1||choice.Notes[0]!=(noteEdit{"login:",""}){t.Fatalf("clear login %v %v",choice,err)}
   // An empty first scan must expose retry, updates and the fallback even
   // after the first-run countdown would otherwise have expired.
   setup=strings.Replace(original,"</script>",`setTimeout(()=>{

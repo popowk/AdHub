@@ -24,6 +24,15 @@ section label{overflow-wrap:anywhere}section label small{flex:none}input[type=te
 #scanBox{max-width:540px;margin:10vh auto;padding:24px}#scanBox h1{margin:14px 0 6px}#scanBox button{margin-top:10px}
 #updateState{color:#555ac8;font-size:13px;margin:9px 0 0}#updateState:empty{display:none}
 #controls[inert]{opacity:.55}#update.available{background:#555ac8;border-color:#555ac8;color:white}
+#controls footer{position:sticky;bottom:0;background:#fafafa;border-top:1px solid #dedfe6;padding:12px 0}
+.login .identity{flex:1;min-width:135px}.identity small,.account small.original{display:block;overflow-wrap:anywhere;padding:0}
+.account{display:flex;align-items:center;border-top:1px solid #eeeef2;padding-right:12px;gap:6px}
+.account label{flex:1;min-width:0;padding-left:36px;padding-right:4px}
+.account .edit{flex:none}.edit,.identify{font-size:13px;padding:4px 9px;color:#4c509e}
+dialog{width:min(380px,92%);border:1px solid #dedfe6;border-radius:12px;padding:22px;color:inherit;box-shadow:0 16px 50px #23244224}
+dialog::backdrop{background:#15162455}dialog input[type=text]{width:100%;padding:9px}dialog p{overflow-wrap:anywhere;margin:7px 0 12px}
+dialog h2{font-size:17px;margin:0}dialog small{display:block;margin-top:8px}#clearNote{margin-right:auto}
+@media(max-width:540px){.login .identity{flex-basis:100%}.account label{padding-left:19px}#controls footer button{padding:7px 9px;font-size:13px}}
 </style><header><i>A</i> AdHub <small id="version"></small><button id="update">检查并更新</button><button id="rollback" hidden>回退</button></header>
 <div id="updateState" role="status" aria-live="polite"></div>
 <div id="controls"><h1></h1><p id="last" role="status" hidden></p><p id="note"></p><div class="login"><input id="name" type="text" maxlength="40" aria-label="新账号备注" placeholder="新账号备注（选填）"><button id="add">＋ 添加登录账号</button></div>
@@ -37,8 +46,14 @@ section label{overflow-wrap:anywhere}section label small{flex:none}input[type=te
 <label><input type="checkbox" id="preview">附带今日预览（暂估，巨量广告上传项目汇总，本地推另含视频汇总）</label></section>
 <p id="timing"></p>
 <p>仅同步勾选账户。首次自动补采本地推标准投放近 749 个已结束日的项目和视频，中断后下次继续。在工作台「数据来源」查看进度和最早消耗日。首次配对将替换该广告账户已有的助手授权。取消勾选会停止本机整理，若需撤销授权请在工作台操作。</p>
-<footer><button id="cancel">退出</button><button id="save">仅保存设置</button><button id="run">后台整理</button></footer></div>
+<footer><button id="cancel">退出</button><button id="save">仅保存设置</button><button id="run">保存设置并开始整理</button></footer></div>
 <section id="scanBox" hidden><strong>AdHub · 投放助手</strong><h1 id="stage"></h1><p id="detail"></p><small id="elapsed" role="status"></small><div><button id="stop" hidden>停止扫描</button></div></section>
+<dialog id="noteDialog" aria-labelledby="noteTitle">
+<form id="noteForm"><h2 id="noteTitle"></h2><p id="noteOriginal"></p>
+<input type="text" id="noteValue" maxlength="40" autocomplete="off" aria-label="备注名" placeholder="留空恢复原名">
+<small>备注只保存在本机。确认后请在页面底部保存设置。</small>
+<footer><button id="clearNote" type="button">清空</button><button id="closeNote" type="button">取消</button><button id="applyNote">确认</button></footer>
+</form></dialog>
 <script>
 const q=s=>document.querySelector(s);
 const data=__CONFIG__;
@@ -50,7 +65,40 @@ if(empty){
   q('#repair').closest('label').hidden=true;
 }
 const profiles=data.profiles?.length?data.profiles:[{ID:'',Name:'默认账号'}];
-const boxes=[],groups=[];
+const boxes=[],groups=[],notes=new Map();
+const dialog=q('#noteDialog'),noteInput=q('#noteValue');
+q('#closeNote').onclick=()=>dialog.close();
+q('#clearNote').onclick=()=>{noteInput.value='';noteInput.setCustomValidity('');noteInput.focus()};
+noteInput.oninput=()=>noteInput.setCustomValidity('');
+function noteButton(row,key,original,render){
+  const edit=document.createElement('button'),login=key.startsWith('login:');
+  edit.className='edit';
+  const update=()=>{
+    edit.textContent=row.Remark?'修改备注':'添加备注';
+    edit.setAttribute('aria-label',edit.textContent+' · '+original);
+    render(row.Remark||'');
+  };
+  edit.onclick=()=>{
+    clearInterval(timer);
+    q('#noteTitle').textContent=(login?'登录账号':'广告账户')+'备注';
+    q('#noteOriginal').textContent=original;
+    noteInput.value=row.Remark||'';noteInput.setCustomValidity('');
+    q('#noteForm').onsubmit=e=>{
+      e.preventDefault();
+      const value=noteInput.value.trim();
+      if(login&&value&&profiles.some(p=>p!==row&&p.Remark===value)){
+        noteInput.setCustomValidity('登录账号备注不能重复');noteInput.reportValidity();return;
+      }
+      if(value!==(row.Remark||'')){
+        row.Remark=value;notes.set(key,value);dirty=true;update();
+        q('#note').textContent='备注已修改。请点底部「仅保存设置」或「保存设置并开始整理」。';
+      }
+      dialog.close();
+    };
+    dialog.showModal();noteInput.select();
+  };
+  update();return edit;
+}
 q('h1').textContent=profiles.length+' 个登录账号 · '+new Set(data.items.map(a=>a.merchant)).size+' 个主体 · '+new Set(data.items.map(a=>a.id)).size+' 个广告账户';
 q('#warning').textContent=data.warning;
 q('#version').textContent='ad.tmd.pet · v'+data.version;
@@ -60,6 +108,7 @@ for(const n of [2,3,4,6,8,12])rate.add(new Option('每 '+n+' 小时',n*60));
 rate.value=data.auto?data.timing.Minutes:-1;
 clock.value=data.timing.Clock||'08:00';
 q('#preview').checked=data.timing.Preview;
+q('#repair').checked=!!data.repairDraft;
 function timing(){
   const step=Number(rate.value),[h,m]=clock.value.split(':').map(Number);
   q('#anchor').hidden=step<0;
@@ -86,14 +135,22 @@ function refresh(){
   const subjects=new Set([...used.values()].map(b=>b.merchant));
   q('#picked').textContent='已选 '+subjects.size+' 个主体 · '+used.size+' 个广告账户';
 }
-for(const p of profiles){
+for(const [index,p] of profiles.entries()){
   const head=document.createElement('div'),title=document.createElement('b'),scan=document.createElement('button');
-  head.className='login';title.textContent=p.Name;scan.textContent='重新扫描';
+  const identity=document.createElement('div'),detail=document.createElement('small'),identify=document.createElement('button');
+  const userInfo=data.identities?.[p.ID]||{},fallback=index?'登录账号 '+(index+1):'默认账号';
+  const labels=[userInfo.Nickname,userInfo.Mobile,userInfo.Tail&&'登录 ID 尾号 '+userInfo.Tail].filter(Boolean);
+  head.className='login';identity.className='identity';identity.append(title,detail);
+  identify.className='identify';identify.textContent='识别账号';identify.onclick=()=>finish('identify',p.ID);
+  const edit=noteButton(p,'login:'+p.ID,labels.join(' · ')||fallback,value=>{
+    title.textContent=value||labels[0]||fallback;
+    detail.textContent=labels.filter(s=>s!==title.textContent).join(' · ')||(!labels.length?'尚未识别登录信息':'');
+  });
   const hasRows=data.items.some(a=>a.profile===p.ID);
   scan.className='scan';scan.textContent=hasRows?'重新扫描':data.warning?'重新扫描':'登录并扫描';
   scan.onclick=()=>finish('scan',p.ID);
   const login=document.createElement('button');login.textContent='重新登录';login.onclick=()=>finish('login',p.ID);
-  head.append(title,login,scan);q('#list').append(head);
+  head.append(identity,edit,identify,login,scan);q('#list').append(head);
   const alternate=document.createElement('details');
   alternate.className='source';alternate.open=!hasRows&&!!data.warning;
   const caption=document.createElement('summary'),line=document.createElement('div'),source=document.createElement('input'),read=document.createElement('button');
@@ -110,14 +167,22 @@ for(const p of profiles){
   }
   for(const [id,rows] of catalog){
     const sec=document.createElement('section');q('#list').append(sec);
-    function line(name,bold){
+    function line(name,bold,parent=sec){
       const label=document.createElement('label'),box=document.createElement('input'),n=document.createElement(bold?'strong':'span'),d=document.createElement('small');
-      n.textContent=name;box.type='checkbox';box.hint=d;label.append(box,n,d);sec.append(label);return box;
+      n.textContent=name;box.type='checkbox';box.hint=d;box.caption=n;label.append(box,n,d);parent.append(label);return box;
     }
     const all=line(rows[0].title+(id.startsWith('ad:')?' · 巨量广告':' · 本地推 · '+id),true);
     const children=rows.map(a=>{
-      const b=line(a.name+(a.kind?' · '+a.kind:''),false);
+      const item=document.createElement('div');item.className='account';sec.append(item);
+      const b=line('',false,item),original=a.name||a.id.replace(/^ad:/,'');
       b.checked=a.active;b.value=p.ID?p.ID+':'+a.id:a.id;
+      a.Remark=a.remark||'';
+      item.append(noteButton(a,'account:'+b.value,original+' · '+a.id.replace(/^ad:/,''),value=>{
+        b.caption.textContent=(value||original)+(a.kind?' · '+a.kind:'');
+        if(value&&value!==original){
+          const sub=document.createElement('small');sub.className='original';sub.textContent=original;b.caption.append(sub);
+        }
+      }));
       b.account=a.id;b.merchant=id;b.onchange=refresh;boxes.push(b);return b;
     });
     groups.push({all,children});
@@ -125,7 +190,7 @@ for(const p of profiles){
   }
 }
 refresh();
-let timer,remaining=7,dirty=false;
+let timer,remaining=7,dirty=!!data.noteDirty;
 q('#controls').addEventListener('input',()=>{dirty=true});
 window.offerUpdate=v=>{
   if(window.result)return;
@@ -158,25 +223,32 @@ function finish(op,profile="",source=""){
   const ids=boxes.filter(b=>b.checked).map(b=>b.value);
   if(['run','save'].includes(op)&&+rate.value>=0&&!clock.validity.valid){clock.reportValidity();return}
   if(['run','save'].includes(op)&&!ids.length&&!data.saved){q('#warning').textContent='请至少选择一个广告账户。';return}
-  window.result={op,ids,profile,source,name:q('#name').value.trim(),repair:q('#repair').checked,auto:+rate.value>=0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
-  window.scanning=['scan','source','login','add'].includes(op);
+  window.result={op,ids,profile,source,notes:Array.from(notes,([key,value])=>({key,value})),name:q('#name').value.trim(),repair:q('#repair').checked,auto:+rate.value>=0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
+  window.scanning=['scan','source','login','add','identify'].includes(op);
   q('header').hidden=q('#controls').hidden=q('#updateState').hidden=true;q('#scanBox').hidden=false;
   const login=['add','login'].includes(op);
   q('#stage').textContent=window.scanning?(login?'等待登录并后台扫描':'正在后台核对账户'):(op==='run'?'正在准备后台整理':'正在处理');
   q('#detail').textContent=window.scanning?'可以最小化此页。需要登录时会打开专用窗口，完成后自动返回账户列表。':op==='run'?'配对完成后助手窗口自动关闭。查看结果请打开工作台「数据来源」，或稍后重新打开助手。':'完成后将关闭助手窗口。';
+  if(op==='identify'){
+    q('#stage').textContent='正在识别登录账号';
+    q('#detail').textContent='正在核对当前登录的昵称和脱敏信息。不会改变备注和勾选，也不会启动整理。';
+    q('#stop').textContent='停止识别';
+  }
   const started=Date.now();
   const tick=()=>q('#elapsed').textContent='已用时 '+Math.floor((Date.now()-started)/1000)+' 秒';
   tick();setInterval(tick,1000);
   q('#stop').hidden=!window.scanning;
-  q('#stop').onclick=()=>{window.scanning=false;q('#stop').disabled=true;q('#stage').textContent='正在停止扫描…'};
+  q('#stop').onclick=()=>{window.scanning=false;q('#stop').disabled=true;q('#stage').textContent=op==='identify'?'正在停止识别…':'正在停止扫描…'};
 }
 for(const op of ['save','update','rollback'])q('#'+op).onclick=()=>finish(op);
 q('#add').onclick=()=>finish('add');q('#cancel').onclick=()=>finish('cancel');q('#run').onclick=()=>finish('run');
-q('#note').textContent='勾选主体或广告账户后点「后台整理」。助手窗口会关闭，结果可在工作台「数据来源」查看。';
+q('#note').textContent='点击「保存设置并开始整理」后助手会在后台运行。可在工作台「数据来源」查看进度。';
 if(empty){
   q('h1').textContent=data.warning?'等待重新扫描':'连接巨量引擎工作台';
   q('#note').textContent='登录后自动核对巨量广告和本地推账户。完成勾选并保存后才会创建定时任务。';
 }
+if(data.notice)q('#note').textContent=data.notice;
+if(data.noteDirty)q('#note').textContent+=' 备注尚未保存。';
 if(data.quick&&!data.warning&&!data.last?.startsWith('后台整理中')){
   const count=()=>{q('#note').textContent=remaining+(empty?' 秒后登录并扫描':' 秒后在后台整理并关闭此窗口')+'，点击页面任意位置可暂停倒计时。';if(--remaining<0)finish(empty?'scan':'run')};
   timer=setInterval(count,1000);count();

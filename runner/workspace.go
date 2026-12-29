@@ -12,6 +12,7 @@ import (
 
  "github.com/chromedp/chromedp"
  "github.com/chromedp/cdproto/target"
+ "github.com/chromedp/cdproto/page"
 )
 
 //go:embed workspace.js
@@ -21,6 +22,7 @@ var advertisingScript string
 
 const adOrigin="https://ad.oceanengine.com"
 const portalOrigin="https://business.oceanengine.com"
+const adAccountsPath="/ebp/account-manage/smart/ad/bidding/all?tab=account&ebpid="
 func (a Account) isAd()bool{return strings.HasPrefix(a.ID,"ad:")}
 func (a Account) confirmed()bool{
  if a.isAd(){return valid.MatchString(a.ID[3:])&&a.Title!=""&&a.Merchant=="ad:"+a.Title}
@@ -81,6 +83,28 @@ func lookup(ctx context.Context,id string)Account{
  if readWorkbench(ctx,"subject",raw,&a)!=nil||!a.confirmed()||a.ID!=id{return Account{}}
  return a
 }
+// Reuse the normal workbench sign-in only for the selected advertiser.
+// An explicit merchant mismatch is final and must never trigger a switch.
+func reenterAd(ctx context.Context,a Account)Account{
+ if !a.isAd()||!a.confirmed(){return Account{}}
+ window,cancel:=context.WithTimeout(ctx,90*time.Second);defer cancel()
+ if seed(window,false)!="workbench"{return Account{}}
+ var d directoryResult
+ if readWorkbench(window,"organizations","",&d)!=nil{return Account{}}
+ for _,org:=range d.Orgs{
+  if window.Err()!=nil{break}
+  if !valid.MatchString(org){continue}
+  entry:=entrance{portalOrigin+adAccountsPath+org,org,"ad",a.ID[3:]}
+  if entry.open(window){return lookup(window,a.ID)}
+ }
+ return Account{}
+}
+func verifyForSync(ctx context.Context,a,current Account,reenter func(context.Context,Account)Account)error{
+ if current.ID==""&&a.isAd()&&a.confirmed()&&ctx.Err()==nil{current=reenter(ctx,a)}
+ if !current.confirmed()||current.ID!=a.ID{return errors.New("未能核对登录和账户信息，已跳过。请重新扫描，仍失败时重新登录")}
+ if current.Merchant!=a.Merchant{return errors.New("账户主体与保存时不一致，已跳过，请重新扫描后核对主体")}
+ return nil
+}
 func workbench(ctx context.Context,saved []Account)([]Account,string){
  var d directoryResult
  if readWorkbench(ctx,"portal","",&d)!=nil||len(d.Orgs)==0{return nil,"升级版组织目录未加载"}
@@ -100,7 +124,7 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
  for _,org:=range d.Orgs{
   if !valid.MatchString(org){continue}
   for _,view:=range []struct{kind,label,path string}{
-   {"ad","巨量广告","/ebp/account-manage/smart/ad/bidding/all?tab=account&ebpid="},
+   {"ad","巨量广告",adAccountsPath},
    {"local","本地推","/ebp/account-manage/bentham/standard/all/account?ebpid="},
   }{
    var page directoryResult
@@ -170,6 +194,33 @@ type projectRow struct{
  Clicks int64 `json:"clicks"`
  Conversions int64 `json:"conversions"`
 }
+// A campaign page can display a complete report while an unrelated image
+// is still loading. Wait for the new main document, not window.onload.
+// The isolated collector then checks the account header, tab, dates and totals.
+func openAdReport(parent context.Context,origin,id,suffix string)error{
+ if !valid.MatchString(id)||(suffix!=""&&suffix!="/search"){return errors.New("广告报表范围无效")}
+ dest:=origin+"/promotion/promote-manage/project"+suffix+"?aadvid="+id
+ label:="通投";if suffix!=""{label="搜索"}
+ ready:="(()=>{const expected=new URL("+quote(dest)+"),actual=new URL(location.href);return actual.origin===expected.origin&&actual.pathname===expected.pathname&&actual.searchParams.getAll('aadvid').length===1&&actual.searchParams.get('aadvid')===expected.searchParams.get('aadvid')&&!!document.body&&document.readyState!=='loading'})()"
+ attempt:=func()bool{
+  ctx,cancel:=context.WithTimeout(parent,25*time.Second);defer cancel()
+  return chromedp.Run(ctx,chromedp.ActionFunc(func(x context.Context)error{
+   _,loader,problem,download,e:=page.Navigate(dest).Do(x)
+   if e!=nil||loader==""||problem!=""||download{return errors.New("项目页导航未完成")}
+   for ctx.Err()==nil{
+    tree,err:=page.GetFrameTree().Do(x)
+    if err==nil&&tree!=nil&&tree.Frame!=nil&&tree.Frame.LoaderID==loader{
+     var ok bool
+     if evaluate(ctx,ready,&ok,2*time.Second)==nil&&ok{return nil}
+    }
+    select{case <-ctx.Done():return ctx.Err();case <-time.After(200*time.Millisecond):}
+   }
+   return ctx.Err()
+  }))==nil
+ }
+ for retry:=0;retry<2&&parent.Err()==nil;retry++{if attempt(){return nil}}
+ return fmt.Errorf("巨量广告%s项目页未就绪，未写入报表，下次重试",label)
+}
 func collectAdvertising(ctx context.Context,a Account,today string,preview bool)(json.RawMessage,error){
  when,e:=time.Parse("2006-01-02",today)
  if e!=nil||!a.isAd()||!a.confirmed(){return nil,errors.New("巨量广告身份不完整")}
@@ -179,8 +230,7 @@ func collectAdvertising(ctx context.Context,a Account,today string,preview bool)
  seen:=map[string]bool{}
  totals:=map[string]int64{"cents":0,"impressions":0,"clicks":0,"conversions":0}
  for _,suffix:=range []string{"","/search"}{
-  url:=adOrigin+"/promotion/promote-manage/project"+suffix+"?aadvid="+id
-  if nav(ctx,url)!=nil{return nil,errors.New("无法打开广告项目")}
+  if err:=openAdReport(ctx,adOrigin,id,suffix);err!=nil{return nil,err}
   args:=[]string{quote(id),quote(today),quote(yesterday),quote(suffix!=""),quote(preview)}
   code:="(async()=>{"+advertisingScript+"\nreturn advertising("+strings.Join(args,",")+")})()"
   var part struct{Rows,Live []projectRow;Error string}
