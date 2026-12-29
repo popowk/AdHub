@@ -225,15 +225,24 @@ func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,
  }
  return choice,errors.New("已取消选择")
 }
-func collect(ctx context.Context,a Account,today string,preview bool)(json.RawMessage,error){
- if a.isAd(){return collectAdvertising(ctx,a,today,preview)}
- if !valid.MatchString(a.ID)||nav(ctx,ads+"data2/standard?advid="+a.ID+"&from=%2Flamp%2Fpc%2Fhome")!=nil{return nil,errors.New("报表页面未打开")}
+func collectLocal(ctx context.Context,a Account,today string,preview bool,period *reportRange)(json.RawMessage,error){
+ if !valid.MatchString(a.ID){return nil,errors.New("本地推账户无效")}
+ if period==nil&&nav(ctx,ads+"data2/standard?advid="+a.ID+"&from=%2Flamp%2Fpc%2Fhome")!=nil{return nil,errors.New("报表页面未打开")}
  var data json.RawMessage
- code:="(async()=>{"+collector+"\nreturn collect("+quote(a.ID)+","+quote(today)+","+quote(preview)+")})()"
+ code:="(async()=>{"+collector+"\nreturn collect("+quote(a.ID)+","+quote(today)+","+quote(preview)+","+quote(period)+")})()"
  if evaluate(ctx,code,&data,180*time.Second)!=nil{return nil,errors.New("报表读取中断或超时")}
- var r struct{Account,Today,Error string; Project,Video []json.RawMessage}
+ var r struct{Account,Today,Error,Start,End string; HistoryVersion int; Backfill bool; Project,Video []json.RawMessage}
  if json.Unmarshal(data,&r)!=nil||len(data)>16<<20{return nil,errors.New("报表数据异常")}
  if r.Error!=""{return nil,errors.New(r.Error)}
  if r.Account!=a.ID||r.Today!=today||r.Project==nil||r.Video==nil{return nil,errors.New("报表账户或日期校验未通过")}
+ if r.HistoryVersion!=1||r.Backfill!=(period!=nil)||period!=nil&&(r.Start!=period.Start||r.End!=period.End){return nil,errors.New("报表补采区间不匹配")}
+ if period==nil{
+  var payload map[string]json.RawMessage
+  if json.Unmarshal(data,&payload)!=nil{return nil,errors.New("日报格式有误")}
+  payload["merchant"]=json.RawMessage(quote(a.Merchant))
+  payload["merchantName"]=json.RawMessage(quote(a.Title))
+  payload["accountName"]=json.RawMessage(quote(a.Name))
+  return json.Marshal(payload)
+ }
  return data,nil
 }

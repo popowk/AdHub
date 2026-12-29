@@ -152,3 +152,85 @@ test('ad and local can share the same numeric ID without sharing uploads, spend,
   assert(!store.desktop.owner(adAuth));
   assert.equal(store.desktop.owner(auth),account);
 });
+
+const blank={account,today,historyVersion:1,start:shift(today,-6),end:yesterday,empty:true,metric:null,project:[],video:[]};
+const gap=next=>({...blank,backfill:true,...next});
+test('cleared windows are checkpoints, not fabricated spend; gaps resume through the oldest selectable date',t=>{
+  const {store,send}=setup(t);
+  assert.equal(send(data).history,undefined);
+  assert.equal(store.desktop.list()[0].history.checked,0);
+  const result=send({...blank,merchant:'123456',merchantName:'老配对',accountName:'示例户'});
+  assert.equal(result.written,0);
+  assert.equal(result.conflicts,2);
+  assert.match(result.status,/暂无投放数据/);
+  assert.equal(store.desktop.list()[0].merchant,'123456');
+  assert.throws(()=>send({...blank,merchant:'123457',merchantName:'新',accountName:'新'}),/归属/);
+  assert.equal(result.history.checked,6);
+  assert.deepEqual(result.history.next,{start:shift(today,-36),end:shift(today,-7)});
+  assert.deepEqual(send(blank).history,result.history);
+  let h=result.history;
+  const seen=new Set();
+  const earliest=shift(today,-749);
+  for(let count=1;h.next;count++){
+    assert(count<=25);
+    const part=gap(h.next);
+    for(let d=part.start;d<=part.end;d=shift(d,1)){
+      assert(!seen.has(d));seen.add(d);
+    }
+    if(count===2){
+      send({account,failure:'history'});
+      assert.deepEqual(store.desktop.list()[0].history,h);
+    }
+    if(part.start===earliest){
+      part.empty=false;part.metric=data.metric;
+      part.project=[{...row,day:earliest,cents:0},{...row,day:shift(earliest,1)}];
+      part.video=[{...row,day:earliest,cents:900}];
+    }
+    h=send(part).history;
+  }
+  assert.equal(seen.size,743);
+  assert.equal(h.checked,749);
+  assert.equal(h.first,shift(earliest,1));
+  assert.equal(send(blank).history.next,null);
+  const stats=days=>store.desktop.statistics({accounts:[account],days,level:'plan'});
+  assert.equal(stats(749).total.cents,602);
+  assert.equal(stats(365).total.cents,301);
+  assert.equal(stats(90).total.cents,301);
+  assert.equal(stats(749).groups[0].rows[0].stats.covered,3);
+  store.desktop.link({op:'rescan',account});
+  assert.equal(store.desktop.list()[0].history.checked,0);
+  assert.equal(stats(749).total.cents,602);
+  assert.deepEqual(send(blank).history.next,result.history.next);
+});
+test('out-of-scope, stale, malformed or partial history batches cannot move the checkpoint or erase preview',t=>{
+  const {store,send}=setup(t);
+  const preview={project:{cents:78,impressions:4,clicks:0,conversions:0},video:null};
+  const h=send({...data,historyVersion:1,preview}).history;
+  const correct=gap(h.next);
+  for(const bad of [{backfill:false},{historyVersion:undefined},{start:shift(today,-750)},{end:yesterday},{preview},
+    {empty:false,metric:'转化数'},{project:[row]},{today:yesterday},{empty:false,metric:'转化数',project:[row]},
+    {empty:false,metric:'转化数',project:[{...row,day:correct.start,cents:-1}]}]){
+    assert.throws(()=>send({...correct,...bad}));
+    assert.deepEqual(store.desktop.list()[0].history,h);
+  }
+  const success=send(correct);
+  assert.equal(success.history.checked,36);
+  assert.equal(success.conflicts,0);
+  assert.throws(()=>send(correct),/进度已变化/);
+  assert.equal(store.desktop.list()[0].preview.project.cents,78);
+  assert.deepEqual(send({...data,historyVersion:1}).history,success.history);
+  assert.throws(()=>send({...data,start:shift(today,-31)}),/日期/);
+  assert.throws(()=>store.desktop.link({op:'rescan',account:'ad:'+account}),/本地推/);
+});
+test('history skips seeded conflicts while adding missing rows in that same window',t=>{
+  const {store,send}=setup(t);
+  const next=send(blank).history.next;
+  const old={...row,account,day:next.start,cost:4.81,name:'先前数据',level:'plan',platform:'local'};
+  const input={source:'CSV',rows:[old]};
+  store.daily.apply({...input,snapshot:store.daily.preview(input).snapshot});
+  const result=send({...data,...next,backfill:true,historyVersion:1,project:[{...row,day:next.start},{...row,day:next.end}],video:[]});
+  assert.equal(result.created,1);
+  assert.equal(result.conflicts,1);
+  assert.equal(result.history.first,next.start);
+  assert.equal(store.desktop.statistics({accounts:[account],days:749,level:'plan'}).total.cents,782);
+});

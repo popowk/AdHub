@@ -21,3 +21,34 @@
         }
         tabs.forEach(t=>t.onclick=()=>draw(t,1));
         </script></body>
+<script>
+// Exercise the same visible date range and empty-state surfaces in system
+// Chrome. Do not simulate a successful lookup until both dates are selected.
+const dates=Array.from(document.querySelectorAll('input[placeholder]'));
+let panel;
+function openDate(i){
+  panel?.remove();
+  panel=document.createElement('table');
+  const tr=panel.insertRow();
+  for(const d of ['2026-09-01','2026-09-30']){
+    const td=tr.insertCell();td.title=d;td.className='ovui-date__cell--inview';td.innerText=d;
+    td.onclick=()=>{
+      dates[i].value=d;
+      if(i===0){openDate(1);return}
+      panel.remove();
+      const stats=document.createElement('div');
+      stats.className='oc-promotion-data-overview-content';
+      for(const title of ['消耗(元)','展示次数','点击次数']){
+        const card=document.createElement('div');card.className='oc-statistic';
+        card.innerText=title+'\n0.00';stats.appendChild(card);
+      }
+      document.body.appendChild(stats);
+      document.querySelector('.oc-pagination').replaceChildren();
+      document.querySelector('.data-wrap-new').innerHTML='<div class="oc-empty">暂无数据</div>';
+      for(const t of tabs)t.onclick=()=>tabs.forEach(x=>x.classList.toggle('ovui-tabs__tab--active',x===t));
+    };
+  }
+  document.body.appendChild(panel);
+}
+dates[0].onclick=()=>openDate(0);
+</script>

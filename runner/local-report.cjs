@@ -13,9 +13,78 @@ function reportURL(account){
   return root+'/lamp/pc/data2/standard?advid='+account+'&from=%2Flamp%2Fpc%2Fhome';
 }
 
+// Use the visible calendar in the current report. Both dates are read back
+// after every selection. Long jumps use overlapping ranges because the picker
+// limits each endpoint relative to the other one.
+async function selectReportDates(target,ui){
+  const {all,click,wait,checkAccount,readDate,busy,pause}=ui;
+  const shift=(d,n)=>new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);
+  const cells=()=>all('td.ovui-date__cell--inview[title]').filter(n=>/^\d{4}-\d\d-\d\d$/.test(n.title));
+  const month=d=>Number(d.slice(0,4))*12+Number(d.slice(5,7));
+  async function pick(value){
+    for(let moves=0;moves<16;moves++){
+      checkAccount();
+      const list=await wait(()=>cells().length&&cells(),'报表日历未打开',3500);
+      const hit=list.find(n=>n.title===value);
+      if(hit){
+        if(hit.classList.contains('ovui-date__cell--disabled')||hit.classList.contains('oc-picker-cell-disabled'))
+          throw Error('平台未开放该日期 '+value);
+        click(hit);
+        return;
+      }
+      const a=month(list[0].title),b=month(list[list.length-1].title),m=month(value);
+      const dir=m<a?'prev':'next';
+      const unit=m<=a-12||m>=b+12?'year':'month';
+      const buttons=all('.ovui-date__header-'+dir+'-'+unit+':not(.ovui-date__header-'+dir+'-icon--hidden)');
+      if(buttons.length!==1)throw Error('日历翻页按钮不明确');
+      click(buttons[0]);
+      await wait(()=>cells().length&&cells()[0].title!==list[0].title,'日历翻页失败',3000);
+    }
+    throw Error('日期不在可查询范围');
+  }
+  for(let jump=0;jump<5;jump++){
+    const start=readDate('开始时间'),end=readDate('结束时间');
+    if(start===target.start&&end===target.end)return;
+    if(![start,end].every(d=>/^\d{4}-\d\d-\d\d$/.test(d)))throw Error('报表日期未就绪');
+    // Select the older side first when going backwards, and vice versa.
+    const forward=target.end>end;
+    let a=target.start,b=target.end;
+    if(a<shift(end,-365)){b=shift(end,-315);a=shift(b,-29)}
+    if(b>shift(start,365)){a=shift(start,315);b=shift(a,29)}
+    const field=forward?'结束时间':'开始时间';
+    const inputs=all('input[placeholder="'+field+'"]');
+    if(inputs.length!==1)throw Error('日期选择框不明确');
+    checkAccount();
+    inputs[0].focus();
+    click(inputs[0]);
+    await pick(forward?b:a);
+    await wait(()=>readDate(field)===(forward?b:a)&&cells().length,'首个日期未选中',3500);
+    await pause(120);
+    await pick(forward?a:b);
+    await wait(()=>!cells().length&&readDate('开始时间')===a&&readDate('结束时间')===b,'报表日期选择未生效',5000);
+    await pause(400);
+    await wait(()=>!busy(),'日期切换后未完成加载');
+    checkAccount();
+  }
+  throw Error('历史区间未能定位');
+}
+
+// An empty placeholder alone is also rendered during loading. Require all
+// three independent zero metrics and a settled, explicit empty state.
+function confirmedEmpty(all,clean){
+  const empty=all('.data-wrap-new .oc-empty');
+  if(empty.length!==1||clean(empty[0])!=='暂无数据'||all('.data-wrap-new table.ovui-table').length)return false;
+  if(all('.ovui-message,.ovui-notification,[role="alert"],.data-wrap-new').some(n=>/失败|超时|错误|无权限|重新登录|重试|频繁|异常/.test(clean(n))))return false;
+  const cards=all('.oc-promotion-data-overview-content .oc-statistic').map(n=>n.innerText.trim().split(/\n+/).map(s=>s.trim().replace(/（/g,'(').replace(/）/g,')')));
+  return ['消耗(元)','展示次数','点击次数'].every(label=>{
+    const hits=cards.filter(c=>c[0]===label);
+    return hits.length===1&&/^0(?:\.0+)?$/.test(hits[0][1]);
+  });
+}
+
 // Runs in a separate Chromium world. Only read the visible standard report.
-// The only clicks allowed here are report tabs, video dimension and page numbers.
-async function collect(account,today,preview=false){
+// Only report tabs, the date picker, video dimension and pagination are used.
+async function collect(account,today,preview=false,history=null){
   const visible=n=>n&&n.getClientRects().length>0&&getComputedStyle(n).visibility!=='hidden';
   const all=s=>Array.from(document.querySelectorAll(s)).filter(visible);
   const text=n=>n.innerText.trim();
@@ -42,10 +111,11 @@ async function collect(account,today,preview=false){
   const busy=()=>all('.ovui-spin__block').length>0;
   const readDate=placeholder=>all('input[placeholder="'+placeholder+'"]')[0]?.value;
   const day=offset=>new Date(Date.parse(today)+offset*86400000).toISOString().slice(0,10);
+  const target=history||{start:day(-6),end:preview?today:day(-1)};
   const dates=()=>{
     const start=readDate('开始时间'),end=readDate('结束时间');
     requireValue(all('input.ovui-input').some(n=>n.value==='分日')&&/^\d{4}-\d\d-\d\d$/.test(start)&&
-      start>=day(-30)&&start<=day(-1)&&(end===today||end===day(-1)),'需要覆盖昨日的分日报表');
+      start===target.start&&end===target.end,'分日报表与指定日期不符');
     return {start,end};
   };
   const table=()=>all('.data-wrap-new table.ovui-table').find(t=>t.rows.length>=3&&t.rows[1].classList.contains('ovui-t-summary'));
@@ -73,20 +143,30 @@ async function collect(account,today,preview=false){
         requireValue(next&&!next.classList.contains('ovui-page-turner__item--disabled'),'报表翻页不完整');
         next.click();
       }
-      let snapshot='';
+      let snapshot='',emptySince=0;
       const t=await wait(()=>{
-        if(!active(name)||busy())return;
+        if(!active(name)||busy()){emptySince=0;snapshot='';return}
+        if(page===1&&confirmedEmpty(all,clean)){
+          snapshot='';
+          if(!emptySince)emptySince=Date.now();
+          if(Date.now()-emptySince>=1500)return 'empty';
+          return;
+        }
+        emptySince=0;
         const n=table(),idx=all('.ovui-page-turner__item--active')[0];
-        if(!n||clean(n.rows[0].cells[0])!==name||(idx&&text(idx)!==String(page)))return;
+        if(!n||clean(n.rows[0].cells[0])!==name||(idx&&text(idx)!==String(page))){snapshot='';return}
+        const col=Array.from(n.rows[0].cells,clean).indexOf('时间-天');
+        if(col>=0&&Array.from(n.rows).slice(2).some(r=>{const d=text(r.cells[col]);return d<target.start||d>target.end})){snapshot='';return}
         const key=n.innerText;
         if(key===last)return;
         if(key!==snapshot){snapshot=key;return}
         return n;
-      },name+'报表为空、未就绪或翻页未完成');
+      },name+'报表未就绪、空表未确认或翻页未完成');
       last=snapshot;
       checkAccount();
       if(video)requireValue(all('.ovui-radio-item--checked').some(n=>clean(n)==='视频'),'视频维度未选中');
       const current=dates();
+      if(t==='empty')return {...current,metric:null,rows:[],totals:null,empty:true};
       range??=current;
       requireValue(current.start===range.start&&current.end===range.end,'同步期间日期已变化');
       const [head,sum,...lines]=Array.from(t.rows);
@@ -125,12 +205,19 @@ async function collect(account,today,preview=false){
     return {...range,metric,totals,rows:rows.filter(r=>r.day<today)};
   };
   try{
-    await wait(()=>tab('项目')&&tab('素材')&&!busy(),'请检查本地推登录状态和标准投放权限');
+    requireValue(!history||(!preview&&/^\d{4}-\d\d-\d\d$/.test(target.start)&&/^\d{4}-\d\d-\d\d$/.test(target.end)&&
+      target.start>=day(-749)&&target.start<=target.end&&target.end<today&&Date.parse(target.end)-Date.parse(target.start)<=29*86400000),'历史日期不正确');
+    await wait(()=>tab('项目')&&tab('素材')&&!busy()&&readDate('开始时间')&&readDate('结束时间')&&
+      all('button.ovui-dropdown-button,[role="button"].ovui-dropdown-button').some(n=>text(n).includes(account)),'请检查本地推登录状态和标准投放权限');
     checkAccount();
+    await selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause});
     const project=await read('项目'),video=await read('素材');
-    requireValue(project.metric===video.metric&&project.start===video.start&&project.end===video.end,'两份报表的日期或转化口径不一致');
-    return {account,today,start:project.start,metric:project.metric,project:project.rows,video:video.rows,
-      ...(preview?{preview:{project:project.totals,video:video.totals}}:{})};
+    requireValue(project.start===video.start&&project.end===video.end&&
+      (!project.metric||!video.metric||project.metric===video.metric),'两份报表的日期或转化口径不一致');
+    const empty=!!project.empty&&!!video.empty;
+    return {account,today,start:project.start,end:history?target.end:day(-1),historyVersion:1,
+      ...(history?{backfill:true}:{}),empty,metric:project.metric||video.metric,project:project.rows,video:video.rows,
+      ...(preview&&!empty?{preview:{project:project.totals,video:video.totals}}:{})};
   }catch(e){return {error:e.message.slice(0,90)}}
 }
-module.exports={accountFrom,reportURL,collect};
+module.exports={accountFrom,reportURL,collect,confirmedEmpty,selectReportDates};
