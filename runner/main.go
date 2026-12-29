@@ -63,7 +63,10 @@ func pair(ctx context.Context,a Account,interactive bool)error{
 var client=&http.Client{Timeout:30*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
 type dailyResult struct{OK bool; Status,Error string; Details []string; History *historyProgress}
 func post(key string,data []byte)(dailyResult,error){
- req,_:=http.NewRequest("POST",site+"/api/desktop/daily",bytes.NewReader(data))
+ return postReport(key,data,"daily")
+}
+func postReport(key string,data []byte,endpoint string)(dailyResult,error){
+ req,_:=http.NewRequest("POST",site+"/api/desktop/"+endpoint,bytes.NewReader(data))
  req.Header.Set("Content-Type","application/json")
  req.Header.Set("Authorization","Bearer "+key)
  res,err:=client.Do(req);if err!=nil{return dailyResult{},errors.New("无法连接工作台")}
@@ -86,7 +89,16 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
   return "",err
  }
  today:=time.Now().UTC().Add(8*time.Hour).Format("2006-01-02")
- if !a.isAd(){return syncLocal(ctx,a,today,preview,func(data []byte)(dailyResult,error){return post(key,data)},collectLocal)}
+ if !a.isAd(){
+  var recent []byte
+  status,err:=syncLocal(ctx,a,today,preview,func(data []byte)(dailyResult,error){
+   receipt,e:=post(key,data)
+   if e==nil&&receipt.History!=nil&&recent==nil{recent=data}
+   return receipt,e
+  },collectLocal)
+  if recent!=nil&&ctx.Err()==nil{syncDelivery(ctx,a,today,key,recent)}
+  return status,err
+ }
  data,err:=collectAdvertising(ctx,a,today,preview)
  if preview&&err!=nil&&ctx.Err()==nil&&retrySettled(err){
   // Re-read both placements for yesterday. Never submit partial ad data.
@@ -97,6 +109,7 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
   return "",err
  }
  result,err:=post(key,data)
+ if err==nil{syncDelivery(ctx,a,today,key,data)}
  return result.Status,err
 }
 func selected(items []Account,ids []string)[]Account{

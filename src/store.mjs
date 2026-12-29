@@ -9,6 +9,7 @@ import { evidenceService } from './evidence.mjs';
 import { syncJournal } from './sync-log.mjs';
 import { allocationService } from './allocation.mjs';
 import { accountStore } from './accounts.mjs';
+import { deliveryStore } from './delivery.mjs';
 import { analysisStore } from './analysis.mjs';
 import { adjustmentStore,adjustmentFields } from './adjustments.mjs';
 import { feedbackStore } from './feedback.mjs';
@@ -102,6 +103,7 @@ export function openStore(filename=defaultDB) {
   const quality=qualityStore(db,{catalog,records,journal});
   const reports=reportStore(db,{write:fn=>within(db,fn),review,quality,records});
   const analysis=analysisStore(db,{write:changed,records,review,rules,catalog,journal});
+  const delivery=deliveryStore(db,changed);
   const cpa=cpaService({records,review,rules});
   const desktop=desktopStore(db,{write:changed,ingest:(rows,source)=>ingest(rows,source,'live',false)});
   const {scoped,subjects}=subjectStore(db);
@@ -219,6 +221,10 @@ export function openStore(filename=defaultDB) {
       }
       if(creatives.length)view.snapshot=digest([view.snapshot,creatives]);
     }
+    if(query.objectId){
+      view.delivery=delivery.read(query,view.daily);
+      view.deliverySnapshot=digest([view.query,view.delivery]);
+    }
     view.comparisonStatus=comparisonStatus(view,rows);
     if(includeInsights){
       if(showPending){
@@ -261,6 +267,7 @@ export function openStore(filename=defaultDB) {
       check(!view.freshness.stale.some(a=>enabled.includes(a)),'复盘任务的明细同步未完成，请先补跑');
     }
     check(snapshot===view.snapshot,'报表已更新或查询不一致，请重新读取后提交');
+    if(input.deliverySnapshot!==undefined)check(view.deliverySnapshot&&input.deliverySnapshot===view.deliverySnapshot,'设置或关联消耗已变化，请重新读取计划或素材明细');
     const experimentGoal=studio.validateExperiment(input,view);
     const creative=creativeReview.validate(input,view),costs=cpa.validate(input,view);
     const report=reports.validate(input,view),slice=analysis.validate(input,view);
@@ -279,6 +286,7 @@ export function openStore(filename=defaultDB) {
         evidence:word(s.evidence,1200,'数据依据'),action:word(s.action,1000,'调整动作'),
         verify:word(s.verify,800,'验证方法'),days:num(s.days??7,'复盘天数',90),
         baseline:t??view.totals};
+      if(input.deliverySnapshot)payload.deliverySnapshot=input.deliverySnapshot;
       if(input.experimentId!=null)Object.assign(payload,{experimentId:input.experimentId,experimentSnapshot:input.experimentSnapshot});
       Object.assign(payload,goal,strategy,report,slice,budget,creative,costs);
       if(s.goal!=null)payload.goal=scoringGoal(s.goal,payload.baseline);
@@ -342,7 +350,7 @@ export function openStore(filename=defaultDB) {
     catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
-    desktop,scoped,subjects,
+    desktop,delivery,scoped,subjects,
     readWebPassword:()=>db.prepare("SELECT v FROM meta WHERE k='web-password'").get()?.v,
     replaceWebPassword:(expected,value)=>{
       if(expected===undefined)return db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES('web-password',?)").run(value).changes===1;

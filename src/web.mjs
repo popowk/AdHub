@@ -26,7 +26,7 @@ export function createWeb(shared,updates){
   let {local,password,token}=validateAccess(shared,env);
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','delivery.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   // Keep every icon available synchronously, even with no-store responses.
@@ -96,7 +96,7 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',auth.cookie(''));
         res.writeHead(303,{Location:'/?oauth='+outcome+'#data'});return res.end();
       }
-      const desktop=post&&['/api/desktop/daily','/api/desktop/login-profile'].includes(path);
+      const desktop=post&&['/api/desktop/daily','/api/desktop/login-profile','/api/desktop/delivery'].includes(path);
       if(desktop){
         if(!credentials.enabled||!store.desktop.owner(req.headers.authorization))return send(401,{error:'请重新配对桌面助手'});
       }else if(mcp){
@@ -163,7 +163,7 @@ export function createWeb(shared,updates){
       const chunks=[];let bytes=0;
       for await(const buf of req){
         bytes+=buf.length;
-        if(bytes>(['/api/desktop/daily','/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:changing||path==='/api/login'?'请求体超过服务大小限制':'请求过大，请分批导入'});
+        if(bytes>(['/api/desktop/daily','/api/desktop/delivery','/api/delivery/preview','/api/delivery/apply','/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:changing||path==='/api/login'?'请求体超过服务大小限制':'请求过大，请分批导入'});
         chunks.push(buf);
       }
       let body;
@@ -182,6 +182,7 @@ export function createWeb(shared,updates){
       if(body.space!==undefined)spaceOf(body.space);
       if(body.query?.space!==undefined)spaceOf(body.query.space);
       if(desktop){
+        if(path==='/api/desktop/delivery')return ok(store.delivery.apply(body,store.desktop.owner(req.headers.authorization)||null));
         if(path==='/api/desktop/login-profile')return ok(store.desktop.syncLogin(req.headers.authorization,body));
         try{
           check(!jobs.busy(),'工作台正在同步，请稍后重试');
@@ -233,6 +234,8 @@ export function createWeb(shared,updates){
         check(credentials.enabled&&site&&allowed.includes(site)&&auth.status().secure,'请从已登录的 HTTPS 工作台配对');
         return ok(store.desktop.link(body));
       }
+      if(path==='/api/delivery/preview')return ok(store.scoped(body.subject,()=>store.delivery.preview(body)));
+      if(path==='/api/delivery/apply')return ok(store.scoped(body.subject,()=>store.delivery.apply(body)));
       if(path==='/api/breakdown/preview')return ok(store.analysis.preview(body));
       if(path==='/api/breakdown/apply')return ok(store.analysis.apply(body));
       if(path==='/api/adjustments')return ok(store.adjustments.change(body));

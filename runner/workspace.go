@@ -186,6 +186,7 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
 }
 
 type projectRow struct{
+ Settings map[string]string `json:"settings,omitempty"`
  ObjectID string `json:"objectId"`
  Name string `json:"name"`
  Day string `json:"day"`

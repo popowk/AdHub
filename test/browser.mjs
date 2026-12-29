@@ -304,13 +304,38 @@ try{
   await byAction('menu').click();await click('.side a[href="#material"]');
   await heading('素材复盘');await width();
   await click('[data-act=columns][data-value=diagnosis]');await width();
+  const links=new DatabaseSync(join(dir,'test.sqlite'));
+  links.exec("INSERT INTO plan_media SELECT platform,account,'10'||substr(objectId,3,1),day,objectId,cents,impressions,clicks,conversions,'runner' FROM facts WHERE level='material' AND objectId GLOB '80[0-5][01]'");
+  links.close();
   await click('[data-act=detail]');await page.waitForSelector('dialog #detail-plot svg');
+  const originalTitle=await page.locator('#dialog-title').textContent();
+  await click('dialog [data-related]');
+  await page.waitForSelector('dialog [data-dl-tab=settings]');
+  await click('dialog [data-dl-tab=hours]');
+  await page.waitForSelector('dialog [data-hour="08"]');
+  assert.equal(await page.locator('dialog [data-hour]').count(),24);
+  await page.selectOption('[data-hour-date]',{index:1});
+  await click('dialog [data-hour="20"]');
+  await width();
+  await click('.dl-import summary');
+  await page.fill('.dl-import textarea','设置项\t设置值\n项目预算\t预算 <b>只读</b>');
+  await click('[data-check]');
+  await click('dialog [data-save]');
+  await page.waitForSelector('dialog .dl-import:not([open])');
+  await click('dialog [data-dl-tab=settings]');
+  await page.getByText('预算 <b>只读</b>',{exact:true}).waitFor();
+  await click('dialog [data-dl-tab=related]');
+  await page.waitForSelector('dialog [data-related]');
+  await click('dialog [data-up]');
+  await page.waitForSelector('dialog [data-related]');
+  await page.waitForFunction(s=>document.querySelector('#dialog-title')?.textContent===s,originalTitle);
+  await width();
   await byAction('close').click();
   await page.setViewportSize({width:1280,height:800});
   await checkClients(join(dir,'test.sqlite'),origin,token,true);
   // End the synthetic-data phase before exercising first import in this same temporary site.
   const clean=new DatabaseSync(join(dir,'test.sqlite'));
-  for(const table of ['creative_links','creative_media','creatives','experiments','strategies','budget_goals','material_labels',
+  for(const table of ['plan_media','plan_settings','delivery_hours','creative_links','creative_media','creatives','experiments','strategies','budget_goals','material_labels',
     'adjustments','breakdowns','report_periods','report_queue','resolved_alerts','ideas','facts','batches'])
     clean.exec('DELETE FROM '+table);
   clean.exec("DELETE FROM meta WHERE k='policy:live'");

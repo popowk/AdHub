@@ -25,7 +25,7 @@ export function evidenceService({cpa,creativeReview,review,planning,knowledge,al
     let view;
     const health=cached(cache,['review',q],()=>{
       view=review(q);
-      return {snapshot:view.snapshot,blocked:view.freshness?.blocked,previousBlocked:view.freshness?.previousBlocked};
+      return {snapshot:view.snapshot,delivery:view.deliverySnapshot,blocked:view.freshness?.blocked,previousBlocked:view.freshness?.previousBlocked};
     });
     current.review=health?.snapshot;
     if(health?.blocked)staleReasons.push('本期日报同步未完成，请先补齐日报。');
@@ -41,6 +41,8 @@ export function evidenceService({cpa,creativeReview,review,planning,knowledge,al
       if(different)staleReasons.push(reason);
       return different;
     }
+    if(item.deliverySnapshot)changed('delivery',[q],()=>({snapshot:health?.delivery}),
+      '投放设置、分时或关联消耗已变化，请重新读取对象明细。');
     if(item.creativeId)changed('creative',[q,item.creativeId],()=>{
       const data=creativeReview.read({space,subject:q.subject,id:item.creativeId,platform:q.platform,start:q.start,end:q.end},view);
       return {snapshot:data.creativeSnapshot,unavailable:!data.canSubmit};

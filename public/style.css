@@ -686,3 +686,37 @@ dialog.cpa-dialog{width:min(1080px,96vw)}
 .entity-groups label:hover{background:var(--surface)}
 #entity-stats input[type=checkbox]{width:15px;height:15px;flex:none;margin:0;accent-color:var(--violet)}
 #entity-result p{margin-top:6px}
+
+dialog.delivery-drawer{width:min(755px,100vw)}
+.delivery-drawer .d-head h2{overflow-wrap:anywhere}
+.dl-panel,.dl-pane,.dl-import[open]{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.dl-settings{display:grid;gap:15px}
+.dl-settings h3{font-size:13px}
+.dl-settings dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--rule);border:1px solid var(--rule);border-radius:9px;overflow:hidden;margin:0}
+.dl-settings dl>div{background:var(--side);padding:9px 13px}
+.dl-settings dt{color:var(--muted);font-size:12px}
+.dl-settings dd{margin:2px 0 0;white-space:pre-line;overflow-wrap:anywhere}
+.dl-settings .dl-full{grid-column:1/-1}
+.dl-empty{padding:19px 16px;border:1px dashed var(--line);border-radius:9px}
+.dl-empty strong{display:block;margin-bottom:3px}
+.dl-link{display:flex;max-width:225px;text-align:left;justify-content:flex-start;white-space:normal;overflow-wrap:anywhere;color:var(--accent);font-weight:550}
+.dl-link:hover{text-decoration:underline}
+.dl-links small{display:block}
+.dl-links details summary{margin:4px 0 0;color:var(--muted)}
+.dl-links td,.dl-by-hour td{padding:10px;vertical-align:top}
+.dl-coverage{padding:8px 12px;background:var(--side);border-radius:7px}
+.dl-chart{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));height:125px;padding-bottom:20px;border-bottom:1px solid var(--line)}
+.dl-chart button{position:relative;display:flex;align-items:end;border-radius:4px}
+.dl-chart button:hover,.dl-chart button:focus,.dl-by-hour tr.on{background:var(--accent-bg)}
+.dl-chart i{background:var(--accent);border-radius:3px 3px 0 0;width:75%;min-height:3px}
+.dl-chart i.missing{background:var(--line)}
+.dl-chart small{position:absolute;top:100%;font-size:11px}
+.dl-by-hour{max-height:270px}
+.dl-by-hour th{position:sticky;top:0;z-index:1}
+.dl-by-hour tr{scroll-margin-top:50px}
+.dl-import pre{margin:0;white-space:pre;overflow:auto;tab-size:6;font-size:12px}
+.dl-import textarea{width:100%;min-width:0}
+.dl-import .btn{margin-top:6px}
+.dl-panel [data-dl-error]{color:var(--warn)}
+.dl-panel [data-dl-error]:empty{display:none}
+@media(max-width:540px){.dl-chart button:nth-child(even) small{display:none}.dl-settings dl{grid-template-columns:1fr}.dl-link{max-width:155px}.dl-panel .seg button{padding-inline:6px}}
