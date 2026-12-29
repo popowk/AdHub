@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
 import {openStore} from '../src/store.mjs';
 import {dayNow,shift} from '../src/domain.mjs';
-import {accountFrom,reportURL} from '../desktop/local-report.cjs';
+import {accountFrom,reportURL} from '../runner/local-report.cjs';
 const account='9999123400000001',today=dayNow(),yesterday=shift(today,-1);
 const row={day:yesterday,objectId:'9999123456789000001',name:'示例',cents:301,impressions:85,clicks:6,conversions:1};
 const data={account,start:shift(today,-6),today,metric:'线索留资数(计费时间)',project:[row],video:[{...row,objectId:'9999123456789000002'}]};
@@ -82,20 +82,6 @@ test('merchant grouping uses verified string IDs and separates account credentia
  assert.equal(store.desktop.list().length,2);
 });
 
-import {schedule,due} from '../desktop/guard.cjs';
-test('hourly, legacy 08:00 and user-defined daily slots observe Beijing time and retry windows',()=>{
-  const at=clock=>Date.parse('2026-12-29T'+clock+':00+08:00');
-  assert.equal(due({},at('07:59')),false);
-  assert.equal(due({},at('08:00')),true);
-  const timing=schedule({clock:'08:15',minutes:60,preview:true});
-  const job={timing,lastSuccess:at('10:16')};
-  assert.equal(due(job,at('11:14')),false);
-  assert.equal(due(job,at('11:15')),true);
-  assert.equal(due({...job,retry:at('11:30')},at('11:16')),false);
-  assert.equal(due({...job,timing:{...timing,minutes:0,clock:'13:00'}},at('12:55')),false);
-  assert.equal(schedule({...timing,clock:'25:00'}),null);
-  assert.equal(schedule({...timing,minutes:1}),null);
-});
 test('hourly preview replaces per-level totals without affecting daily reports',t=>{
   const {store,send}=setup(t);
   const totals={cents:301,impressions:85,clicks:6,conversions:1};
@@ -110,4 +96,59 @@ test('hourly preview replaces per-level totals without affecting daily reports',
   assert.equal(store.review({account,space:'live',level:'plan',platform:'local',start:today,end:today}).objects.length,0);
   send({...data,preview:{project:null,video:null}});
   assert.equal(store.desktop.list()[0].preview,null);
+});
+
+test('subject totals deduplicate IDs, separate same names and levels, exclude missing rows and refuse unknown IDs',t=>{
+  const {store}=setup(t);
+  const second='9999123400000002',third='9999123400000003';
+  for(const [i,id] of [account,second,third].entries()){
+    const key=randomBytes(32).toString('hex');
+    store.desktop.link({op:'pair',account:id,merchant:i<2?'55555':'55556',merchantName:'同名',accountName:'账户 '+i,
+      fingerprint:createHash('sha256').update(key).digest('hex')});
+    if(i===2)continue;
+    const preview={project:{cents:100,impressions:5,clicks:2,conversions:1},video:null};
+    store.desktop.receive('Bearer '+key,{...data,metric:i?'转化数':data.metric,account:id,preview,video:[{...row,cents:90}]});
+  }
+  const stats=(accounts,level='plan',days=7)=>store.desktop.statistics({accounts,level,days});
+  const result=stats([account,account,second,third]);
+  assert.equal(result.total.cents,602);
+  assert.equal(result.total.count,2);
+  assert.equal(result.groups.length,2);
+  assert.equal(result.groups[1].total,null);
+  assert.equal(result.groups[0].rows.length,2);
+  assert.equal(stats([second],'material',1).total.cents,90);
+  assert.equal(stats([account,second],'plan',0).total.cents,200);
+  assert.equal(stats([account,second],'plan',0).total.conversions,null);
+  assert.equal(stats([account],'material',0).total,null);
+  assert.throws(()=>stats([]),/勾选/);
+  assert.throws(()=>stats(['987654']),/配对/);
+  assert.throws(()=>stats([second],'unknown'),/维度/);
+  store.desktop.link({op:'revoke',account:second});
+  assert.throws(()=>stats([second]),/配对/);
+});
+
+test('ad and local can share the same numeric ID without sharing uploads, spend, attribution or revocation',t=>{
+  const {store,send,auth}=setup(t);
+  const ad='ad:'+account,key=randomBytes(32).toString('hex'),adAuth='Bearer '+key;
+  const link={op:'pair',account:ad,merchant:'ad:测试企业',merchantName:'测试企业',accountName:'测试竞价',fingerprint:createHash('sha256').update(key).digest('hex')};
+  assert.throws(()=>store.desktop.link({...link,merchant:'99999'}),/不完整/);
+  store.desktop.link(link);
+  const v={...data,metric:'转化数',start:yesterday,account:ad,project:[{...row,cents:400}],video:[]};
+  const upload=p=>store.desktop.receive(adAuth,p);
+  assert.throws(()=>send(v),/授权/);
+  assert.throws(()=>upload(data),/授权/);
+  assert.throws(()=>upload({...v,video:[row]}),/巨量广告/);
+  assert.equal(send(data).written,2);
+  assert.equal(upload(v).written,1);
+  assert.equal(upload(v).written,0);
+  assert.equal(upload({...v,project:[{...row,cents:505}]}).updated,1);
+  const stats=accounts=>store.desktop.statistics({accounts,days:1,level:'plan'});
+  assert.equal(stats([account]).total.cents,301);
+  assert.equal(stats([ad]).total.cents,505);
+  assert.equal(stats([ad,account]).total.cents,806);
+  assert.equal(stats([ad,account]).groups.length,2);
+  assert.equal(store.review({account,space:'live',level:'plan',platform:'ad',start:yesterday,end:yesterday}).objects[0].cost,5.05);
+  store.desktop.link({op:'revoke',account:ad});
+  assert(!store.desktop.owner(adAuth));
+  assert.equal(store.desktop.owner(auth),account);
 });

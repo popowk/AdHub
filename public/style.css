@@ -667,3 +667,12 @@ dialog.cpa-dialog{width:min(1080px,96vw)}
   .cpa-dialog .rp-stat{padding:10px}
   .cpa-dialog .rp-stat strong{font-size:18px}
 }
+
+#entity-stats,.entity-groups,#entity-result{min-width:0;overflow-wrap:anywhere}
+.entity-groups{max-height:34vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.entity-groups section+section{border-top:1px solid var(--line)}
+.entity-groups label{display:flex;gap:8px;align-items:center;flex-wrap:wrap;cursor:pointer;padding:8px 12px}
+.entity-groups label+label{padding-left:34px;color:var(--label)}
+.entity-groups label:hover{background:var(--surface)}
+#entity-stats input[type=checkbox]{width:15px;height:15px;flex:none;margin:0;accent-color:var(--violet)}
+#entity-result p{margin-top:6px}

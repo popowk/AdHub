@@ -3,6 +3,7 @@ import {check,dayNow,shift,date,normalize,digest} from './domain.mjs';
 
 const validAccount=id=>typeof id==='string'&&/^[1-9]\d{4,24}$/.test(id);
 const hash=key=>createHash('sha256').update(key).digest('hex');
+const validLink=id=>validAccount(id)||typeof id==='string'&&/^ad:[1-9]\d{4,24}$/.test(id);
 export function desktopStore(db,{write,ingest}){
   db.exec('CREATE TABLE IF NOT EXISTS desktop_links(account TEXT PRIMARY KEY, fingerprint TEXT UNIQUE, expires INTEGER, last TEXT, status TEXT) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_rows(account TEXT,level TEXT,day TEXT,objectId TEXT,stamp TEXT,PRIMARY KEY(account,level,day,objectId)) STRICT');
@@ -28,7 +29,7 @@ export function desktopStore(db,{write,ingest}){
     if(account)return log(account,'同步失败 · '+message.slice(0,160));
   }
   function link({account,fingerprint,op,merchant,merchantName,accountName}){
-    check(validAccount(account),'本地推账户 ID 无效');
+    check(validLink(account),'投放账户 ID 无效');
     if(op==='revoke'){
       db.prepare('DELETE FROM desktop_logs WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_preview WHERE account=?').run(account);
@@ -37,8 +38,8 @@ export function desktopStore(db,{write,ingest}){
       return {ok:true};
     }
     check(op==='pair'&&typeof fingerprint==='string'&&/^[0-9a-f]{64}$/.test(fingerprint),'配对信息无效');
-    if(merchant!==undefined){
-      check(validAccount(merchant)&&[merchantName,accountName].every(s=>typeof s==='string'&&s.trim()&&s.length<=120),'商家或广告账户信息不完整');
+    if(merchant!==undefined||account.startsWith('ad:')){
+      check((account.startsWith('ad:')?merchant==='ad:'+merchantName:validAccount(merchant))&&[merchantName,accountName].every(s=>typeof s==='string'&&s.trim()&&s.length<=120),'商家或广告账户信息不完整');
       const known=db.prepare('SELECT merchant FROM desktop_merchants WHERE account=?').get(account);
       check(!known||known.merchant===merchant,'商家归属已变化，请先核对并撤销旧配对');
     }
@@ -53,12 +54,13 @@ export function desktopStore(db,{write,ingest}){
   }
   const stamp=r=>digest([r.name,r.cents,r.impressions,r.clicks,r.conversions]);
   const own=db.prepare('INSERT OR REPLACE INTO desktop_rows(account,level,day,objectId,stamp) VALUES(?,?,?,?,?)');
-  const previous=db.prepare("SELECT f.*,d.stamp FROM facts f LEFT JOIN desktop_rows d USING(account,level,day,objectId) WHERE f.space='live' AND f.platform='local' AND f.account=? AND f.level=? AND f.day BETWEEN ? AND ?");
+  const previous=db.prepare("SELECT f.*,d.stamp FROM facts f LEFT JOIN desktop_rows d ON d.account=? AND d.level=f.level AND d.day=f.day AND d.objectId=f.objectId WHERE f.space='live' AND f.platform=? AND f.account=? AND f.level=? AND f.day BETWEEN ? AND ?");
   function receive(auth,data){
     const account=owner(auth),today=dayNow(),end=shift(today,-1);
     check(account&&account===data?.account,'桌面授权与账户不一致');
+    const ad=account.startsWith('ad:'),platform=ad?'ad':'local',raw=ad?account.slice(3):account;
     if(data.failure){
-      const reasons={login:'请重新登录本地推',report:'报表读取或汇总核对失败，请查看本机日志',network:'上次连接工作台失败'};
+      const reasons={login:ad?'请重新登录巨量广告':'请重新登录本地推',report:'报表读取或汇总核对失败，请查看本机日志',network:'上次连接工作台失败'};
       check(Object.hasOwn(reasons,data.failure)&&typeof data.failure==='string','未知日志类型');
       return {ok:true,...failure(auth,reasons[data.failure])};
     }
@@ -66,8 +68,10 @@ export function desktopStore(db,{write,ingest}){
     check(['线索留资数(计费时间)','转化数'].includes(data.metric),'转化口径无效');
     const {project,video}=data;
     check(Array.isArray(project)&&Array.isArray(video)&&project.length+video.length<=30000,'日报格式或规模不受支持');
+    if(ad)check(data.metric==='转化数'&&data.start===end&&!video.length&&!data.preview?.video,'巨量广告仅接收昨日项目与今日项目预览');
     const unique=new Set(),rows=[],byLevel={};
     for(const [level,items] of [['plan',project],['material',video]]){
+      if(ad&&level==='material')continue;
       const block=new Map();
       byLevel[level]=block;
       for(const v of items){
@@ -77,7 +81,7 @@ export function desktopStore(db,{write,ingest}){
         check(!unique.has(key),'存在重复的投放明细');
         unique.add(key);
         const name=(typeof v.name==='string'?v.name.trim():'')||v.objectId;
-        const row={platform:'local',account,level,day:v.day,objectId:v.objectId,name:(level==='plan'?'[项目] '+name:name).slice(0,140),
+        const row={platform,account:raw,level,day:v.day,objectId:v.objectId,name:(level==='plan'?'[项目] '+name:name).slice(0,140),
           cost:v.cents/100,impressions:v.impressions,clicks:v.clicks,conversions:v.conversions};
         const n=normalize(row);
         block.set(row.day+'/'+row.objectId,{row,stamp:stamp(n)});
@@ -103,7 +107,7 @@ export function desktopStore(db,{write,ingest}){
         if(details.length<20)details.push(old.day+' · '+(old.level==='plan'?'项目':'视频')+' '+old.name.slice(0,60)+' ('+old.objectId+') · '+why);
       }
       for(const [level,block] of Object.entries(byLevel)){
-        for(const old of previous.all(account,level,data.start,end)){
+        for(const old of previous.all(account,platform,raw,level,data.start,end)){
           const key=old.day+'/'+old.objectId,entry=block.get(key);
           if(!entry){preserve(old,'本次报表未返回，保留原记录');continue}
           const current=stamp(old);
@@ -122,7 +126,7 @@ export function desktopStore(db,{write,ingest}){
           rows.push(row);own.run(account,level,row.day,row.objectId,stamp);
         }
       }
-      const {created,updated}=rows.length?ingest(rows,'本地推助手 · 项目与视频 · '+data.metric):{created:0,updated:0};
+      const {created,updated}=rows.length?ingest(rows,ad?'巨量广告助手 · 竞价项目 · 转化数':'本地推助手 · 项目与视频 · '+data.metric):{created:0,updated:0};
       let live='';
       if(data.preview!==undefined){
         if(snapshot.project||snapshot.video){
@@ -138,5 +142,41 @@ export function desktopStore(db,{write,ingest}){
       return {ok:true,written:rows.length,created,updated,skipped,conflicts,...log(account,status,details)};
     });
   }
-  return {list,link,owner,receive,failure};
+  function statistics({accounts,level,days}){
+    check(Array.isArray(accounts)&&accounts.length>0&&accounts.every(validLink),'请勾选有效的广告账户');
+    check(['plan','material'].includes(level)&&[0,1,7,30].includes(days),'统计维度或日期范围无效');
+    const ids=[...new Set(accounts)],today=dayNow(),start=shift(today,-days),end=days?shift(today,-1):today;
+    const links=db.prepare(`SELECT account,merchant,merchantName,accountName FROM desktop_links
+      LEFT JOIN desktop_merchants USING(account) WHERE account IN (SELECT value FROM json_each(?))
+      ORDER BY merchantName,merchant,account`).all(JSON.stringify(ids));
+    check(links.length===ids.length,'账户配对已变化，请刷新后重试');
+    const facts=days?db.prepare(`SELECT CASE platform WHEN 'ad' THEN 'ad:'||account ELSE account END AS linkId,count(distinct day) AS covered,sum(cents) AS cents,
+      sum(impressions) AS impressions,sum(clicks) AS clicks,sum(conversions) AS conversions
+      FROM facts WHERE space='live' AND platform IN ('ad','local') AND level=? AND day BETWEEN ? AND ?
+      AND linkId IN (SELECT value FROM json_each(?)) GROUP BY platform,account`).all(level,start,end,JSON.stringify(ids)):[];
+    const index=new Map(facts.map(v=>[v.linkId,v]));
+    const groups=new Map(),rows=[];
+    for(const link of links){
+      const snap=days?null:current(link.account);
+      const data=days?index.get(link.account):snap?.[level==='plan'?'project':'video'];
+      const row={...link,stats:data?{...data,at:snap?.at,metric:snap?.metric}:null};
+      rows.push(row);
+      const key=link.merchant||'account-'+link.account;
+      if(!groups.has(key))groups.set(key,{id:link.merchant,name:link.merchantName,rows:[]});
+      groups.get(key).rows.push(row);
+    }
+    function total(rows){
+      const valid=rows.map(r=>r.stats).filter(Boolean);
+      if(!valid.length)return null;
+      const sum={count:valid.length};
+      for(const k of ['cents','impressions','clicks','conversions']){
+        sum[k]=valid.reduce((a,r)=>a+r[k],0);
+        check(Number.isSafeInteger(sum[k]),'统计值过大，请缩小范围');
+      }
+      if(new Set(valid.map(r=>r.metric)).size>1)sum.conversions=null;
+      return sum;
+    }
+    return {start,end,days,level,total:total(rows),groups:[...groups.values()].map(g=>({...g,total:total(g.rows)}))};
+  }
+  return {list,link,owner,receive,failure,statistics};
 }

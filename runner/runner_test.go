@@ -14,7 +14,7 @@ func TestSelection(t *testing.T){
  if len(r)!=2||r[0].Merchant!=r[1].Merchant{t.Fatal("duplicate or wrong merchant")}
 }
 func TestRunner(t *testing.T){
- page,err:=os.ReadFile("fixture.html");if err!=nil{t.Fatal(err)}
+ page,err:=os.ReadFile("../test/runner.html");if err!=nil{t.Fatal(err)}
  srv:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Content-Type","text/html;charset=utf-8")
   if r.URL.Path=="/lamp/pc/account/"{
@@ -47,11 +47,41 @@ func TestRunner(t *testing.T){
   a.Active=true
   choice,err:=choose(ctx,[]Account{a},"",Config{},true,true)
   if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatalf("account selection %v %v",choice,err)}
+  original:=setup
+  defer func(){setup=original}()
   setup=strings.Replace(setup,"</script>",`q('#rate').value='60';q('#clock').value='08:15';q('#preview').checked=true;q('#save').click();</script>`,1)
   choice,err=choose(ctx,[]Account{a},"",Config{},false,true)
   if err!=nil||choice.Op!="save"||!choice.Auto||!choice.Preview||choice.Minutes!=60||choice.Clock!="08:15"{t.Fatalf("hourly save %v %v",choice,err)}
+  second:=strings.Repeat("a",32)
+  shared:=a;shared.Profile=second;shared.Active=false
+  other:=shared;other.ID="9000000012345679"
+  multi:=Config{Profiles:[]Profile{{Name:"登录一"},{ID:second,Name:"登录二"}}}
+  setup=strings.Replace(original,"</script>",`if(boxes.length===3&&boxes[1].disabled){groups[1].all.click();q('#save').click()}else finish('cancel');</script>`,1)
+  choice,err=choose(ctx,[]Account{a,shared,other},"",multi,false,true)
+  if err!=nil||choice.Op!="save"||len(choice.IDs)!=2||choice.IDs[0]!=id||choice.IDs[1]!=other.key(){t.Fatalf("shared selection %v %v",choice,err)}
+  setup=strings.Replace(original,"</script>",`q('#name').value='独立登录';q('#add').click();</script>`,1)
+  choice,err=choose(ctx,[]Account{a},"",Config{},false,true)
+  if err!=nil||choice.Op!="add"||choice.Name!="独立登录"||len(choice.IDs)!=1{t.Fatalf("add login %v %v",choice,err)}
   return nil
  })
  if err!=nil||pid<=0{t.Fatalf("browser %d %v",pid,err)}
  t.Log("Chrome exited after reading directory, merchant and paginated reports")
+}
+
+func TestMultiProfile(t *testing.T){
+ first:=Account{ID:"12345",Merchant:"55555"}
+ cfg:=Config{Items:[]Account{first},Auto:true,Timing:Timing{Clock:"08:15",Minutes:60}}
+ if e:=cfg.prepare();e!=nil||!cfg.Catalog[0].Active{t.Fatal("migration",e)}
+ id:=strings.Repeat("b",32)
+ p:=Profile{ID:id,Name:"另一个账号"}
+ second:=Account{ID:"12346",Merchant:"55555"}
+ cfg.replaceProfile(p,[]Account{first,second})
+ if e:=cfg.mark([]string{first.ID,id+":"+first.ID});e==nil{t.Fatal("duplicate account allowed")}
+ if e:=cfg.mark([]string{first.ID,id+":"+second.ID});e!=nil{t.Fatal(e)}
+ cfg.replaceProfile(p,nil)
+ if len(accounts(cfg.Catalog,id,true))!=1||len(accounts(cfg.Catalog,"",true))!=1||len(cfg.Profiles)!=2||cfg.Minutes!=60{t.Fatal("lost previous selection")}
+ if e:=cfg.prepare();e!=nil{t.Fatal(e)}
+ if _,e:=profileDir("../Chrome");e==nil{t.Fatal("untrusted profile path")}
+ a,_:=profileDir("");b,_:=profileDir(id)
+ if a==b||filepath.Base(a)!="Chrome"{t.Fatal("profile isolation")}
 }

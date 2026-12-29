@@ -31,6 +31,7 @@ const login="https://business.oceanengine.com/login?appKey=10168"
 const site="https://ad.tmd.pet"
 var valid=regexp.MustCompile("^[1-9][0-9]{4,24}$")
 type Account struct{
+ Profile string `json:"profile"`
  ID string `json:"id"`
  Name string `json:"name"`
  Merchant string `json:"merchant"`
@@ -39,7 +40,7 @@ type Account struct{
  Parent string `json:"parent"`
  Active bool `json:"active"`
 }
-type Choice struct{Timing; Op string; IDs []string; Auto bool; Repair bool}
+type Choice struct{Timing; Op,Profile,Name string; IDs []string; Auto bool; Repair bool}
 
 func chromePath() string{
  home,_:=os.UserHomeDir()
@@ -98,7 +99,7 @@ func seed(ctx context.Context,interactive bool)string{
  if !interactive{end=time.Now().Add(16*time.Second)}
  for time.Now().Before(end)&&ctx.Err()==nil{
   var ids []string
-  if inspect(ctx,"seed","",&ids)==nil&&len(ids)>0&&valid.MatchString(ids[0]){return ids[0]}
+  if inspect(ctx,"seed","",&ids)==nil&&len(ids)>0&&(ids[0]=="workbench"||valid.MatchString(ids[0])){return ids[0]}
   targets,e:=chromedp.Targets(ctx);if e!=nil{return ""}
   for _,t:=range targets{
    if t.Type!="page"||!strings.HasPrefix(t.URL,ads){continue}
@@ -115,10 +116,12 @@ func detail(ctx context.Context,id string)(a Account){
  return
 }
 func scan(ctx context.Context,saved []Account,interactive bool)([]Account,string){
- first:=""
- if len(saved)>0{first=saved[0].ID}
+ first:=seed(ctx,interactive)
+ if first=="workbench"{return workbench(ctx,saved)}
  for attempt:=0;attempt<2;attempt++{
-  if first==""||attempt>0{first=seed(ctx,interactive)}
+  if first==""||attempt>0{
+   for _,old:=range saved{if !old.isAd(){first=old.ID;break}}
+  }
   if !valid.MatchString(first){break}
   if nav(ctx,ads+"account/?advid="+first+"&from=%2Flamp%2Fpc%2Fhome")!=nil{continue}
   var rows []Account
@@ -142,7 +145,7 @@ func scan(ctx context.Context,saved []Account,interactive bool)([]Account,string
 }
 func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,saved bool)(Choice,error){
  var choice Choice
- data:=map[string]any{"items":items,"warning":warning,"auto":cfg.Auto,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
+ data:=map[string]any{"profiles":cfg.Profiles,"items":items,"warning":warning,"auto":cfg.Auto,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
  html:=strings.Replace(setup,"__CONFIG__",quote(data),1)
  if nav(ctx,"data:text/html;charset=utf-8;base64,"+base64.StdEncoding.EncodeToString([]byte(html)))!=nil{return choice,errors.New("账户选择页无法打开")}
  for end:=time.Now().Add(10*time.Minute);time.Now().Before(end);{
@@ -154,6 +157,7 @@ func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,
  return choice,errors.New("已取消选择")
 }
 func collect(ctx context.Context,a Account,today string,preview bool)(json.RawMessage,error){
+ if a.isAd(){return collectAdvertising(ctx,a,today,preview)}
  if !valid.MatchString(a.ID)||nav(ctx,ads+"data2/standard?advid="+a.ID+"&from=%2Flamp%2Fpc%2Fhome")!=nil{return nil,errors.New("报表页面未打开")}
  var data json.RawMessage
  code:="(async()=>{"+collector+"\nreturn collect("+quote(a.ID)+","+quote(today)+","+quote(preview)+")})()"

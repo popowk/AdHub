@@ -84,8 +84,7 @@ export function createWeb(shared,updates){
         if(external&&external.host===req.headers.host&&external.origin==='https://'+req.headers.host)
           allowed.push(external.origin);
       }
-      const extension=path==='/api/desktop/daily'&&req.method==='POST'&&/^chrome-extension:\/\/[a-p]{32}$/.test(site)&&!req.headers.cookie;
-      if(!allowed.some(s=>new URL(s).host===req.headers.host) || (site&&!extension&&(!allowed.includes(site)||new URL(site).host!==req.headers.host)))
+      if(!allowed.some(s=>new URL(s).host===req.headers.host) || (site&&(!allowed.includes(site)||new URL(site).host!==req.headers.host)))
         return send(403,{error:'来源未获准，请使用配置的访问地址'});
       const get=req.method==='GET',post=req.method==='POST',mcp=path==='/mcp';
       if(onboarding&&!(get&&assets.has(path))&&!(post&&path==='/api/login'))
@@ -224,6 +223,7 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',cookie(s,43200));return ok({ok:true});
       }
       if(path==='/api/logout'){sessions.delete(keyOf(req));res.setHeader('Set-Cookie',cookie('',0));return ok({ok:true})}
+      if(path==='/api/desktop/statistics')return ok(store.desktop.statistics(body));
       if(path==='/api/desktop/link'){
         check(credentials.enabled&&site&&allowed.includes(site)&&auth.status().secure,'请从已登录的 HTTPS 工作台配对');
         return ok(store.desktop.link(body));

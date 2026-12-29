@@ -1,0 +1,23 @@
+<!doctype html><body>
+        <button class="ovui-dropdown-button">总部账户 ID：9000000012345678</button>
+        <input class="ovui-input" value="分日"><input placeholder="开始时间" value="2026-10-01"><input placeholder="结束时间" value="2026-10-07">
+        <button class="ovui-tabs__tab">项目</button><button class="ovui-tabs__tab">素材</button>
+        <div class="ovui-radio-item ovui-radio-item--checked">视频</div><div class="data-wrap-new"></div><div class="oc-pagination"></div>
+        <script>
+        const tabs=[...document.querySelectorAll('.ovui-tabs__tab')];
+        function draw(tab,page){
+          tabs.forEach(t=>t.classList.toggle('ovui-tabs__tab--active',t===tab));
+          const table=document.createElement('table');table.className='ovui-table';
+          const line=arr=>{const r=table.insertRow();arr.forEach(a=>r.insertCell().innerText=a);return r};
+          const type=tab.innerText;
+          line([type,'时间-天','消耗(元)','展示次数','点击次数','线索留资数(计费时间)']);
+          line(['共3条数据','','13.23','1,500','30','3']).className='ovui-t-summary';
+          line(['样例 ID:900000000000000000'+page,'2026-10-0'+(8-page),'4.41','500','10','1']);
+          document.querySelector('.data-wrap-new').replaceChildren(table);
+          document.querySelector('.oc-pagination').replaceChildren(...[1,2,3].map(i=>{
+            const b=document.createElement('button');b.className='ovui-page-turner__item'+(i===page?' ovui-page-turner__item--active':'');
+            b.innerText=i;b.onclick=()=>draw(tab,i);return b;
+          }));
+        }
+        tabs.forEach(t=>t.onclick=()=>draw(t,1));
+        </script></body>

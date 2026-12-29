@@ -21,7 +21,7 @@ import (
 )
 
 const service="AdHub Runner · ad.tmd.pet"
-type Config struct{Timing; Items []Account; Auto bool; Path string}
+type Config struct{Timing; Items,Catalog []Account; Profiles []Profile; Auto bool; Path string}
 var dir string
 func logLine(msg string){
  path:=filepath.Join(dir,"sync.log")
@@ -49,6 +49,7 @@ func pair(ctx context.Context,a Account)error{
    if keyring.Set(service,a.ID,key)!=nil{return errors.New("系统凭据存储不可用，请重新配对")}
    return nil
   }
+  if status==400&&a.isAd(){return errors.New("请先升级工作台到 0.6.5 或检查原主体配对")}
   if status!=401{return fmt.Errorf("工作台拒绝配对，HTTP %d",status)}
   time.Sleep(2*time.Second)
  }
@@ -72,7 +73,7 @@ func post(key string,data []byte)(string,error){
 func syncOne(ctx context.Context,a Account,preview bool)(string,error){
  key,e:=keyring.Get(service,a.ID)
  if e!=nil||len(key)!=64{return "",errors.New("请重新配对当前账户")}
- if m:=detail(ctx,a.ID);m.Merchant!=a.Merchant||m.ID!=a.ID{
+ if m:=lookup(ctx,a.ID);m.Merchant!=a.Merchant||m.ID!=a.ID{
   _,_=post(key,[]byte(quote(map[string]string{"account":a.ID,"failure":"login"})))
   return "",errors.New("登录失效或商家归属改变，已跳过，请重新扫描")
  }
@@ -87,12 +88,13 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
 func selected(items []Account,ids []string)[]Account{
  wanted:=map[string]bool{}
  for _,id:=range ids{wanted[id]=true}
+ used:=map[string]bool{}
  var result []Account
  for _,a:=range items{
-  if valid.MatchString(a.ID)&&valid.MatchString(a.Merchant)&&wanted[a.ID]{
+  if a.confirmed()&&wanted[a.key()]&&!used[a.ID]{
    a.Active=true
    result=append(result,a)
-   delete(wanted,a.ID)
+   used[a.ID]=true
   }
  }
  return result
@@ -104,22 +106,36 @@ func run(daily bool)error{
  var cfg Config
  data,err:=os.ReadFile(filepath.Join(dir,"accounts.json"))
  if err==nil&&json.Unmarshal(data,&cfg)!=nil{return errors.New("任务配置损坏")}
- if daily&&(!cfg.Auto||len(cfg.Items)==0){return nil}
+ if err!=nil&&!os.IsNotExist(err){return errors.New("无法读取本机配置")}
+ if err=cfg.prepare();err!=nil{return err}
  var summary []string
- err=browser(filepath.Join(dir,"Chrome"),daily,func(ctx context.Context)error{
-  if !daily{
-   items:=cfg.Items
-   first:=len(items)==0
+ if daily{
+  if !cfg.Auto{return nil}
+  return collectProfiles(nil,cfg,&summary)
+ }
+ err=browser(filepath.Join(dir,"Chrome"),false,func(ctx context.Context)error{
+   draft:=cfg
+   draft.Catalog=append([]Account(nil),cfg.Catalog...)
    var warning string
+   quick:=len(cfg.Catalog)>0
+   if !quick{
+    warning,err=draft.discover(ctx,Choice{Op:"scan"})
+    if err!=nil{return err}
+    if len(draft.Catalog)==0{return errors.New(warning)}
+   }
    var choice Choice
    for {
-    if first{
-     items,warning=scan(ctx,cfg.Items,true)
-     if len(items)==0{return errors.New(warning)}
-    }
-    choice,err=choose(ctx,items,warning,cfg,!first,len(cfg.Items)>0)
+    choice,err=choose(ctx,draft.Catalog,warning,draft,quick,len(cfg.Catalog)>0)
     if err!=nil{return err}
-    if choice.Op=="scan"{first=true;continue}
+    if choice.Op=="scan"||choice.Op=="add"{
+     if e:=draft.mark(choice.IDs);e!=nil{return e}
+     draft.Auto=choice.Auto;draft.Timing=choice.Timing
+     quick=false
+     warning,err=draft.discover(ctx,choice)
+     if err!=nil{warning=err.Error()}
+     if ctx.Err()!=nil{return errors.New("已取消扫描")}
+     continue
+    }
     if choice.Op=="update"||choice.Op=="rollback"{
      var message string
      if choice.Op=="update"{message,err=checkUpdate(download)}else{message,err=rollback()}
@@ -131,42 +147,40 @@ func run(daily bool)error{
     if _,e:=choice.slots(time.Now());e!=nil{return e}
     break
    }
-   targets:=selected(items,choice.IDs)
-   if len(targets)!=len(choice.IDs){return errors.New("账户选择已变化，请重试")}
+   if err:=draft.mark(choice.IDs);err!=nil{return err}
+   previous:=map[string]string{}
+   for _,a:=range cfg.Catalog{if a.Active{previous[a.ID]=a.Merchant}}
    hasWorkspace:=false
-   var approved []Account
-   for _,a:=range targets{
-    paired:=false
-    for _,old:=range cfg.Items{if old.ID==a.ID&&old.Merchant==a.Merchant{paired=true}}
+   count:=0
+   for i,a:=range draft.Catalog{
+    if !a.Active{continue}
+    paired:=previous[a.ID]==a.Merchant
     if choice.Repair||!paired{
      if !hasWorkspace{
       if nav(ctx,site+"/#data")!=nil{return errors.New("无法打开工作台")}
       hasWorkspace=true
      }
-     if e:=pair(ctx,a);e!=nil{summary=append(summary,a.Name+" · "+e.Error());continue}
+     if e:=pair(ctx,a);e!=nil{
+      summary=append(summary,a.Name+" · "+e.Error())
+      if !paired{draft.Catalog[i].Active=false;continue}
+     }
     }
-    approved=append(approved,a)
+    count++
    }
-   if len(targets)>0&&len(approved)==0{return errors.New(strings.Join(summary,"\n"))}
-   next:=Config{Items:approved,Auto:choice.Auto&&len(approved)>0,Timing:choice.Timing}
-   if e:=applyConfig(cfg,next);e!=nil{return e}
-   cfg=next
-   if choice.Op=="save"{
+   if len(choice.IDs)>0&&count==0{return errors.New(strings.Join(summary,"\n"))}
+   // A rollback to 0.6.4 must never run secondary accounts in the default session.
+   draft.Items=nil
+   for _,a:=range accounts(draft.Catalog,"",true){if !a.isAd(){draft.Items=append(draft.Items,a)}}
+   draft.Auto=choice.Auto&&count>0
+   draft.Timing=choice.Timing
+   if e:=applyConfig(cfg,draft);e!=nil{return e}
+   if choice.Op=="save"||count==0{
     label:="仅手动"
-    if cfg.Auto{label=cfg.label()}
-    summary=append(summary,fmt.Sprintf("设置已保存 · %d 个账户 · %s",len(cfg.Items),label))
+    if draft.Auto{label=draft.label()}
+    summary=append(summary,fmt.Sprintf("设置已保存 · %d 个登录账号 · %d 个广告账户 · %s",len(draft.Profiles),count,label))
     return nil
    }
-   if len(cfg.Items)==0{summary=append(summary,"已停止本机整理")}
-  }
-  for _,a:=range cfg.Items{
-   if ctx.Err()!=nil{return errors.New("已中断")}
-   status,err:=syncOne(ctx,a,cfg.Preview)
-   if err!=nil{status=err.Error()}
-   line:=a.Title+" / "+a.Name+" ("+a.ID+") · "+status
-   logLine(line);summary=append(summary,line)
-  }
-  return nil
+   return collectProfiles(ctx,draft,&summary)
  })
  if err==nil&&!daily&&len(summary)>0{
   if len(summary)>8{summary=append(summary[:8],"其余记录请查看工作台同步日志")}
@@ -176,7 +190,7 @@ func run(daily bool)error{
 }
 func main(){
  if len(os.Args)>1&&os.Args[1]=="--self-test"{
-  if len(os.Args)!=3||version!=os.Args[2]||!semver.MatchString(version)||!strings.Contains(setup,"__CONFIG__")||collector==""||directory==""{os.Exit(2)}
+  if len(os.Args)!=3||version!=os.Args[2]||!semver.MatchString(version)||!strings.Contains(setup,"__CONFIG__")||collector==""||directory==""||advertisingScript==""||workspaceScript==""{os.Exit(2)}
   return
  }
  base,err:=os.UserConfigDir();if err!=nil{return}

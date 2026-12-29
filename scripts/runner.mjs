@@ -6,10 +6,8 @@ const mac=process.platform==='darwin';
 if(mac?process.arch!=='arm64':process.platform!=='win32'||process.arch!=='x64')throw Error('Unsupported runner');
 const run=(cmd,args,options={})=>execFileSync(cmd,args,{stdio:'inherit',timeout:270000,...options});
 const go=(...args)=>run('go',args,{cwd:'runner'});
-const payload=readFileSync('desktop/local-report.cjs','utf8').split('module.exports=')[0];
+const payload=readFileSync('runner/local-report.cjs','utf8').split('module.exports=')[0];
 writeFileSync('runner/local-report.js',payload);
-const fixture=readFileSync('desktop/main.cjs','utf8').split('return new Response(`<!doctype html><body>')[1].split('</script></body>`')[0];
-writeFileSync('runner/fixture.html','<!doctype html><body>'+fixture+'</script></body>');
 go('mod','tidy');
 go('mod','verify');
 go('test','-v','-timeout','120s','.');
@@ -19,6 +17,14 @@ const exe=mac?root+'/Contents/MacOS/AdHubRunner':'dist/'+name+'-win32-x64.exe';
 mkdirSync(mac?root+'/Contents/MacOS':'dist',{recursive:true});
 go('build','-trimpath','-ldflags=-s -w -X main.version='+version+(mac?'':' -H=windowsgui'),'-o',resolve(exe),'.');
 if(mac){
+  const {Resvg}=await import('@resvg/resvg-js');
+  const svg=readFileSync('public/mark.svg');
+  mkdirSync('dist/icon.iconset',{recursive:true});
+  for(const size of [16,32,128,256,512])for(const scale of [1,2]){
+    const name='dist/icon.iconset/icon_'+size+'x'+size+(scale===2?'@2x':'')+'.png';
+    writeFileSync(name,new Resvg(svg,{fitTo:{mode:'width',value:size*scale}}).render().asPng());
+  }
+  run('iconutil',['-c','icns','dist/icon.iconset']);
   mkdirSync(root+'/Contents/Resources',{recursive:true});
   copyFileSync('dist/icon.icns',root+'/Contents/Resources/AppIcon.icns');
   writeFileSync(root+'/Contents/Info.plist',`<?xml version="1.0" encoding="UTF-8"?>
