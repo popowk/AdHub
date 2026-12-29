@@ -4,8 +4,28 @@ const raw=id=>id?.startsWith('ad:')?id.slice(3):id;
 const product=id=>id?.startsWith('ad:')?'巨量广告':'本地推';
 const subject=id=>id?.startsWith('ad:')?'巨量广告':id?'本地推 · '+id:'未标注主体';
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
-const download='https://github.com/popowk/AdHub/releases/download/v0.6.11/AdHub-Runner-0.6.11-';
+const download='https://github.com/popowk/AdHub/releases/download/v0.6.12/AdHub-Runner-0.6.12-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
+
+export function loginCards(info){
+  const links=info.desktopLinks||[];
+  if(!links.length)return '';
+  const logins=new Map(),pending=links.filter(t=>!t.loginId);
+  for(const t of links)if(t.loginId){
+    if(!logins.has(t.loginId))logins.set(t.loginId,[]);
+    logins.get(t.loginId).push(t);
+  }
+  return `<section class="panel pad stack login-cards">
+    <div class="between wrap"><h2>巨量登录账号</h2>
+      ${pending.length?btn('manage-ocean-login','添加登录账号备注','Plus'):''}</div>
+    ${[...logins].map(([id,rows])=>`<div class="between wrap setting-line">
+      <div><b>${e(rows[0].loginRemark)}</b> ${badge('',id.startsWith('runner:')?'助手同步':'网页设置')}
+        <p class="note">${new Set(rows.map(t=>t.merchant).filter(Boolean)).size} 个主体 · ${rows.length} 个广告账户</p></div>
+      ${info.otherLogins?.has(id)?'<span class="note">跨主体登录，请切到全部主体编辑</span>':
+        btn('manage-ocean-login','修改登录账号备注',null,'btn','data-login="'+e(id)+'"')}</div>`).join('')}
+    ${pending.length?`<p class="note">${pending.length} 个广告账户待关联。可手动关联，也可以在新版助手勾选「同步已勾选账户的登录账号备注到工作台」并保存。</p>`:''}
+  </section>`;
+}
 
 export function connections({info,dialog,modal,api,refresh,copy,toast}){
   const source=info.oceanMcp;
@@ -18,10 +38,50 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
   function historyNote(t){
     const h=t.history;
     if(!h)return '';
-    const progress=h.checked===0?'等待补采':h.next?'补采中 · '+h.checked+' / '+h.days+' 天':'已核对 '+h.from+' 至 '+h.through;
+    const progress=h.checked===0?'等待补采':h.next?(t.status?.startsWith('同步失败')?'补采待续 · ':'补采中 · ')+h.checked+' / '+h.days+' 天':'已核对 '+h.from+' 至 '+h.through;
     const first=h.first?'最早已知消耗 '+h.first:h.next?'首投日待核对':'未查到消耗';
     return `<p class="note">标准投放 · ${e(first)} · ${e(progress)}
       ${h.checked?btn('manage-ocean-rescan','重新核对历史',null,'link','data-account="'+e(t.account)+'"'):''}</p>`;
+  }
+  function loginDialog(id){
+    const links=info.desktopLinks.filter(t=>!t.loginId||t.loginId===id);
+    const current=links.find(t=>t.loginId===id);
+    const ref='data-login="'+e(id)+'"';
+    const groups=new Map();
+    for(const t of links){
+      const k=t.merchant||'';
+      if(!groups.has(k))groups.set(k,[]);
+      groups.get(k).push(t);
+    }
+    dialog(id?'修改登录账号备注':'添加登录账号备注',`<div class="stack">
+      <label class="field">巨量登录账号备注<input id="login-note" maxlength="40" autocomplete="off" placeholder="例如，运营主账号" value="${e(current?.loginRemark)}"></label>
+      <p class="note">备注在此工作台可见。只关联由同一个登录账号管理的广告账户，保留广告账户别名、配对和报表。网页设置优先于助手同步。</p>
+      <div class="between wrap"><b>关联广告账户</b><label class="ac-option"><input id="login-all" type="checkbox">全选</label></div>
+      <div class="entity-groups">${[...groups].map(([key,rows])=>`<section>
+        <b>${e(rows[0].merchantName||'未标注主体')} · ${e(subject(key))}</b>
+        ${rows.map(t=>`<label><input type="checkbox" name="login-member" value="${e(t.account)}" ${t.loginId?'checked':''}>${e(t.accountName||product(t.account))} · ${e(raw(t.account))}</label>`).join('')}
+      </section>`).join('')}</div>
+      <div class="d-actions">${id?btn('manage-ocean-clear-login','移除备注',null,'btn',ref):''}
+        ${btn('close','取消')}${btn('manage-ocean-save-login','保存登录账号备注',null,'btn primary',ref)}</div></div>`);
+    const all=$('#login-all'),boxes=[...modal.querySelectorAll('[name=login-member]')];
+    function update(){
+      const n=boxes.filter(b=>b.checked).length;
+      all.checked=n===boxes.length;all.indeterminate=n>0&&!all.checked;
+    }
+    all.onchange=()=>{for(const el of boxes)el.checked=all.checked;update()};
+    for(const el of boxes)el.onchange=update;
+    update();$('#login-note').focus();
+  }
+  async function saveLogin(b,remove){
+    const id=b.dataset.login||'',old=info.desktopLinks.filter(t=>t.loginId===id);
+    const accounts=remove?[]:Array.from(modal.querySelectorAll('[name=login-member]:checked'),x=>x.value);
+    const remark=remove?'':$('#login-note').value.trim();
+    if(!remove&&(!remark||!accounts.length))throw Error('请填写登录账号备注并勾选关联的广告账户');
+    b.disabled=true;
+    try{
+      await api('desktop/login-note',{id,remark,accounts,previous:old.map(t=>t.account),priorRemark:old[0]?.loginRemark});
+      modal.close();await refresh(true);toast(remove?'已移除登录账号备注':'已保存登录账号备注');
+    }finally{b.disabled=false}
   }
   function cards(){
     const groups=new Map();
@@ -47,8 +107,9 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
         <div class="tools wrap">${link(download+'darwin-arm64.zip','Mac 轻量版','btn')}${link(download+'win32-x64.exe','Windows EXE','btn')}</div>`:'<p class="note">助手仅连接 ad.tmd.pet。自建工作台可选择官方接口或文件导入。</p>'}
         <div class="tools wrap">${link('https://business.oceanengine.com/login?appKey=10168','打开本地推','btn')}${btn('manage-ocean-desktop','下载助手','Download')}</div>
       </section>
-    </div>${info.desktopLinks?.length?`<section class="panel pad stack"><div class="between wrap"><h2>投放自动整理</h2>${btn('manage-ocean-stats','按主体统计',null,'btn primary')}</div>
+    </div>${loginCards(info)}${info.desktopLinks?.length?`<section class="panel pad stack"><div class="between wrap"><h2>投放自动整理</h2>${btn('manage-ocean-stats','按主体统计',null,'btn primary')}</div>
       ${[...groups].map(([id,items])=>`<h3>${id?e(items[0].merchantName)+' · '+e(subject(id)):'未标注主体'} · ${items.length} 个广告账户</h3>${items.map(t=>`<div class="between wrap setting-line"><div><b>${e(t.accountName||'账户')} · ${e(raw(t.account))}</b>
+        ${t.loginRemark?`<p class="note">登录账号 · ${e(t.loginRemark)}</p>`:''}
         <p class="note">${e(t.status||'已配对，等待首次同步')}</p>
         <p class="note">${t.last?'上次整理 '+dateTime(t.last)+' · ':''}授权${t.expires<=Date.now()?'已过期':'至 '+dateTime(t.expires)}</p>
         ${historyNote(t)}
@@ -155,6 +216,10 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
   }
   async function act(b){
     const op=b.dataset.act.slice('manage-ocean-'.length);
+    if(op==='login')return loginDialog(b.dataset.login||'');
+    if(op==='save-login'||op==='remove-login')return saveLogin(b,op==='remove-login');
+    if(op==='clear-login')return dialog('移除登录账号备注',`<p>移除此备注和它的登录关联。广告账户、授权、报表和定时整理均保留。助手若仍开启备注同步，下次可能再次显示。</p>
+      <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-remove-login','确认移除',null,'btn primary','data-login="'+e(b.dataset.login)+'"')}</div>`);
     if(op==='desktop')return desktop();
     if(op==='stats')return statistics();
     if(op==='rescan')return dialog('重新核对历史',`<p>下次整理将重新读取本地推账户 ${e(raw(b.dataset.account))} 最近 749 个已结束日的标准投放。已有日报与人工更正会保留。</p>
@@ -164,7 +229,7 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       modal.close();await refresh(true);return toast('下次整理时重新核对历史');
     }
     if(op==='revoke')return dialog('撤销配对',`<p>停止账户 ${product(b.dataset.account)+' '+e(raw(b.dataset.account))} 的桌面日报上传，已有数据仍会保留。</p>
-      <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-confirm-revoke','撤销配对',null,'btn primary','data-account="'+product(b.dataset.account)+' '+e(raw(b.dataset.account))+'"')}</div>`);
+      <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-confirm-revoke','撤销配对',null,'btn primary','data-account="'+e(b.dataset.account)+'"')}</div>`);
     if(op==='confirm-revoke'){
       await api('desktop/link',{op:'revoke',account:b.dataset.account});
       modal.close();await refresh(true);return toast('已撤销配对');

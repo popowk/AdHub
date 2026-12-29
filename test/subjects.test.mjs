@@ -52,6 +52,12 @@ test('subject IDs preserve exact merchant and platform memberships, including em
   assert.deepEqual(costs,[45,30,15]);
   assert.equal(store.review().totals.cost,160);
   assert.equal(store.scoped(first,()=>store.accounts.list().items.length),2);
+  assert.equal(store.accounts.list().items.length,6);
+  const empty=store.scoped('90005',()=>store.accounts.list().items);
+  assert.equal(empty.length,1);
+  assert.equal(empty[0].account,'11004');
+  assert.deepEqual(empty[0].data,[]);
+  assert.equal(store.scoped(ad,()=>store.accounts.list().items[0].platform),'ad');
   const rows=store.scoped(first,()=>store.quality.exportRows({start:day,end:day,mode:'feedback'}));
   assert.deepEqual(rows.map(r=>r.account).sort(),['11001','11002']);
 });
@@ -114,4 +120,34 @@ test('upgrade removes only the legacy demo space and retains matching real IDs a
     assert.equal(check.prepare("SELECT count(*) n FROM "+table+" WHERE space='demo'").get().n,0);
   assert.equal(check.prepare("SELECT count(*) n FROM meta WHERE k LIKE '%demo%'").get().n,0);
   check.close();
+});
+
+test('a login note groups selected pairs, separate from advertiser aliases, facts and MCP',t=>{
+  const {store,get}=setup(t);
+  const links=()=>store.desktop.list();
+  const save=o=>store.desktop.saveLogin({id:'',previous:[],remark:'登录 A',accounts:['11001','ad:11001','11004'],...o});
+  const catalog=get('get_catalog');
+  store.accounts.save({op:'edit',accounts:[{account:'11001',platform:'local',alias:'广告 A',team:'组',dimensions:[]}]});
+  const initial=store.accounts.list().items;
+  assert.equal(save({}).count,3);
+  const group=links().filter(t=>t.loginRemark==='登录 A'),id=group[0].loginId;
+  assert.equal(group.length,3);
+  assert(group.every(t=>t.loginId===id));
+  const previous=group.map(t=>t.account),priorRemark='登录 A';
+  for(const input of [{accounts:['11003','11003']},{accounts:['11003','99999']},{accounts:['11003','11001']},
+    {remark:'a\nb',accounts:['11002']},{remark:'x'.repeat(41),accounts:['11002']},{accounts:['11002']},
+    {id,priorRemark,previous:previous.slice(0,1)},{id,priorRemark:'stale',previous}]){
+    assert.throws(()=>save(input));
+  }
+  save({id,previous,priorRemark,remark:'新备注',accounts:['11001','11004']});
+  assert.equal(links().find(t=>t.account==='ad:11001').loginRemark,null);
+  assert.equal(links().filter(t=>t.loginRemark==='新备注').length,2);
+  assert.deepEqual(store.accounts.list().items,initial);
+  assert.deepEqual(get('get_catalog'),catalog);
+  assert.equal(store.review().totals.cost,160);
+  store.desktop.link({op:'revoke',account:'11001'});
+  pair(store,'11001',first);
+  assert.equal(links().find(t=>t.account==='11001').loginRemark,null);
+  save({id,previous:['11004'],priorRemark:'新备注',remark:'',accounts:[]});
+  assert(!links().some(t=>t.loginId));
 });

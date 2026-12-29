@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {check,dayNow,shift,date,normalize,digest} from './domain.mjs';
 
 // The standard date picker exposes 750 dates including today. Only settled
@@ -12,6 +12,7 @@ export function desktopStore(db,{write,ingest}){
   db.exec('CREATE TABLE IF NOT EXISTS desktop_rows(account TEXT,level TEXT,day TEXT,objectId TEXT,stamp TEXT,PRIMARY KEY(account,level,day,objectId)) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_logs(id INTEGER PRIMARY KEY,account TEXT,at TEXT,status TEXT,details TEXT) STRICT; CREATE INDEX IF NOT EXISTS desktop_recent ON desktop_logs(account,id)');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_merchants(account TEXT PRIMARY KEY,merchant TEXT,merchantName TEXT,accountName TEXT) STRICT');
+  db.exec('CREATE TABLE IF NOT EXISTS desktop_logins(account TEXT PRIMARY KEY, loginId TEXT NOT NULL, loginRemark TEXT NOT NULL) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_preview(account TEXT PRIMARY KEY,day TEXT,at TEXT,data TEXT) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_coverage(account TEXT, day TEXT, PRIMARY KEY(account,day)) STRICT');
   const mark=db.prepare('INSERT OR IGNORE INTO desktop_coverage(account,day) VALUES(?,?)');
@@ -37,7 +38,47 @@ export function desktopStore(db,{write,ingest}){
     return r?{at:r.at,...JSON.parse(r.data)}:null;
   }
   const recent=db.prepare('SELECT at,status,details FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 12');
-  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName FROM desktop_links LEFT JOIN desktop_merchants USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,history:history(t.account),preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
+  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName,loginId,loginRemark FROM desktop_links LEFT JOIN desktop_merchants USING(account) LEFT JOIN desktop_logins USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,history:history(t.account),preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
+  // Login notes belong to an explicitly selected set of paired advertisers.
+  // Never infer login membership from a merchant name or a numeric ID alone.
+  function saveLogin({id,remark,accounts,previous,priorRemark}){
+    const valid=ids=>Array.isArray(ids)&&ids.length<=1000&&ids.every(validLink)&&new Set(ids).size===ids.length;
+    check(typeof id==='string'&&id.length<=64&&valid(accounts)&&valid(previous),'登录账号或广告账户选择无效');
+    check(typeof remark==='string'&&[...remark.trim()].length<=40&&!/\p{Cc}/u.test(remark),'登录账号备注最多 40 个字，请勿输入换行或控制字符');
+    const label=remark.trim();
+    check((label&&accounts.length)||(id&&!label&&!accounts.length),'请填写登录账号备注并勾选关联的广告账户');
+    return write(()=>{
+      const old=db.prepare('SELECT account,loginRemark FROM desktop_logins WHERE loginId=?').all(id);
+      check((id?old.length>0:!previous.length)&&old.length===previous.length&&
+        old.every(t=>previous.includes(t.account)&&t.loginRemark===priorRemark),'登录账号已变化，请刷新后重试');
+      const lookup=db.prepare('SELECT loginId FROM desktop_links LEFT JOIN desktop_logins USING(account) WHERE account=?');
+      for(const account of accounts){
+        const row=lookup.get(account);
+        check(row&&(!row.loginId||row.loginId===id),'广告账户已关联其他登录账号或配对已变化，请刷新后重试');
+      }
+      if(label)check(!db.prepare('SELECT 1 FROM desktop_logins WHERE loginRemark=? AND loginId!=?').get(label,id),'登录账号备注已存在，请编辑已有的登录账号');
+      if(id)db.prepare('DELETE FROM desktop_logins WHERE loginId=?').run(id);
+      const put=db.prepare('INSERT INTO desktop_logins(account,loginId,loginRemark) VALUES(?,?,?)');
+      // A web edit takes priority over later device refreshes.
+      const key=id&&!id.startsWith('runner:')?id:randomUUID();
+      for(const account of accounts)put.run(account,key,label);
+      return {ok:true,count:accounts.length};
+    });
+  }
+  function syncLogin(auth,{account,loginId,remark}){
+    check(validLink(account)&&owner(auth)===account,'桌面授权与账户不一致');
+    check(typeof loginId==='string'&&/^[0-9a-f]{32}$/.test(loginId)&&typeof remark==='string'&&remark.trim()&&
+      [...remark].length<=40&&!/\p{Cc}/u.test(remark),'登录账号信息无效');
+    // A paired device can update only its own association. Never write to
+    // another advertiser even if they report the same login ID.
+    const id='runner:'+loginId;
+    const row=db.prepare('SELECT loginId,loginRemark FROM desktop_logins WHERE account=?').get(account);
+    if(row&&!row.loginId.startsWith('runner:'))return {ok:true,status:'工作台已单独设置登录备注'};
+    if(row?.loginId!==id||row.loginRemark!==remark.trim()){
+      db.prepare('INSERT OR REPLACE INTO desktop_logins(account,loginId,loginRemark) VALUES(?,?,?)').run(account,id,remark.trim());
+    }
+    return {ok:true,status:'已同步登录账号备注'};
+  }
   function log(account,status,details=[]){
     const at=new Date().toISOString();
     db.prepare('INSERT INTO desktop_logs(account,at,status,details) VALUES(?,?,?,?)').run(account,at,status,JSON.stringify(details));
@@ -61,6 +102,7 @@ export function desktopStore(db,{write,ingest}){
       db.prepare('DELETE FROM desktop_logs WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_preview WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_merchants WHERE account=?').run(account);
+      db.prepare('DELETE FROM desktop_logins WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_links WHERE account=?').run(account);
       return {ok:true};
     }
@@ -89,7 +131,12 @@ export function desktopStore(db,{write,ingest}){
     if(data.failure){
       const reasons={login:ad?'请重新登录巨量广告':'请重新登录本地推',report:'报表读取或汇总核对失败，请查看本机日志',history:'历史补采中断，已保留进度，下次继续',network:'上次连接工作台失败'};
       check(Object.hasOwn(reasons,data.failure)&&typeof data.failure==='string','未知日志类型');
-      return {ok:true,...failure(auth,reasons[data.failure])};
+      const detail={identity:'登录、账户或报表权限未通过核对',general:'巨量广告通投项目页未就绪',search:'巨量广告搜索项目页未就绪',
+        calendar:'报表日期或可选区间未通过核对',pages:'报表翻页未完成或明细重复',totals:'报表明细与平台合计不符',
+        columns:'平台报表列或转化口径未通过核对',timeout:'报表加载超时或中断',loading:'报表尚未完整加载'};
+      const cause=typeof data.reason==='string'&&Object.hasOwn(detail,data.reason)?detail[data.reason]:'';
+      const message=cause&&data.failure==='report'?cause:reasons[data.failure]+(cause&&data.failure==='history'?' · '+cause:'');
+      return {ok:true,...failure(auth,message)};
     }
     const tracked=data.historyVersion===1,backfill=data.backfill===true;
     check(data.historyVersion===undefined||tracked&&!ad,'此账户不支持历史补采');
@@ -231,5 +278,5 @@ export function desktopStore(db,{write,ingest}){
     }
     return {start,end,days,level,total:total(rows),groups:[...groups.values()].map(g=>({...g,total:total(g.rows)}))};
   }
-  return {list,link,owner,receive,failure,statistics};
+  return {list,link,owner,receive,failure,statistics,saveLogin,syncLogin};
 }

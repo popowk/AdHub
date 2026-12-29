@@ -35,8 +35,10 @@ dialog h2{font-size:17px;margin:0}dialog small{display:block;margin-top:8px}#cle
 @media(max-width:540px){.login .identity{flex-basis:100%}.account label{padding-left:19px}#controls footer button{padding:7px 9px;font-size:13px}}
 </style><header><i>A</i> AdHub <small id="version"></small><button id="update">检查并更新</button><button id="rollback" hidden>回退</button></header>
 <div id="updateState" role="status" aria-live="polite"></div>
-<div id="controls"><h1></h1><p id="last" role="status" hidden></p><p id="note"></p><div class="login"><input id="name" type="text" maxlength="40" aria-label="新账号备注" placeholder="新账号备注（选填）"><button id="add">＋ 添加登录账号</button></div>
+<div id="controls"><h1></h1><p id="last" role="status" hidden></p><p id="note"></p><div class="login"><input id="name" type="text" maxlength="40" aria-label="新增登录账号的备注" placeholder="仅添加新登录时填写（选填）"><button id="add">＋ 添加登录账号</button></div>
 <p id="warning" role="alert"></p><div id="picked"></div><div id="list"></div>
+<label><input type="checkbox" id="shareLogins">同步已勾选账户的登录账号备注到工作台</label>
+<small>默认关闭。开启后保存或整理时仅同步登录备注和关联关系，未填备注显示登录序号。不上传昵称、手机号和广告账户备注。所有工作台用户可见，网页手动设置优先。关闭后停止同步，已同步备注可在网页移除。</small>
 <label><input type="checkbox" id="repair">重新配对已选账户（授权到期时使用）</label>
 <section><div class="schedule">
 <label for="rate"><strong>自动整理</strong></label>
@@ -51,7 +53,7 @@ dialog h2{font-size:17px;margin:0}dialog small{display:block;margin-top:8px}#cle
 <dialog id="noteDialog" aria-labelledby="noteTitle">
 <form id="noteForm"><h2 id="noteTitle"></h2><p id="noteOriginal"></p>
 <input type="text" id="noteValue" maxlength="40" autocomplete="off" aria-label="备注名" placeholder="留空恢复原名">
-<small>备注只保存在本机。确认后请在页面底部保存设置。</small>
+<small id="noteScope"></small>
 <footer><button id="clearNote" type="button">清空</button><button id="closeNote" type="button">取消</button><button id="applyNote">确认</button></footer>
 </form></dialog>
 <script>
@@ -74,7 +76,7 @@ function noteButton(row,key,original,render){
   const edit=document.createElement('button'),login=key.startsWith('login:');
   edit.className='edit';
   const update=()=>{
-    edit.textContent=row.Remark?'修改备注':'添加备注';
+    edit.textContent=(row.Remark?'修改':'添加')+(login?'登录账号备注':'广告账户备注');
     edit.setAttribute('aria-label',edit.textContent+' · '+original);
     render(row.Remark||'');
   };
@@ -82,6 +84,7 @@ function noteButton(row,key,original,render){
     clearInterval(timer);
     q('#noteTitle').textContent=(login?'登录账号':'广告账户')+'备注';
     q('#noteOriginal').textContent=original;
+    q('#noteScope').textContent=(login?'勾选同步登录账号备注后，工作台也能看到这条备注。':'广告账户备注只保存在本机。')+'确认后请在底部保存设置。';
     noteInput.value=row.Remark||'';noteInput.setCustomValidity('');
     q('#noteForm').onsubmit=e=>{
       e.preventDefault();
@@ -109,6 +112,7 @@ rate.value=data.auto?data.timing.Minutes:-1;
 clock.value=data.timing.Clock||'08:00';
 q('#preview').checked=data.timing.Preview;
 q('#repair').checked=!!data.repairDraft;
+q('#shareLogins').checked=!!data.shareLogins;
 function timing(){
   const step=Number(rate.value),[h,m]=clock.value.split(':').map(Number);
   q('#anchor').hidden=step<0;
@@ -140,7 +144,9 @@ for(const [index,p] of profiles.entries()){
   const identity=document.createElement('div'),detail=document.createElement('small'),identify=document.createElement('button');
   const userInfo=data.identities?.[p.ID]||{},fallback=index?'登录账号 '+(index+1):'默认账号';
   const labels=[userInfo.Nickname,userInfo.Mobile,userInfo.Tail&&'登录 ID 尾号 '+userInfo.Tail].filter(Boolean);
-  head.className='login';identity.className='identity';identity.append(title,detail);
+  const tag=document.createElement('small');
+  tag.textContent='巨量登录账号 '+(index+1)+' · '+data.items.filter(a=>a.profile===p.ID).length+' 个广告账户';
+  head.className='login';identity.className='identity';identity.append(tag,title,detail);
   identify.className='identify';identify.textContent='识别账号';identify.onclick=()=>finish('identify',p.ID);
   const edit=noteButton(p,'login:'+p.ID,labels.join(' · ')||fallback,value=>{
     title.textContent=value||labels[0]||fallback;
@@ -223,7 +229,7 @@ function finish(op,profile="",source=""){
   const ids=boxes.filter(b=>b.checked).map(b=>b.value);
   if(['run','save'].includes(op)&&+rate.value>=0&&!clock.validity.valid){clock.reportValidity();return}
   if(['run','save'].includes(op)&&!ids.length&&!data.saved){q('#warning').textContent='请至少选择一个广告账户。';return}
-  window.result={op,ids,profile,source,notes:Array.from(notes,([key,value])=>({key,value})),name:q('#name').value.trim(),repair:q('#repair').checked,auto:+rate.value>=0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
+  window.result={op,ids,profile,source,notes:Array.from(notes,([key,value])=>({key,value})),name:q('#name').value.trim(),repair:q('#repair').checked,shareLogins:q('#shareLogins').checked,auto:+rate.value>=0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
   window.scanning=['scan','source','login','add','identify'].includes(op);
   q('header').hidden=q('#controls').hidden=q('#updateState').hidden=true;q('#scanBox').hidden=false;
   const login=['add','login'].includes(op);

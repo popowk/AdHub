@@ -65,12 +65,15 @@ func TestRunner(t *testing.T){
   choice,err=choose(ctx,[]Account{a},"",Config{},false,true)
   if err!=nil||choice.Op!="save"||!choice.Auto||!choice.Preview||choice.Minutes!=60||choice.Clock!="08:15"{t.Fatalf("hourly save %v %v",choice,err)}
   setup=strings.Replace(original,"</script>",`try{
+    if(!q('.login .edit').textContent.includes('登录账号备注')||!q('.account .edit').textContent.includes('广告账户备注'))throw Error('备注入口不明确');
+    if(q('#shareLogins').checked)throw Error('默认不传备注');
+    q('#shareLogins').click();
     q('.login .edit').click();q('#noteValue').value='登录备注';q('#applyNote').click();
     q('.account .edit').click();q('#noteValue').value='户备注';q('#applyNote').click();
     if(q('.identity b').textContent==='登录备注'&&q('.original').textContent===data.items[0].name&&boxes[0].checked&&q('#run').textContent.includes('保存设置'))q('#run').click();
   }finally{if(!window.result)finish('cancel')}</script>`,1)
   choice,err=choose(ctx,[]Account{a},"",Config{},false,true)
-  if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||len(choice.Notes)!=2||choice.Notes[0]!=(noteEdit{"login:","登录备注"})||choice.Notes[1]!=(noteEdit{"account:"+id,"户备注"}){t.Fatalf("edit choices %v %v",choice,err)}
+  if err!=nil||choice.Op!="run"||!choice.ShareLogins||len(choice.IDs)!=1||len(choice.Notes)!=2||choice.Notes[0]!=(noteEdit{"login:","登录备注"})||choice.Notes[1]!=(noteEdit{"account:"+id,"户备注"}){t.Fatalf("edit choices %v %v",choice,err)}
   setup=strings.Replace(original,"</script>",`try{
     q('.login .edit').click();q('#clearNote').click();q('#applyNote').click();
     if(q('.identity b').textContent==='默认账号')q('.identify').click();

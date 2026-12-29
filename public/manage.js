@@ -116,6 +116,25 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
       <div class="d-actions">${btn('close','取消')}${btn('manage-save','保存任务',null,'btn primary',job?'data-id="'+j.id+'"':'')}</div>`);
   }
   const verify=(title,body,name,label,id='')=>dialog(title,`<p>${e(body)}</p><div class="d-actions">${btn('close','取消')}${btn('manage-do-'+name,label,null,'btn primary','data-id="'+id+'"')}</div>`);
+  async function checkVersion(button){
+    try{return await api('updates',{op:'check'})}
+    catch(error){
+      // A reverse proxy may stop waiting while the server is still verifying
+      // the release. Observe the original check, never retry a write here.
+      if(!(error instanceof SyntaxError||error instanceof TypeError))throw error;
+      button.textContent='正在核对检查结果…';
+      for(let i=0;i<20;i++){
+        if(!button.isConnected)return;
+        const status=await api('info').then(r=>r.updates).catch(()=>null);
+        if(status&&!status.running){
+          if(status.checkedAt&&status.checkedAt!==u.checkedAt&&status.latest)return status;
+          break;
+        }
+        await new Promise(resolve=>setTimeout(resolve,1500));
+      }
+      throw Error('更新检查未收到完整结果，请稍后刷新页面查看');
+    }
+  }
   async function act(b){
     const op=b.dataset.act.slice(7),id=Number(b.dataset.id)||undefined;
     if(op.startsWith('ocean-'))return upstream.act(b);
@@ -143,8 +162,12 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
       let message;
       if(op==='check'||op==='do-install'||op==='do-rollback'){
         b.textContent=op==='check'?'检查中…':'切换中…';
-        const result=await api('updates',{op:op.replace('do-',''),expected:op==='do-install'?u.latest.sha:u.previous});
-        if(op!=='check'){location.reload();return}
+        if(op!=='check'){
+          await api('updates',{op:op.replace('do-',''),expected:op==='do-install'?u.latest.sha:u.previous});
+          location.reload();return;
+        }
+        const result=await checkVersion(b);
+        if(!result||!b.isConnected)return;
         message=result.latest.newer?'发现新版本':'已是最新版本';
       }else if(op==='do-unlink'){await api('oauth/unlink',{});message='已解除本机绑定'}
       else{

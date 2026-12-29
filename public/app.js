@@ -67,7 +67,8 @@ function selectCatalog(id){
   if(group){
     const keys=new Set(group.accounts.map(linkId));
     const ids=new Set(group.accounts.map(a=>a.platform+'/'+a.account));
-    info={...catalog,live:catalog.live.filter(a=>ids.has(a.platform+'/'+a.account)),
+    const otherLogins=new Set(catalog.desktopLinks.filter(t=>t.loginId&&!keys.has(t.account)).map(t=>t.loginId));
+    info={...catalog,otherLogins,live:catalog.live.filter(a=>ids.has(a.platform+'/'+a.account)),
       desktopLinks:catalog.desktopLinks.filter(a=>keys.has(a.account))};
   }else info=catalog;
   localStorage.adhubSubject=state.subject;
@@ -743,7 +744,7 @@ document.addEventListener('keydown',ev=>{
 });
 setInterval(async()=>{
   if(document.hidden||!info||modal.open)return;
-  if(state.route==='jobs'){
+  if(state.route==='jobs'||state.route==='updates'&&info.updates.running){
     if(!app.querySelector('[data-pending]'))await refresh(true).catch(()=>{});
     return;
   }

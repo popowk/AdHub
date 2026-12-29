@@ -234,3 +234,23 @@ test('history skips seeded conflicts while adding missing rows in that same wind
   assert.equal(result.history.first,next.start);
   assert.equal(store.desktop.statistics({accounts:[account],days:749,level:'plan'}).total.cents,782);
 });
+
+test('opt-in login notes are paired, subordinate to web edits and isolated from report logs',t=>{
+  const {store,send,auth}=setup(t);
+  const profile={account,loginId:'7'.repeat(32),remark:'运营组'};
+  const current=()=>store.desktop.list()[0];
+  for(const payload of [{...profile,account:'12345'},{...profile,loginId:''},{...profile,remark:'a\n置信'},{...profile,remark:''}])
+    assert.throws(()=>store.desktop.syncLogin(auth,payload));
+  assert.throws(()=>store.desktop.syncLogin(null,profile));
+  assert(store.desktop.syncLogin(auth,profile).ok);
+  assert.equal(current().loginRemark,profile.remark);
+  assert.equal(current().logs.length,0);
+  store.desktop.saveLogin({id:current().loginId,priorRemark:profile.remark,previous:[account],accounts:[account],remark:'网页备注'});
+  store.desktop.syncLogin(auth,{...profile,remark:'设备备注'});
+  assert.equal(current().loginRemark,'网页备注');
+  send({account,failure:'report',reason:'columns'});
+  assert.match(current().status,/报表列/);
+  send({account,failure:'history',reason:'secret detail'});
+  assert(!JSON.stringify(current()).includes('secret detail'));
+  assert.equal(current().history.checked,0);
+});
