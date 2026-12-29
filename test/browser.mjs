@@ -1,3 +1,4 @@
+import {DatabaseSync} from 'node:sqlite';
 import {checkAllocation,checkAccounts} from './account-browser.mjs';
 import { checkAnalysis,checkBreakdown } from './analysis-browser.mjs';
 import { checkReports,checkFeedback } from './reports-browser.mjs';
@@ -104,9 +105,32 @@ try{
   await width();
   assert.equal(await page.getByRole('link',{name:'打开本地推'}).getAttribute('href'),'https://business.oceanengine.com/login?appKey=10168');
   await byAction('manage-ocean-desktop').click();
-  assert.equal(await page.locator('dialog a[href$=".zip"]').count(),2);
+  assert.equal(await page.locator('dialog a[href*="AdHub-Runner-"]').count(),2);
+  assert.equal(await page.locator('dialog a[href$=".exe"]').count(),1);
   assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await byAction('close').click();
+  const db=new DatabaseSync(join(dir,'test.sqlite'));
+  const ids=['987654301','987654302','987654303'];
+  for(const [i,id] of ids.entries()){
+    db.prepare('INSERT INTO desktop_links(account,fingerprint,expires) VALUES(?,?,?)').run(id,randomBytes(32).toString('hex'),Date.now()+600000);
+    db.prepare('INSERT INTO desktop_merchants VALUES(?,?,?,?)').run(id,i<2?'10001':'10002','同名主体','广告户 '+i);
+  }
+  const subjects=await context.newPage();
+  await subjects.setViewportSize({width:360,height:780});
+  await subjects.goto(origin+'/#data');
+  await subjects.click('[data-act="manage-ocean-stats"]',{timeout:9000});
+  await subjects.uncheck('#entity-all');
+  assert(await subjects.isDisabled('#entity-query'));
+  await subjects.locator('#entity-stats [data-parent]').first().check();
+  assert.equal(await subjects.locator('[name=entity-id]:checked').count(),2);
+  await subjects.locator('[name=entity-id]').first().uncheck();
+  assert(await subjects.locator('[data-parent]').first().evaluate(n=>n.indeterminate));
+  await subjects.click('#entity-query');
+  await subjects.locator('#entity-result').filter({hasText:'有数据 0 / 1 户'}).waitFor({timeout:9000});
+  assert(await subjects.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await subjects.close();
+  for(const id of ids)for(const table of ['desktop_merchants','desktop_links'])db.prepare('DELETE FROM '+table+' WHERE account=?').run(id);
+  db.close();
   await byAction('manage-ocean-open').click();
   assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   const fixture=JSON.stringify({mcpServers:{ocean:{url:'https://open.oceanengine.com/fixture/mcp',headers:{Authorization:'Bearer private-upstream'}}}});

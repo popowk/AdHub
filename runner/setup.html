@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>AdHub · 商家与广告账户</title>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>AdHub · 主体与广告账户</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <style>
 *{box-sizing:border-box}body{background:#fafafa;color:#202128;font:14px/1.55 system-ui;margin:38px auto;padding:0 22px;max-width:740px}
@@ -6,11 +6,17 @@ header{display:flex;align-items:center;gap:9px;font-weight:650}i{background:#5e6
 h1{letter-spacing:-.6px;font-size:24px;margin:24px 0 0}p,small{color:#696b78}small{font-size:12px}section{margin:12px 0;background:white;border:1px solid #dedfe6;border-radius:10px}
 label{display:flex;align-items:center;gap:9px;padding:11px 15px}section label+label{border-top:1px solid #eeeef2;padding-left:38px}
 small{margin-left:auto}input{accent-color:#5e61ce}button{font:inherit;border:1px solid #dedfe6;color:#25262a;border-radius:7px;background:white;padding:7px 14px;cursor:pointer}footer button:last-child{background:#555ac8;color:white}footer{display:flex;justify-content:end;gap:8px;margin-top:16px}#warning{color:#a95721}
-select,input[type=time]{font:inherit;padding:5px 8px;border:1px solid #dedfe6;border-radius:6px;background:white}
+select,input[type=time],input[type=text]{font:inherit;padding:5px 8px;border:1px solid #dedfe6;border-radius:6px;background:white}
 .schedule{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:12px 15px}
 .schedule label{padding:0}header,footer{flex-wrap:wrap}button:hover{border-color:#5e61ce}
+.login{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:22px 0 8px}
+.login b{font-size:16px;margin-right:auto;overflow-wrap:anywhere}.login button{padding:4px 10px}
+#picked{position:sticky;top:0;background:#fafafa;border-bottom:1px solid #dedfe6;padding:9px 0;color:#555ac8;font-weight:600}
+section label{overflow-wrap:anywhere}section label small{flex:none}input[type=text]{width:180px;max-width:100%}
+@media(max-width:510px){section label{flex-wrap:wrap}section label small{flex-basis:100%;padding-left:22px}section label+label{padding-left:24px}}
 </style><header><i>A</i> AdHub <small id="version"></small><button id="update">检查并更新</button><button id="rollback" hidden>回退</button></header>
-<h1></h1><p id="note"></p><div id="list"></div><p id="warning"></p>
+<h1></h1><p id="note"></p><div class="login"><input id="name" type="text" maxlength="40" aria-label="新账号备注" placeholder="新账号备注（选填）"><button id="add">＋ 添加登录账号</button></div>
+<p id="warning" role="alert"></p><div id="picked"></div><div id="list"></div>
 <label><input type="checkbox" id="repair">重新配对已选账户（授权到期时使用）</label>
 <section><div class="schedule">
 <label for="rate"><strong>自动整理</strong></label>
@@ -19,17 +25,14 @@ select,input[type=time]{font:inherit;padding:5px 8px;border:1px solid #dedfe6;bo
 <label id="anchor"><span></span><input id="clock" type="time" required></label></div>
 <label><input type="checkbox" id="preview">附带今日预览（暂估，仅上传项目、视频各自的汇总）</label></section>
 <p id="timing"></p>
-<p>只同步勾选账户的商家名称、ID 和投放日报。首次配对将替换该广告账户已有的助手授权。取消勾选会停止本机整理，若需撤销授权请在工作台操作。</p>
-<footer><button id="cancel">退出</button><button id="edit">重新扫描</button><button id="save">仅保存设置</button><button id="run">确认并整理</button></footer>
+<p>只同步勾选账户的主体名称、ID 和投放日报。首次配对将替换该广告账户已有的助手授权。取消勾选会停止本机整理，若需撤销授权请在工作台操作。</p>
+<footer><button id="cancel">退出</button><button id="save">仅保存设置</button><button id="run">确认并整理</button></footer>
 <script>
 const q=s=>document.querySelector(s);
 const data=__CONFIG__;
-const groups=new Map(),boxes=[];
-for(const a of data.items){
-  if(!groups.has(a.merchant))groups.set(a.merchant,[]);
-  groups.get(a.merchant).push(a);
-}
-q('h1').textContent=groups.size+' 个商家 · '+data.items.length+' 个广告账户';
+const profiles=data.profiles?.length?data.profiles:[{ID:'',Name:'默认账号'}];
+const boxes=[],groups=[];
+q('h1').textContent=profiles.length+' 个登录账号 · '+new Set(data.items.map(a=>a.merchant)).size+' 个主体 · '+new Set(data.items.map(a=>a.id)).size+' 个广告账户';
 q('#warning').textContent=data.warning;
 q('#version').textContent='ad.tmd.pet · v'+data.version;
 q('#rollback').hidden=!data.rollback;
@@ -49,33 +52,60 @@ function timing(){
   q('#timing').textContent=step<0?'不会创建定时任务。':!clock.value?'请选择时间。':'每天 '+slots.slice(0,4).map(v=>fmt(Math.floor(v/60))+':'+fmt(v%60)).join('、')+(slots.length>4?'…':'')+'（共 '+slots.length+' 次）。电脑须开机并登录，任务完成后自动关闭专用 Chrome。';
 }
 rate.onchange=clock.oninput=timing;timing();
-for(const [id,rows] of groups){
-  const sec=document.createElement('section');q('#list').append(sec);
-  function line(name,desc,bold){
-    const label=document.createElement('label'),box=document.createElement('input'),n=document.createElement(bold?'strong':'span'),d=document.createElement('small');
-    n.textContent=name;d.textContent=desc;box.type='checkbox';label.append(box,n,d);sec.append(label);return box;
+function refresh(){
+  const used=new Map(boxes.filter(b=>b.checked).map(b=>[b.account,b]));
+  for(const b of boxes){
+    b.disabled=!b.checked&&used.has(b.account);
+    b.hint.textContent=b.disabled?'已在其他账号选中 · '+b.account:b.account;
   }
-  const all=line(rows[0].title+' · '+rows.length+' 户','商家 '+id,true);
-  const children=rows.map(a=>{
-    const b=line(a.name+(a.kind?' · '+a.kind:''),a.id,false);
-    b.checked=a.active;b.value=a.id;boxes.push(b);return b;
-  });
-  const sync=()=>{all.checked=children.every(b=>b.checked);all.indeterminate=!all.checked&&children.some(b=>b.checked)};
-  all.onchange=()=>children.forEach(b=>b.checked=all.checked);
-  children.forEach(b=>b.onchange=sync);sync();
+  for(const {all,children} of groups){
+    const n=children.filter(b=>b.checked).length;
+    all.checked=n===children.length;all.indeterminate=n>0&&!all.checked;
+    all.disabled=children.every(b=>b.disabled);
+    all.hint.textContent=n+' / '+children.length+' 户';
+  }
+  const subjects=new Set([...used.values()].map(b=>b.merchant));
+  q('#picked').textContent='已选 '+subjects.size+' 个主体 · '+used.size+' 个广告账户';
 }
+for(const p of profiles){
+  const head=document.createElement('div'),title=document.createElement('b'),scan=document.createElement('button');
+  head.className='login';title.textContent=p.Name;scan.textContent='重新扫描';
+  scan.onclick=()=>finish('scan',p.ID);
+  head.append(title,scan);q('#list').append(head);
+  const catalog=new Map();
+  for(const a of data.items.filter(a=>a.profile===p.ID)){
+    if(!catalog.has(a.merchant))catalog.set(a.merchant,[]);
+    catalog.get(a.merchant).push(a);
+  }
+  for(const [id,rows] of catalog){
+    const sec=document.createElement('section');q('#list').append(sec);
+    function line(name,bold){
+      const label=document.createElement('label'),box=document.createElement('input'),n=document.createElement(bold?'strong':'span'),d=document.createElement('small');
+      n.textContent=name;box.type='checkbox';box.hint=d;label.append(box,n,d);sec.append(label);return box;
+    }
+    const all=line(rows[0].title+' · 主体 '+id,true);
+    const children=rows.map(a=>{
+      const b=line(a.name+(a.kind?' · '+a.kind:''),false);
+      b.checked=a.active;b.value=p.ID?p.ID+':'+a.id:a.id;
+      b.account=a.id;b.merchant=id;b.onchange=refresh;boxes.push(b);return b;
+    });
+    groups.push({all,children});
+    all.onchange=()=>{for(const b of children)if(!b.disabled)b.checked=all.checked;refresh()};
+  }
+}
+refresh();
 let timer,remaining=7;
-function finish(op){
+function finish(op,profile=""){
   clearInterval(timer);
   const ids=boxes.filter(b=>b.checked).map(b=>b.value);
   if(['run','save'].includes(op)&&+rate.value>=0&&!clock.validity.valid){clock.reportValidity();return}
   if(['run','save'].includes(op)&&!ids.length&&!data.saved){q('#warning').textContent='请至少选择一个广告账户。';return}
-  window.result={op,ids,repair:q('#repair').checked,auto:+rate.value>=0&&ids.length>0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
-  document.body.replaceChildren();const p=document.createElement('p');p.textContent='正在处理，请稍候。完成后将关闭助手专用 Chrome。';document.body.append(p);
+  window.result={op,ids,profile,name:q('#name').value.trim(),repair:q('#repair').checked,auto:+rate.value>=0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
+  document.body.replaceChildren();const p=document.createElement('p');p.textContent=op==='add'?'请在新的 Chrome 窗口登录另一个巨量账号，扫描后会自动返回。':'正在处理，请稍候。完成后将关闭助手专用 Chrome。';document.body.append(p);
 }
 for(const op of ['save','update','rollback'])q('#'+op).onclick=()=>finish(op);
-q('#edit').onclick=()=>finish('scan');q('#cancel').onclick=()=>finish('cancel');q('#run').onclick=()=>finish('run');
-q('#note').textContent='勾选商家可全选其广告账户。未选中的账户不会上传。';
+q('#add').onclick=()=>finish('add');q('#cancel').onclick=()=>finish('cancel');q('#run').onclick=()=>finish('run');
+q('#note').textContent='勾选主体可全选下属账户。新登录使用独立 Chrome 窗口，选择完成后统一保存。';
 if(data.quick){
   const count=()=>{q('#note').textContent=remaining+' 秒后自动开始，点击页面任意位置可暂停倒计时。';if(--remaining<0)finish('run')};
   timer=setInterval(count,1000);count();

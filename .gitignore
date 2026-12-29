@@ -25,9 +25,6 @@ lifecycle.png
 audience.png
 effects.png
 dist/
-desktop/icon.png
-desktop/mark.svg
 .node/
 
 runner/local-report.js
-runner/fixture.html

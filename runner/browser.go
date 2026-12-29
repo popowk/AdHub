@@ -31,6 +31,7 @@ const login="https://business.oceanengine.com/login?appKey=10168"
 const site="https://ad.tmd.pet"
 var valid=regexp.MustCompile("^[1-9][0-9]{4,24}$")
 type Account struct{
+ Profile string `json:"profile"`
  ID string `json:"id"`
  Name string `json:"name"`
  Merchant string `json:"merchant"`
@@ -39,7 +40,7 @@ type Account struct{
  Parent string `json:"parent"`
  Active bool `json:"active"`
 }
-type Choice struct{Timing; Op string; IDs []string; Auto bool; Repair bool}
+type Choice struct{Timing; Op,Profile,Name string; IDs []string; Auto bool; Repair bool}
 
 func chromePath() string{
  home,_:=os.UserHomeDir()
@@ -142,7 +143,7 @@ func scan(ctx context.Context,saved []Account,interactive bool)([]Account,string
 }
 func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,saved bool)(Choice,error){
  var choice Choice
- data:=map[string]any{"items":items,"warning":warning,"auto":cfg.Auto,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
+ data:=map[string]any{"profiles":cfg.Profiles,"items":items,"warning":warning,"auto":cfg.Auto,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
  html:=strings.Replace(setup,"__CONFIG__",quote(data),1)
  if nav(ctx,"data:text/html;charset=utf-8;base64,"+base64.StdEncoding.EncodeToString([]byte(html)))!=nil{return choice,errors.New("账户选择页无法打开")}
  for end:=time.Now().Add(10*time.Minute);time.Now().Before(end);{

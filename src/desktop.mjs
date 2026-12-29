@@ -138,5 +138,41 @@ export function desktopStore(db,{write,ingest}){
       return {ok:true,written:rows.length,created,updated,skipped,conflicts,...log(account,status,details)};
     });
   }
-  return {list,link,owner,receive,failure};
+  function statistics({accounts,level,days}){
+    check(Array.isArray(accounts)&&accounts.length>0&&accounts.every(validAccount),'请勾选有效的广告账户');
+    check(['plan','material'].includes(level)&&[0,1,7,30].includes(days),'统计维度或日期范围无效');
+    const ids=[...new Set(accounts)],today=dayNow(),start=shift(today,-days),end=days?shift(today,-1):today;
+    const links=db.prepare(`SELECT account,merchant,merchantName,accountName FROM desktop_links
+      LEFT JOIN desktop_merchants USING(account) WHERE account IN (SELECT value FROM json_each(?))
+      ORDER BY merchantName,merchant,account`).all(JSON.stringify(ids));
+    check(links.length===ids.length,'账户配对已变化，请刷新后重试');
+    const facts=days?db.prepare(`SELECT account,count(distinct day) AS covered,sum(cents) AS cents,
+      sum(impressions) AS impressions,sum(clicks) AS clicks,sum(conversions) AS conversions
+      FROM facts WHERE space='live' AND platform='local' AND level=? AND day BETWEEN ? AND ?
+      AND account IN (SELECT value FROM json_each(?)) GROUP BY account`).all(level,start,end,JSON.stringify(ids)):[];
+    const index=new Map(facts.map(v=>[v.account,v]));
+    const groups=new Map(),rows=[];
+    for(const link of links){
+      const snap=days?null:current(link.account);
+      const data=days?index.get(link.account):snap?.[level==='plan'?'project':'video'];
+      const row={...link,stats:data?{...data,at:snap?.at,metric:snap?.metric}:null};
+      rows.push(row);
+      const key=link.merchant||'account-'+link.account;
+      if(!groups.has(key))groups.set(key,{id:link.merchant,name:link.merchantName,rows:[]});
+      groups.get(key).rows.push(row);
+    }
+    function total(rows){
+      const valid=rows.map(r=>r.stats).filter(Boolean);
+      if(!valid.length)return null;
+      const sum={count:valid.length};
+      for(const k of ['cents','impressions','clicks','conversions']){
+        sum[k]=valid.reduce((a,r)=>a+r[k],0);
+        check(Number.isSafeInteger(sum[k]),'统计值过大，请缩小范围');
+      }
+      if(new Set(valid.map(r=>r.metric)).size>1)sum.conversions=null;
+      return sum;
+    }
+    return {start,end,days,level,total:total(rows),groups:[...groups.values()].map(g=>({...g,total:total(g.rows)}))};
+  }
+  return {list,link,owner,receive,failure,statistics};
 }

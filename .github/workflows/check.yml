@@ -49,7 +49,7 @@ jobs:
           echo "${digest#sha256:}  $RUNNER_TEMP/mac.zip" | sha256sum -c -
           mkdir verified-mac
           version=$(node -p "require('./package.json').version")
-          for kind in Runner Desktop; do
+          for kind in Runner; do
             name="AdHub-$kind-$version-darwin-arm64.zip"
             unzip -p "$RUNNER_TEMP/mac.zip" "$name" > "verified-mac/$name"
             unzip -tq "verified-mac/$name"
@@ -144,9 +144,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '26'
-      - run: npm install --no-save --no-package-lock --ignore-scripts @electron/packager@20.3.1 @resvg/resvg-js@2.6.2
+      - if: runner.os == 'macOS'
+        run: npm install --no-save --no-package-lock --ignore-scripts @resvg/resvg-js@2.6.2
         shell: bash
-      - run: node scripts/desktop.mjs
       - uses: actions/setup-go@v6
         with:
           go-version: '1.25.x'
@@ -156,7 +156,6 @@ jobs:
         with:
           name: desktop-${{ matrix.runner }}
           path: |
-            dist/AdHub-Desktop-*.zip
             dist/AdHub-Runner-*.zip
             dist/AdHub-Runner-*.exe
           if-no-files-found: error
@@ -194,7 +193,7 @@ jobs:
           version=${BASH_REMATCH[1]}
           tag=v$version
           hot="AdHub-Lite-$version-hot.json"
-          clients=("AdHub-Runner-$version-win32-x64.exe" "AdHub-Runner-$version-darwin-arm64.zip" "AdHub-Desktop-$version-hot.json" "AdHub-Chrome-$version.zip" "AdHub-Desktop-$version-darwin-arm64.zip" "AdHub-Desktop-$version-win32-x64.zip")
+          clients=("AdHub-Runner-$version-win32-x64.exe" "AdHub-Runner-$version-darwin-arm64.zip" "AdHub-Chrome-$version.zip")
           for f in "$hot" "${clients[@]}"; do test -s "$f"; done
           api=repos/$GH_REPO
           if [[ $(gh api "$api/commits/main" --jq .sha) != "$GITHUB_SHA" ]]; then
@@ -208,23 +207,15 @@ jobs:
             fi
           else
             cat > notes.md <<'NOTES'
-          **本机 Chrome 可执行版**　使用 ad.tmd.pet 的用户可以直接运行 AdHub-Runner 的 Windows EXE 或解压 Mac APP。首次在专用 Chrome 中登录，按商家勾选广告账户，按需开启定时任务。整理完成自动关闭专用 Chrome。应用未商业签名或公证。重新扫描可发现新增商家，配对会替换所选账户的其他助手。
+          **本地推助手**　仅发布调用本机 Chrome 的 AdHub Runner，停止分发 Electron 完整版。0.6.4 轻量版可在助手内「检查并更新」，下次启动生效。请保留原启动文件。旧完整版用户请退出原助手，改用 Runner 并重新配对。
 
-          **0.6.4 自动整理**　轻量版和完整版可选每天指定时间或每 15、30 分钟及 1、2、3、4、6、8、12 小时。北京时间对齐。勾选「今日预览」后在新版工作台「数据来源」查看当天项目和视频的独立汇总，不影响正式日报。
+          **多账号整理**　每个巨量登录在独立 Chrome 环境中按主体选择广告账户。点击「添加登录账号」可继续添加。勾选后统一保存，按设定时间依次整理。相同广告账户只需选一次。仅支持 ad.tmd.pet 的本地推 PC 标准投放。
 
-          **轻量版更新**　0.6.3 请先手动更换一次，双击并保存设置以刷新定时任务路径。0.6.4 起可在助手内检查并更新，校验后下次启动生效，可回退。请保留启动文件。无需常驻，定时整理时电脑须开机且用户已登录。
+          **主体统计**　工作台升级后在「数据来源 → 按主体统计」勾选已配对的主体和广告账户，分开查看项目或视频的消耗、展示、点击和转化。今日预览需在助手勾选。暂估不计入正式日报。
 
-          **完整版后台整理**　在助手填工作台地址，点「开启本地推自动整理」，登录后按账户配对一次。默认每日北京时间 08:00 读取标准投放的项目及视频素材，跳过今天，自动翻页、核对和去重。请保持助手运行。网页的「数据来源」可以撤销授权。
-
-          **同步修复**　逐行核对，保护人工更正和缺失行。工作台与助手可查看最近 12 次同步日志。
-
-          **助手更新**　0.6.1 需先退出并更换一次完整版。0.6.2 起可在助手内检查更新并重启应用，支持回退。桌面热包不替换 Electron 运行时。
-
-          **Chrome 轻量版**　适用于 ad.tmd.pet。解压 Chrome 包，在 chrome://extensions 开启开发者模式并加载已解压的扩展。登录工作台和本地推，在本地推页点击扩展配对。会替换该账户原配对，两种客户端选一个即可。
+          **安装**　Apple 芯片 Mac 解压 darwin-arm64.zip 后将应用移到「应用程序」。Windows x64 使用 win32-x64.exe。未做商业签名或公证。请安装 Chrome，定时任务需要电脑开机并登录。Chrome 扩展作为可选渠道，同一广告账户仅配对一种客户端。
 
           **网页版**　已有 Lite 0.5.1 及以上版本可在「系统更新」安装热更新。在「数据来源」进入巨量官方 MCP 授权，勾选账户并粘贴官方连接配置。实际可同步的报表以平台开放工具和账户权限为准。
-
-          **桌面助手**　Apple 芯片 Mac 选 darwin-arm64，Windows 64 位选 win32-x64。解压后启动 AdHub，填写自己的工作台网址。登录在官方窗口完成。导出报表后，先选择是否送到工作台，再核对预览并导入。客户端未做商业签名或苹果公证，受限设备可直接用网页导入。
 
           **宝塔一键安装**（Linux ARM64 和 x64 共用）
 
@@ -242,12 +233,12 @@ jobs:
             sleep "$delay"
             if gh api "$api/releases?per_page=100" | jq -e --arg tag "$tag" --arg sha "$GITHUB_SHA" \
               '.[] | select(.tag_name==$tag and .draft and .target_commitish==$sha
-                and (.assets|length)==8 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
+                and (.assets|length)==5 and all(.assets[]; .state=="uploaded" and .digest!=null))' > draft.json; then
               break
             fi
           done
           test -s draft.json
-          jq -e '.assets | length==8' draft.json
+          jq -e '.assets | length==5' draft.json
           for f in "$archive" "$hot" "${clients[@]}"; do
             hash=$(sha256sum "$f" | cut -d' ' -f1)
             jq -e --arg file "$f" --arg digest "sha256:$hash" \

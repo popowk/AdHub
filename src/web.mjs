@@ -224,6 +224,7 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',cookie(s,43200));return ok({ok:true});
       }
       if(path==='/api/logout'){sessions.delete(keyOf(req));res.setHeader('Set-Cookie',cookie('',0));return ok({ok:true})}
+      if(path==='/api/desktop/statistics')return ok(store.desktop.statistics(body));
       if(path==='/api/desktop/link'){
         check(credentials.enabled&&site&&allowed.includes(site)&&auth.status().secure,'请从已登录的 HTTPS 工作台配对');
         return ok(store.desktop.link(body));
