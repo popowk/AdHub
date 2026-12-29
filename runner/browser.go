@@ -8,6 +8,7 @@ import (
  "errors"
  "fmt"
  "os"
+ "net/url"
  "path/filepath"
  "regexp"
  "runtime"
@@ -40,7 +41,7 @@ type Account struct{
  Parent string `json:"parent"`
  Active bool `json:"active"`
 }
-type Choice struct{Timing; Op,Profile,Name string; IDs []string; Auto bool; Repair bool}
+type Choice struct{Timing; Op,Profile,Name,Source string; IDs []string; Auto bool; Repair bool}
 
 func chromePath() string{
  home,_:=os.UserHomeDir()
@@ -118,6 +119,28 @@ func detail(ctx context.Context,id string)(a Account){
 func scan(ctx context.Context,saved []Account,interactive bool)([]Account,string){
  first:=seed(ctx,interactive)
  if first=="workbench"{return workbench(ctx,saved)}
+ return scanLocal(ctx,first,saved)
+}
+
+// Accept only a single verified advertiser identifier. Never navigate to a pasted URL.
+func sourceID(value string)string{
+ value=strings.TrimSpace(value)
+ if valid.MatchString(value){return value}
+ u,err:=url.Parse(value)
+ if err!=nil||u.Scheme!="https"||u.User!=nil{return ""}
+ key,prefix:="advid",""
+ switch u.Host{
+ case "localads.chengzijianzhan.cn":
+  if !strings.HasPrefix(u.Path,"/lamp/pc/"){return ""}
+ case "ad.oceanengine.com":
+  key,prefix="aadvid","ad:"
+ default:return ""
+ }
+ values:=u.Query()[key]
+ if len(values)!=1||!valid.MatchString(values[0]){return ""}
+ return prefix+values[0]
+}
+func scanLocal(ctx context.Context,first string,saved []Account)([]Account,string){
  for attempt:=0;attempt<2;attempt++{
   if first==""||attempt>0{
    for _,old:=range saved{if !old.isAd(){first=old.ID;break}}
@@ -125,7 +148,13 @@ func scan(ctx context.Context,saved []Account,interactive bool)([]Account,string
   if !valid.MatchString(first){break}
   if nav(ctx,ads+"account/?advid="+first+"&from=%2Flamp%2Fpc%2Fhome")!=nil{continue}
   var rows []Account
-  if inspect(ctx,"directory",first,&rows)!=nil||len(rows)==0{continue}
+  if inspect(ctx,"directory",first,&rows)!=nil||len(rows)==0{
+   if a:=detail(ctx,first);a.confirmed(){
+    for _,old:=range saved{if old.ID==a.ID&&old.Merchant==a.Merchant{a.Active=old.Active}}
+    return []Account{a},"已确认当前账户，其他账户列表暂未加载，可重新扫描。"
+   }
+   continue
+  }
   var result []Account
   seen:=map[string]bool{}
   for _,r:=range rows{
@@ -139,16 +168,17 @@ func scan(ctx context.Context,saved []Account,interactive bool)([]Account,string
   }
   warning:=""
   if len(result)!=len(seen){warning=fmt.Sprintf("有 %d 个账户无法确认商家归属，已排除。",len(seen)-len(result))}
-  return result,warning
+  if len(result)>0{return result,warning}
  }
  return nil,"未能取得完整账户目录，请登录本地推并确认有可访问的广告账户。"
 }
 func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,saved bool)(Choice,error){
  var choice Choice
+ if items==nil{items=[]Account{}}
  data:=map[string]any{"profiles":cfg.Profiles,"items":items,"warning":warning,"auto":cfg.Auto,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
  html:=strings.Replace(setup,"__CONFIG__",quote(data),1)
  if nav(ctx,"data:text/html;charset=utf-8;base64,"+base64.StdEncoding.EncodeToString([]byte(html)))!=nil{return choice,errors.New("账户选择页无法打开")}
- for end:=time.Now().Add(10*time.Minute);time.Now().Before(end);{
+ for ctx.Err()==nil{
   var done bool
   if err:=chromedp.Run(ctx,chromedp.Evaluate("!!window.result",&done));err!=nil{break}
   if done{err:=chromedp.Run(ctx,chromedp.Evaluate("window.result",&choice));return choice,err}

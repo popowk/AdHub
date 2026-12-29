@@ -39,6 +39,7 @@ func lookup(ctx context.Context,id string)Account{
 func workbench(ctx context.Context,saved []Account)([]Account,string){
  var d directoryResult
  if readWorkbench(ctx,"portal","",&d)!=nil||len(d.Orgs)==0{return nil,"升级版组织目录未加载"}
+ logLine(fmt.Sprintf("组织扫描 · %d 个组织 · %d 个初始账户 · 分配列表完整 %t",len(d.Orgs),len(d.Rows),!d.Partial))
  pending:=d.Rows
  notices:=[]string{}
  if d.Partial{notices=append(notices,"部分分配账户尚未加载")}
@@ -49,7 +50,18 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
    {"local","本地推","/ebp/account-manage/bentham/standard/all/account?ebpid="},
   }{
    var page directoryResult
-   if nav(ctx,portalOrigin+view.path+org)!=nil||readWorkbench(ctx,view.kind,org,&page)!=nil||page.Rows==nil{
+   path:=portalOrigin+view.path+org
+   for attempt:=1;attempt<=2;attempt++{
+    if ctx.Err()!=nil{return nil,"扫描已取消"}
+    if nav(ctx,path)==nil&&readWorkbench(ctx,view.kind,org,&page)==nil&&page.Rows!=nil{
+     logLine(fmt.Sprintf("%s · 第 %d 次读取 · %d 个账户",view.label,attempt,len(page.Rows)))
+     if len(page.Rows)>0{break}
+    }else{
+     logLine(fmt.Sprintf("%s · 第 %d 次读取未完成",view.label,attempt))
+    }
+    if view.kind=="local"{path=portalOrigin+"/ebp/account-manage/bentham/standard/superior/account?ebpid="+org}
+   }
+   if page.Rows==nil{
     notices=append(notices,view.label+"组织账户目录未能完整读取")
     continue
    }
@@ -75,8 +87,9 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
   for _,old:=range saved{if old.ID==a.ID&&old.Merchant==a.Merchant{a.Active=old.Active}}
   rows=append(rows,a)
  }
+ logLine(fmt.Sprintf("主体核对 · 发现 %d 户 · 通过 %d 户",len(seen),len(rows)))
  if n:=len(seen)-len(rows);n>0{notices=append(notices,fmt.Sprintf("%d 个账户未能确认主体，已跳过",n))}
- if len(rows)==0{notices=append(notices,"没有可确认主体的巨量广告或本地推账户")}
+ if len(rows)==0{notices=append(notices,"没有读到可核对主体的账户。请重试，或使用投放后台的账户链接继续识别。")}
  return rows,strings.Join(notices," · ")
 }
 

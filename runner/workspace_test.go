@@ -25,8 +25,12 @@ func TestUpgradedWorkbench(t *testing.T){
    <div class="org-select-panel__list org-select-panel__list--account">
    <div class="account-card"><div class="account-card__title">授权户</div><div class="account-card__id">ID：999991</div></div>没有更多了</div></div>`)
   case base+"smart/ad/bidding/all",base+"bentham/standard/all/account":
-   fmt.Fprint(w,`<div class="ovui-table__head-wrapper"><table class="ovui-table"><tr><th>关注</th><th>账户信息</th></tr><tr><th>合计（1项）</th></tr></table></div>
-   <div class="ovui-table__body-wrapper"><table class="ovui-table"><tr><td></td><td>工作台账户<br>ID：`+id+`</td></tr></table></div>`)
+   fmt.Fprint(w,`<div class="ovui-table__head-wrapper"><table class="ovui-table"><tr><th>关注</th><th>账户信息</th></tr><tr><th id="count">合计（0项）</th></tr></table></div>
+   <div class="ovui-table__body-wrapper"><span class="ovui-empty">暂无数据</span></div>
+   <script>setTimeout(()=>{
+     document.querySelector("#count").textContent="合计（1项）";
+     document.querySelector(".ovui-table__body-wrapper").innerHTML='<table class="ovui-table"><tr><td></td><td>工作台账户<br>ID：`+id+`</td></tr></table>';
+   },1200)</script>`)
   case "/ac_info/":
    fmt.Fprint(w,`<section class="ac_info_content_item"><div class="ac_info_content_item_header_label">账户名称</div><div class="ac_info_content_item_content_value">广告一</div></section>
    <section class="ac_info_content_item"><div class="ac_info_content_item_header_label">主体名称</div><div class="ac_info_content_item_content_value">测试企业</div><div>前往认证</div></section>`)

@@ -52,6 +52,20 @@ func TestRunner(t *testing.T){
   setup=strings.Replace(setup,"</script>",`q('#rate').value='60';q('#clock').value='08:15';q('#preview').checked=true;q('#save').click();</script>`,1)
   choice,err=choose(ctx,[]Account{a},"",Config{},false,true)
   if err!=nil||choice.Op!="save"||!choice.Auto||!choice.Preview||choice.Minutes!=60||choice.Clock!="08:15"{t.Fatalf("hourly save %v %v",choice,err)}
+  // An empty first scan must expose retry, updates and the fallback even
+  // after the first-run countdown would otherwise have expired.
+  setup=strings.Replace(original,"</script>",`setTimeout(()=>{
+    if(!q('#update').hidden&&q('#run').hidden&&q('.source').open&&q('#warning').textContent)q('.scan').click();
+    else finish('cancel');
+  },8200);</script>`,1)
+  choice,err=choose(ctx,nil,"请重新扫描",Config{},true,false)
+  if err!=nil||choice.Op!="scan"||len(choice.IDs)!=0{t.Fatalf("empty retry %v %v",choice,err)}
+  setup=strings.Replace(original,"</script>",`q('.source input').value='9000000012345678';q('.source button').click();</script>`,1)
+  choice,err=choose(ctx,nil,"未加载",Config{},false,false)
+  if err!=nil||choice.Op!="source"||choice.Source!=id{t.Fatalf("source recovery %v %v",choice,err)}
+  setup=strings.Replace(original,"</script>",`q('#update').click();</script>`,1)
+  choice,err=choose(ctx,nil,"",Config{},true,false)
+  if err!=nil||choice.Op!="update"{t.Fatalf("early update %v %v",choice,err)}
   second:=strings.Repeat("a",32)
   shared:=a;shared.Profile=second;shared.Active=false
   other:=shared;other.ID="9000000012345679"
@@ -84,4 +98,16 @@ func TestMultiProfile(t *testing.T){
  if _,e:=profileDir("../Chrome");e==nil{t.Fatal("untrusted profile path")}
  a,_:=profileDir("");b,_:=profileDir(id)
  if a==b||filepath.Base(a)!="Chrome"{t.Fatal("profile isolation")}
+}
+
+func TestSourceID(t *testing.T){
+ for input,want:=range map[string]string{
+  " 123456789 ": "123456789",
+  "https://localads.chengzijianzhan.cn/lamp/pc/home?advid=9999912345678901234&x=1":"9999912345678901234",
+  "https://ad.oceanengine.com/promotion/promote-manage/project?aadvid=9999912345678901234":"ad:9999912345678901234",
+  "https://localads.chengzijianzhan.cn/lamp/pc/home?advid=12345&advid=12346":"",
+  "https://ad.oceanengine.com.example.org/?aadvid=12345":"",
+  "http://ad.oceanengine.com/?aadvid=12345":"",
+  "https://business.oceanengine.com/ebp/?ebpid=12345":"",
+ }{if got:=sourceID(input);got!=want{t.Fatal(input,got)}}
 }

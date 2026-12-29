@@ -98,11 +98,27 @@ func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
  var warning string
  var rows []Account
  err:=withProfile(ctx,p,false,func(tab context.Context)error{
-  rows,warning=scan(tab,accounts(cfg.Catalog,p.ID,false),true)
+  saved:=accounts(cfg.Catalog,p.ID,false)
+  if c.Op=="source"{
+   id:=sourceID(c.Source)
+   if id==""{return errors.New("请粘贴本地推或巨量广告账户页链接，也可以直接填本地推广告账户 ID")}
+   if strings.HasPrefix(id,"ad:"){
+    a:=lookup(tab,id)
+    if !a.confirmed(){return errors.New("未确认广告账户主体，请先登录并重试")}
+    rows=[]Account{a}
+   }else{rows,warning=scanLocal(tab,id,nil)}
+   for i,a:=range rows{
+    for _,old:=range saved{if old.ID==a.ID&&old.Merchant==a.Merchant{rows[i].Active=old.Active}}
+   }
+  }else{rows,warning=scan(tab,saved,true)}
   return nil
  })
  if err!=nil{return "",err}
- if len(rows)==0{return warning,nil}
+ if len(rows)==0{
+  if warning==""{warning="账户列表未加载，请重试。"}
+  if c.Op=="add"{cfg.Profiles=append(cfg.Profiles,p)}
+  return warning,nil
+ }
  cfg.replaceProfile(p,rows)
  return warning,nil
 }

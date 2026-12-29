@@ -56,6 +56,6 @@ async function discover(mode,id) {
       if(['开户商家账户ID','开户商家账户名称','关联主账户ID','账户类型'].includes(k))keys[k]=text(row.lastElementChild);
     }
     const merchant=keys['开户商家账户ID'],title=keys['开户商家账户名称'];
-    if(header()&&/^[1-9]\d{4,24}$/.test(merchant)&&title&&title!=='-')return {id,merchant,title:title.slice(0,120),kind:keys['账户类型']||'',parent:keys['关联主账户ID']||''};
+    if(header()&&/^[1-9]\d{4,24}$/.test(merchant)&&title&&title!=='-')return {id,name:text(button).split(/ID[:：]/i)[0].trim().slice(0,120)||id,merchant,title:title.slice(0,120),kind:keys['账户类型']||'',parent:keys['关联主账户ID']||''};
   })||null;
 }

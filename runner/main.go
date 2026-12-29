@@ -117,29 +117,27 @@ func run(daily bool)error{
    draft:=cfg
    draft.Catalog=append([]Account(nil),cfg.Catalog...)
    var warning string
-   quick:=len(cfg.Catalog)>0
-   if !quick{
-    warning,err=draft.discover(ctx,Choice{Op:"scan"})
-    if err!=nil{return err}
-    if len(draft.Catalog)==0{return errors.New(warning)}
-   }
+   // Render the controls before discovery, including on the first launch.
+   quick:=true
    var choice Choice
    for {
     choice,err=choose(ctx,draft.Catalog,warning,draft,quick,len(cfg.Catalog)>0)
     if err!=nil{return err}
-    if choice.Op=="scan"||choice.Op=="add"{
+    if choice.Op=="scan"||choice.Op=="add"||choice.Op=="source"{
      if e:=draft.mark(choice.IDs);e!=nil{return e}
      draft.Auto=choice.Auto;draft.Timing=choice.Timing
      quick=false
      warning,err=draft.discover(ctx,choice)
      if err!=nil{warning=err.Error()}
+     if warning!=""{logLine(warning)}
      if ctx.Err()!=nil{return errors.New("已取消扫描")}
      continue
     }
     if choice.Op=="update"||choice.Op=="rollback"{
      var message string
      if choice.Op=="update"{message,err=checkUpdate(download)}else{message,err=rollback()}
-     if err!=nil{return err}
+     if err!=nil{warning=err.Error();logLine(warning);quick=false;continue}
+     if choice.Op=="update"&&strings.HasPrefix(message,"已是最新版"){warning=message;quick=false;continue}
      summary=append(summary,message)
      return nil
     }
