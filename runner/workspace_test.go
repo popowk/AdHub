@@ -14,6 +14,7 @@ func TestUpgradedWorkbench(t *testing.T){
  const id="8123456789012345"
  const base="/ebp/account-manage/"
  const promo="/promotion/promote-manage/project"
+ hold:=make(chan struct{})
  srv:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   w.Header().Set("Content-Type","text/html;charset=utf-8")
   switch r.URL.Path{
@@ -36,7 +37,11 @@ func TestUpgradedWorkbench(t *testing.T){
   case "/ac_info/":
    fmt.Fprint(w,`<section class="ac_info_content_item"><div class="ac_info_content_item_header_label">账户名称</div><div class="ac_info_content_item_content_value">广告一</div></section>
    <section class="ac_info_content_item"><div class="ac_info_content_item_header_label">主体名称</div><div class="ac_info_content_item_content_value">测试企业</div><div>前往认证</div></section>`)
+  case "/slow-logo.png":
+   select{case <-hold:case <-r.Context().Done():}
+   return
   case promo,promo+"/search":
+   fmt.Fprint(w,`<img alt="" src="/slow-logo.png">`)
    tab:="通投";if r.URL.Path!=promo{tab="搜索"}
    fmt.Fprint(w,`<button class="navigator-dropdown-button">广告一 ID：`+id+`</button>
    <div class="overview-type-tabs ovui-tabs__tab--active">`+tab+`</div>
@@ -47,7 +52,7 @@ func TestUpgradedWorkbench(t *testing.T){
    fmt.Fprint(w,`<tr class="ovui-t-summary"><td>总计 1 项</td><td>5.31</td><td>100</td><td>12</td><td>3</td></tr></table></div>
    <div class="ovui-table__body-wrapper"><table class="ovui-table"><tr><td>广告项目<br>ID: 9999999999999999991</td><td>5.31</td><td>100</td><td>12</td><td>3</td></tr></table></div>`)
   }
- }));defer srv.Close()
+ }));defer srv.Close();defer close(hold)
  old:=workspaceScript
  defer func(){workspaceScript=old}()
  workspaceScript=strings.NewReplacer(adOrigin,srv.URL,portalOrigin,srv.URL).Replace(old)
@@ -82,7 +87,9 @@ func TestUpgradedWorkbench(t *testing.T){
   check("/ac_info/?aadvid="+id+"&aadvid=88888","subject",id,&ambiguous)
   if ambiguous.confirmed(){t.Fatal("ambiguous URL")}
   for _,suffix:=range []string{"","/search"}{
-   if e:=nav(ctx,srv.URL+promo+suffix+"?aadvid="+id);e!=nil{return e}
+   if e:=openAdReport(ctx,srv.URL,id,suffix);e!=nil{return e}
+   var loading bool
+   if e:=evaluate(ctx,"document.readyState==='interactive'&&document.images.length===1&&!document.images[0].complete",&loading,2000000000);e!=nil||!loading{t.Fatal("expected report with pending image",e)}
    var result struct{Rows,Live []projectRow;Error string}
    code:="(async()=>{"+script+"\nreturn advertising("+quote(id)+",'2026-12-29','2026-12-28',"+quote(suffix!="")+",true)})()"
    if e:=evaluate(ctx,code,&result,30000000000);e!=nil||result.Error!=""||result.Rows==nil{t.Fatalf("ad report %v %+v",e,result)}

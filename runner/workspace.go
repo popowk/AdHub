@@ -12,6 +12,7 @@ import (
 
  "github.com/chromedp/chromedp"
  "github.com/chromedp/cdproto/target"
+ "github.com/chromedp/cdproto/page"
 )
 
 //go:embed workspace.js
@@ -193,6 +194,33 @@ type projectRow struct{
  Clicks int64 `json:"clicks"`
  Conversions int64 `json:"conversions"`
 }
+// A campaign page can display a complete report while an unrelated image
+// is still loading. Wait for the new main document, not window.onload.
+// The isolated collector then checks the account header, tab, dates and totals.
+func openAdReport(parent context.Context,origin,id,suffix string)error{
+ if !valid.MatchString(id)||(suffix!=""&&suffix!="/search"){return errors.New("广告报表范围无效")}
+ dest:=origin+"/promotion/promote-manage/project"+suffix+"?aadvid="+id
+ label:="通投";if suffix!=""{label="搜索"}
+ ready:="(()=>{const expected=new URL("+quote(dest)+"),actual=new URL(location.href);return actual.origin===expected.origin&&actual.pathname===expected.pathname&&actual.searchParams.getAll('aadvid').length===1&&actual.searchParams.get('aadvid')===expected.searchParams.get('aadvid')&&!!document.body&&document.readyState!=='loading'})()"
+ attempt:=func()bool{
+  ctx,cancel:=context.WithTimeout(parent,25*time.Second);defer cancel()
+  return chromedp.Run(ctx,chromedp.ActionFunc(func(x context.Context)error{
+   _,loader,problem,download,e:=page.Navigate(dest).Do(x)
+   if e!=nil||loader==""||problem!=""||download{return errors.New("项目页导航未完成")}
+   for ctx.Err()==nil{
+    tree,err:=page.GetFrameTree().Do(x)
+    if err==nil&&tree!=nil&&tree.Frame!=nil&&tree.Frame.LoaderID==loader{
+     var ok bool
+     if evaluate(ctx,ready,&ok,2*time.Second)==nil&&ok{return nil}
+    }
+    select{case <-ctx.Done():return ctx.Err();case <-time.After(200*time.Millisecond):}
+   }
+   return ctx.Err()
+  }))==nil
+ }
+ for retry:=0;retry<2&&parent.Err()==nil;retry++{if attempt(){return nil}}
+ return fmt.Errorf("巨量广告%s项目页未就绪，未写入报表，下次重试",label)
+}
 func collectAdvertising(ctx context.Context,a Account,today string,preview bool)(json.RawMessage,error){
  when,e:=time.Parse("2006-01-02",today)
  if e!=nil||!a.isAd()||!a.confirmed(){return nil,errors.New("巨量广告身份不完整")}
@@ -202,8 +230,7 @@ func collectAdvertising(ctx context.Context,a Account,today string,preview bool)
  seen:=map[string]bool{}
  totals:=map[string]int64{"cents":0,"impressions":0,"clicks":0,"conversions":0}
  for _,suffix:=range []string{"","/search"}{
-  url:=adOrigin+"/promotion/promote-manage/project"+suffix+"?aadvid="+id
-  if nav(ctx,url)!=nil{return nil,errors.New("无法打开广告项目")}
+  if err:=openAdReport(ctx,adOrigin,id,suffix);err!=nil{return nil,err}
   args:=[]string{quote(id),quote(today),quote(yesterday),quote(suffix!=""),quote(preview)}
   code:="(async()=>{"+advertisingScript+"\nreturn advertising("+strings.Join(args,",")+")})()"
   var part struct{Rows,Live []projectRow;Error string}
