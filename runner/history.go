@@ -49,19 +49,54 @@ type pendingHistory struct{ message string }
 
 func (p *pendingHistory) Error() string { return p.message }
 
+// Only a fixed reason code may leave the device. Browser text, account
+// labels, URLs and raw exceptions are never included in a diagnostic.
+func reportCode(err error) string {
+	if err == nil {
+		return ""
+	}
+	for _, rule := range []struct{ match, code string }{
+		{"登录", "identity"}, {"权限", "identity"}, {"账户", "identity"},
+		{"通投项目页", "general"}, {"搜索项目页", "search"},
+		{"重复的日期和对象 ID", "pages"}, {"日期", "calendar"}, {"日历", "calendar"},
+		{"翻页", "pages"}, {"分页", "pages"},
+		{"明细数量", "totals"}, {"明细与合计", "totals"},
+		{"转化口径", "columns"}, {"指标", "columns"}, {"缺少广告列", "columns"},
+		{"报表缺少", "columns"}, {"超时", "timeout"}, {"中断", "timeout"},
+		{"未完整加载", "loading"}, {"未就绪", "loading"},
+	} {
+		if strings.Contains(err.Error(), rule.match) {
+			return rule.code
+		}
+	}
+	return ""
+}
+
+func retrySettled(err error) bool {
+	switch reportCode(err) {
+	case "pages", "totals", "loading", "timeout":
+		return true
+	}
+	return false
+}
+
+func reportProblem(account, kind string, err error) []byte {
+	return []byte(quote(map[string]string{"account": account, "failure": kind, "reason": reportCode(err)}))
+}
+
 // Only a positive acknowledgement from a history-aware workbench can start
 // a backfill. Never send older ranges to legacy servers that assume yesterday.
 func syncLocal(ctx context.Context, a Account, today string, preview bool, send deliverReport, read readReport) (status string, failure error) {
-	fail := func(kind string) { _, _ = send([]byte(quote(map[string]string{"account": a.ID, "failure": kind}))) }
+	fail := func(kind string, err error) { _, _ = send(reportProblem(a.ID, kind, err)) }
 	data, err := read(ctx, a, today, preview, nil)
 	note := ""
-	if preview && err != nil && (strings.Contains(err.Error(), "汇总有变化") || strings.Contains(err.Error(), "翻页时变化")) {
+	if preview && err != nil && ctx.Err() == nil && retrySettled(err) {
 		// Today's counters can move while paging. Never lose yesterday to a preview.
-		note = " · 今日预览有波动，已仅整理已结束日期"
+		note = " · 今日预览未通过核对，仅整理已结束日期"
 		data, err = read(ctx, a, today, false, nil)
 	}
 	if err != nil {
-		fail("report")
+		fail("report", err)
 		return "", err
 	}
 	receipt, err := send(data)
@@ -88,7 +123,7 @@ func syncLocal(ctx context.Context, a Account, today string, preview bool, send 
 		r := h.Next
 		data, err = read(ctx, a, today, false, r)
 		if err != nil {
-			fail("history")
+			fail("history", err)
 			return "", fmt.Errorf("%s · 补采 %s 至 %s 中断，下次继续 · %w", recent, r.Start, r.End, err)
 		}
 		part, e := send(data)

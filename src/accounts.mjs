@@ -35,6 +35,10 @@ export function accountStore(db,{write,catalog,jobs}){
       return all.get(key(r));
     }
     for(const r of db.prepare('SELECT platform,account FROM ad_accounts').all())group(r);
+    // A paired advertiser can legitimately have no spend or imported rows.
+    for(const {account} of db.prepare('SELECT account FROM desktop_links').all()){
+      group(account.startsWith('ad:')?{platform:'ad',account:account.slice(3)}:{platform:'local',account});
+    }
     for(const r of catalog('live'))group(r).data.push(r);
     for(const r of jobs.list())group(r).tasks.push(r);
     for(const r of db.prepare('SELECT * FROM ad_sync_status ORDER BY finished DESC').all())group(r).latest.push(r);

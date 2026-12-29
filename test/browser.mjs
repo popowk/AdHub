@@ -123,7 +123,30 @@ try{
   await subjects.waitForSelector('#subject',{state:'attached'});
   assert.equal(await subjects.locator('#subject option').count(),4);
   assert.equal(await subjects.locator('#subject option[value="10001"]').innerText(),'同名主体 · 本地推 · 10001 · 2 个账户');
+  // Partial reporting coverage must not hide the paired accounts. One
+  // login may span several merchants, with separate advertiser aliases.
+  await subjects.click('[data-act=manage-ocean-login]',{timeout:9000});
+  await subjects.fill('#login-note','运营 <样例>');
+  await subjects.check('#login-all');
+  assert.equal(await subjects.locator('[name=login-member]:checked').count(),3);
+  assert(await subjects.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await subjects.click('[data-act=manage-ocean-save-login]');
+  await subjects.locator('.login-cards').filter({hasText:'运营 <样例>'}).waitFor({timeout:9000});
+  await subjects.goto(origin+'/#accounts');
+  await subjects.locator('.ac-row').filter({hasText:'广告户 0'}).waitFor({timeout:9000});
+  await subjects.fill('#ac-search','运营 <样例>');
+  assert.equal(await subjects.locator('.ac-row:visible').count(),3);
+  assert.equal(await subjects.locator('.ac-row:visible').filter({hasText:'暂无报表'}).count(),3);
+  await subjects.click('[data-act=manage-ocean-login]');
+  await subjects.fill('#login-note','新备注');
+  await subjects.click('[data-act=manage-ocean-save-login]');
+  await subjects.locator('.login-cards').filter({hasText:'新备注'}).waitFor({timeout:9000});
+  await subjects.reload();
+  await subjects.locator('.login-cards').filter({hasText:'新备注'}).waitFor({timeout:9000});
   await subjects.selectOption('#subject','10001',{force:true});
+  await subjects.getByText('跨主体登录，请切到全部主体编辑').waitFor({timeout:9000});
+  assert.equal(await subjects.locator('.ac-row').count(),2);
+  await subjects.goto(origin+'/#data');
   await subjects.getByText('还没有正式数据',{exact:true}).waitFor({timeout:9000});
   assert.equal(await subjects.locator('[data-act=open-data]').count(),0);
   await subjects.reload();
@@ -141,6 +164,12 @@ try{
   await subjects.click('#entity-query');
   await subjects.locator('#entity-result').filter({hasText:'有数据 0 / 1 户'}).waitFor({timeout:9000});
   assert(await subjects.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await subjects.locator('dialog [data-act=close]').first().click();
+  await subjects.click('[data-act=manage-ocean-login]');
+  await subjects.click('[data-act=manage-ocean-clear-login]');
+  await subjects.click('[data-act=manage-ocean-remove-login]');
+  await subjects.locator('.login-cards').filter({hasText:'3 个广告账户待关联'}).waitFor({timeout:9000});
+  console.log('Passed: login notes, empty advertisers, mobile editor, multi-subject membership and reload');
   await subjects.close();
   for(const id of ids)for(const table of ['desktop_merchants','desktop_links'])db.prepare('DELETE FROM '+table+' WHERE account=?').run(id);
   db.close();
@@ -397,6 +426,12 @@ try{
     return JSON.parse(line).result._meta['io.modelcontextprotocol/serverInfo'].version;
   }
   assert.equal(await liveVersion(),info.version);
+  // The upstream check finished, but the proxy returned an empty response.
+  await page.route('**/api/updates',async route=>{
+    const upstream=await route.fetch();
+    assert.equal(upstream.status(),200);
+    await route.fulfill({status:504,body:''});
+  },{times:1});
   await click('[data-act=manage-check]');
   await click('[data-act=manage-install]');
   await click('[data-act=manage-do-install]');

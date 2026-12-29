@@ -14,7 +14,7 @@ import (
 )
 
 // The empty ID keeps the pre-0.6.5 Chrome directory. Labels are never paths.
-type Profile struct{ID,Name,Remark string}
+type Profile struct{ID,Name,Remark string; ShareID string `json:",omitempty"`}
 var profileID=regexp.MustCompile("^[0-9a-f]{32}$")
 func profileDir(id string)(string,error){
  if id==""{return filepath.Join(dir,"Chrome"),nil}
@@ -177,6 +177,9 @@ func collectProfiles(cfg Config)error{
  if receipt.Total==0{return nil}
  receipt.save()
  logLine(fmt.Sprintf("后台整理开始 · %d 户",receipt.Total))
+ if cfg.ShareLogins{
+  if n:=cfg.shareLoginNotes(sendLogin);n>0{logLine(fmt.Sprintf("%d 户登录账号备注未同步，请核对工作台版本及配对",n))}
+ }
  for _,p:=range cfg.Profiles{
   rows:=accounts(cfg.Catalog,p.ID,true)
   if len(rows)==0{continue}

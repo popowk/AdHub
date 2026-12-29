@@ -96,7 +96,7 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',auth.cookie(''));
         res.writeHead(303,{Location:'/?oauth='+outcome+'#data'});return res.end();
       }
-      const desktop=post&&path==='/api/desktop/daily';
+      const desktop=post&&['/api/desktop/daily','/api/desktop/login-profile'].includes(path);
       if(desktop){
         if(!credentials.enabled||!store.desktop.owner(req.headers.authorization))return send(401,{error:'请重新配对桌面助手'});
       }else if(mcp){
@@ -182,6 +182,7 @@ export function createWeb(shared,updates){
       if(body.space!==undefined)spaceOf(body.space);
       if(body.query?.space!==undefined)spaceOf(body.query.space);
       if(desktop){
+        if(path==='/api/desktop/login-profile')return ok(store.desktop.syncLogin(req.headers.authorization,body));
         try{
           check(!jobs.busy(),'工作台正在同步，请稍后重试');
           return ok(store.desktop.receive(req.headers.authorization,body));
@@ -226,6 +227,7 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',cookie(s,43200));return ok({ok:true});
       }
       if(path==='/api/logout'){sessions.delete(keyOf(req));res.setHeader('Set-Cookie',cookie('',0));return ok({ok:true})}
+      if(path==='/api/desktop/login-note')return ok(store.desktop.saveLogin(body));
       if(path==='/api/desktop/statistics')return ok(store.desktop.statistics(body));
       if(path==='/api/desktop/link'){
         check(credentials.enabled&&site&&allowed.includes(site)&&auth.status().secure,'请从已登录的 HTTPS 工作台配对');

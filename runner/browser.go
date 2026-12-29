@@ -42,7 +42,7 @@ type Account struct{
  Parent string `json:"parent"`
  Active bool `json:"active"`
 }
-type Choice struct{Timing; Op,Profile,Name,Source string; IDs []string; Notes []noteEdit; Auto bool; Repair bool}
+type Choice struct{Timing; Op,Profile,Name,Source string; IDs []string; Notes []noteEdit; Auto bool; Repair,ShareLogins bool}
 
 func chromePath() string{
  home,_:=os.UserHomeDir()
@@ -179,7 +179,7 @@ var updateFetch fetchRelease=download
 func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,saved bool)(Choice,error){
  var choice Choice
  if items==nil{items=[]Account{}}
- data:=map[string]any{"last":lastReport(),"notice":cfg.notice,"noteDirty":cfg.noteDirty,"repairDraft":cfg.repairDraft,"profiles":cfg.Profiles,"identities":loginHints(),"items":items,"warning":warning,"auto":cfg.Auto,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
+ data:=map[string]any{"last":lastReport(),"notice":cfg.notice,"noteDirty":cfg.noteDirty,"repairDraft":cfg.repairDraft,"profiles":cfg.Profiles,"identities":loginHints(),"items":items,"warning":warning,"auto":cfg.Auto,"shareLogins":cfg.ShareLogins,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
  html:=strings.Replace(setup,"__CONFIG__",quote(data),1)
  if nav(ctx,"data:text/html;charset=utf-8;base64,"+base64.StdEncoding.EncodeToString([]byte(html)))!=nil{return choice,errors.New("账户选择页无法打开")}
  // A slow update server must not block login, scanning or the scheduled collector.

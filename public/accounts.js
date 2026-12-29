@@ -1,4 +1,5 @@
 import {$,e,btn,badge,channels,platform,levels,shift,dateTime,empty,icon} from './view.js';
+import {loginCards} from './connect.js';
 const axes={hour:'小时',province:'省份',city:'城市'};
 const choices={local:channels.local,ad:channels.ad};
 const status={success:['good','同步成功'],partial:['medium','部分更新'],error:['high','同步失败'],
@@ -13,6 +14,8 @@ const ref=i=>'data-id="'+e(i)+'"';
 const signature=r=>r.platform+'/'+r.account;
 export function accountCenter({data,info,state,api,dialog,modal,heading,field,selectField,dateFields,selectedDates,refresh,toast}){
   const list=data?.items||[],runs=data?.runs||[],issues=data?.issues||[];
+  const desktop=new Map((info.desktopLinks||[]).map(t=>[t.account,t]));
+  const paired=r=>desktop.get(r.platform==='ad'?'ad:'+r.account:r.account);
   const profiles=new Map(list.map(r=>[signature(r),r]));
   const openIssues=new Map();
   for(const item of issues){
@@ -20,7 +23,10 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
     openIssues.set(key,(openIssues.get(key)||0)+1);
   }
   const input=(key,title,val,max)=>field(title,`<input id="ac-${key}" maxlength="${max}" value="${e(val)}">`);
-  const identity=r=>`<div class="flex wrap">${platform(r.platform)}<strong>${e(r.alias||r.account)}</strong>${r.alias?`<small>${e(r.account)}</small>`:''}</div>`;
+  const identity=r=>{
+    const name=paired(r)?.accountName,display=r.alias||name||r.account;
+    return `<div class="flex wrap">${platform(r.platform)}<strong>${e(display)}</strong>${display!==r.account?`<small>${e([name&&name!==display?name:'',r.account].filter(Boolean).join(' · '))}</small>`:''}</div>`;
+  };
   const who=r=>identity(profiles.get(signature(r))||r);
   const runById=id=>runs.find(r=>String(r.id)===String(id));
   const logAttrs=(scope,tab,offset)=>`data-scope="${e(scope)}" data-tab="${e(tab)}" data-offset="${e(offset)}"`;
@@ -88,17 +94,19 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
     if(back)back.disabled=false;
   }
   function card(r,i){
-    const labels=r.dimensions.map(k=>axes[k]);
+    const labels=r.dimensions.map(k=>axes[k]),t=paired(r);
     const tasks=r.tasks.filter(t=>t.enabled);
     const available=/^\d{1,25}$/.test(r.account);
-    return `<article class="ac-row" data-match="${e([channels[r.platform],r.team,r.alias,r.account].join(' ').toLowerCase())}">
+    return `<article class="ac-row" data-match="${e([channels[r.platform],r.team,r.alias,r.account,t?.accountName,t?.merchantName,t?.loginRemark].join(' ').toLowerCase())}">
       ${available?`<input type="checkbox" aria-label="选择 ${e(r.account)}" name="ac-row" value="${i}">`:'<span></span>'}
       <div class="ac-meta">${identity(r)}
-        <p class="note">${e(r.team||'未分组')} · ${available?(info.apiEnabled[r.platform]?'已配置授权':'待授权'):'文件导入'} · ${['日报',...labels].join(' / ')}</p>
+        ${t?`<p class="note">登录账号 · ${e(t.loginRemark||'待关联')}<br>主体 · ${e(t.merchantName||'未标注主体')}</p>`:''}
+        <p class="note">${e(r.team||'未分组')} · ${t?(t.expires>Date.now()?'助手已配对':'助手授权已过期')+' · ':''}${available?(info.apiEnabled[r.platform]?'接口已授权':'接口待授权'):'文件导入'} · ${['日报',...labels].join(' / ')}</p>
         <div class="flex wrap">${r.data.map(s=>btn('ac-open',levels[s.level]+' 至 '+e(s.end),'ArrowUpRight','link',ref(i)+' data-value="'+s.level+'"')).join('')||'<small>暂无报表</small>'}</div>
       </div><div class="ac-history">
+        ${t?.last?`<p class="note">助手 · ${dateTime(t.last)} · ${e(t.status)}</p>`:''}
         ${r.latest.map(t=>`<div>${statusChip(t.status)} <small>${levels[t.level]}${t.finished?' · '+dateTime(t.finished):''}</small>
-          <p class="note">${e(t.start)} 至 ${e(t.end)} · ${e(t.message)}</p></div>`).join('')||'<small>暂无同步记录</small>'}
+          <p class="note">${e(t.start)} 至 ${e(t.end)} · ${e(t.message)}</p></div>`).join('')||(t?.last?'':'<small>暂无同步记录</small>')}
         ${openIssues.has(signature(r))?btn('ac-issues',openIssues.get(signature(r))+' 项待补齐','ChevronRight','link',logAttrs(signature(r),'issues',0)):''}
         ${r.tasks.length?`<a class="link" href="#jobs">已启用 ${tasks.length} / ${r.tasks.length} 项自动复盘</a>`:''}
       </div><div class="tools">${btn('ac-edit','编辑',null,'btn',ref(i))}${available?btn('ac-sync','同步','RefreshCw','btn',ref(i)):''}</div>
@@ -106,10 +114,10 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
   }
   function page(){
     const count=openIssues.size;
-    return heading('按平台和广告账户分别存放报表。账户别名与分组仅在工作台显示。',
+    return heading('登录账号可管理多个主体和广告账户。登录账号备注与广告账户别名分开设置。',
       `<div class="tools">${btn('ac-history','同步记录','History')}${btn('ac-discover','读取授权账户','CloudDownload')}${btn('ac-add','添加账户','Plus','btn primary')}</div>`)+
-      `<div class="stack"><div class="between wrap"><div class="flex wrap">
-        <label class="search">${icon('Search')}<input type="search" placeholder="名称、分组或账户 ID" aria-label="筛选账户" id="ac-search"></label>
+      `<div class="stack">${loginCards(info)}<div class="between wrap"><div class="flex wrap">
+        <h2>广告账户</h2><label class="search">${icon('Search')}<input type="search" placeholder="登录备注、主体、名称或 ID" aria-label="筛选账户" id="ac-search"></label>
         <span class="note" id="ac-count">共 ${list.length} 个账户</span>${count?badge('medium',count+' 个需核对'):''}</div>
         <div class="tools">${btn('ac-bulk','批量同步','RefreshCw')}${btn('ac-jobs','设置自动复盘','Clock3')}</div></div>
         <section class="panel">${list.length?`<div class="list-h between wrap"><label class="ac-option"><input id="ac-all" type="checkbox">选择筛选结果中的数字账户</label><a href="#data" class="link">管理授权</a></div>${list.map(card).join('')}`:
@@ -121,7 +129,7 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
   }
   function edit(r){
     dialog(r?'编辑账户':'添加账户',`${r?identity(r):`<div class="formrow">${selectField('投放平台','ac-platform',choices,'local')}${input('account','广告账户 ID','',25)}</div>`}
-      <div class="formrow">${input('alias','账户别名（可选）',r?.alias,80)}${input('team','分组（可选）',r?.team,40)}</div>
+      <div class="formrow">${input('alias','广告账户别名（可选）',r?.alias,80)}${input('team','分组（可选）',r?.team,40)}</div>
       <h3>同步日报时一并获取</h3><div class="flex wrap">${Object.entries(axes).map(([k,n])=>box('ac-axis',k,n,r?.dimensions.includes(k))).join('')}</div>
       <p class="note">本地推素材仅同步小时，计划地域单次最多 60 个计划日。巨量营销先检查可用字段。明细与日报不符或可能覆盖回访时会保留原明细。</p>
       <div class="d-actions">${btn('close','取消')}${btn('ac-save','保存账户',null,'btn primary',ref(r?list.indexOf(r):''))}</div>`);

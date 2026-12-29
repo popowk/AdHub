@@ -20,7 +20,7 @@ import (
 )
 
 const service="AdHub Runner · ad.tmd.pet"
-type Config struct{Timing; Items,Catalog []Account; Profiles []Profile; Auto bool; Path string
+type Config struct{Timing; Items,Catalog []Account; Profiles []Profile; Auto,ShareLogins bool; Path string
  // Transient controller state is never persisted in accounts.json.
  noteDirty,repairDraft bool
  notice string
@@ -88,8 +88,12 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
  today:=time.Now().UTC().Add(8*time.Hour).Format("2006-01-02")
  if !a.isAd(){return syncLocal(ctx,a,today,preview,func(data []byte)(dailyResult,error){return post(key,data)},collectLocal)}
  data,err:=collectAdvertising(ctx,a,today,preview)
+ if preview&&err!=nil&&ctx.Err()==nil&&retrySettled(err){
+  // Re-read both placements for yesterday. Never submit partial ad data.
+  data,err=collectAdvertising(ctx,a,today,false)
+ }
  if err!=nil{
-  _,_=post(key,[]byte(quote(map[string]string{"account":a.ID,"failure":"report"})))
+  _,_=post(key,reportProblem(a.ID,"report",err))
   return "",err
  }
  result,err:=post(key,data)
@@ -140,6 +144,7 @@ func run(daily bool)error{
     choice,err=choose(ctx,draft.Catalog,warning,draft,quick,len(cfg.Catalog)>0)
     if err!=nil{return err}
     draft.notice=""
+    if choice.Op!="update"&&choice.Op!="rollback"&&choice.Op!="cancel"{draft.ShareLogins=choice.ShareLogins}
     if e:=draft.editNotes(choice.Notes);e!=nil{warning=e.Error();quick=false;continue}
     if choice.Op=="scan"||choice.Op=="add"||choice.Op=="source"||choice.Op=="login"||choice.Op=="identify"{
      if e:=draft.mark(choice.IDs);e!=nil{return e}
@@ -182,7 +187,11 @@ func run(daily bool)error{
    for _,a:=range accounts(draft.Catalog,"",true){if !a.isAd(){draft.Items=append(draft.Items,a)}}
    draft.Auto=choice.Auto&&count>0
    draft.Timing=choice.Timing
+   if e:=draft.prepareSharing();e!=nil{return e}
    if e:=applyConfig(cfg,draft);e!=nil{return e}
+   if choice.Op=="save"&&draft.ShareLogins{
+    if n:=draft.shareLoginNotes(sendLogin);n>0{summary=append(summary,fmt.Sprintf("%d 户备注未同步，请检查工作台版本和配对，报表任务已保留",n))}
+   }
    if choice.Op=="save"||count==0{
     label:="仅手动"
     if draft.Auto{label=draft.label()}
