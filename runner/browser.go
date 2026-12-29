@@ -61,11 +61,14 @@ func chromePath() string{
 
 // Never attach to an existing browser. Only the dedicated profile is opened and closed.
 func browser(profile string,hidden bool,work func(context.Context)error)error{
+ return launchBrowser(context.Background(),profile,hidden,work)
+}
+func launchBrowser(parent context.Context,profile string,hidden bool,work func(context.Context)error)error{
  path:=chromePath()
  if path==""{return errors.New("未找到 Google Chrome，请先安装到默认位置")}
  opts:=[]chromedp.ExecAllocatorOption{chromedp.ExecPath(path),chromedp.UserDataDir(profile),chromedp.NoFirstRun,chromedp.NoDefaultBrowserCheck,chromedp.WindowSize(1500,940),chromedp.Flag("disable-background-mode",true),chromedp.Flag("disable-session-crashed-bubble",true),chromedp.Flag("remote-debugging-address","127.0.0.1")}
  if hidden{opts=append(opts,chromedp.Flag("headless","new"))}
- alloc,release:=chromedp.NewExecAllocator(context.Background(),opts...);defer release()
+ alloc,release:=chromedp.NewExecAllocator(parent,opts...);defer release()
  ctx,cancel:=chromedp.NewContext(alloc,chromedp.WithErrorf(func(string,...any){}));defer cancel()
  if err:=chromedp.Run(ctx);err!=nil{return errors.New("无法启动助手专用 Chrome，请检查安装和目录权限")}
  defer func(){
@@ -116,8 +119,7 @@ func detail(ctx context.Context,id string)(a Account){
  if inspect(ctx,"merchant",id,&a)!=nil||a.ID!=id||!valid.MatchString(a.Merchant)||a.Title==""{return Account{}}
  return
 }
-func scan(ctx context.Context,saved []Account,interactive bool)([]Account,string){
- first:=seed(ctx,interactive)
+func scan(ctx context.Context,saved []Account,first string)([]Account,string){
  if first=="workbench"{return workbench(ctx,saved)}
  return scanLocal(ctx,first,saved)
 }
@@ -176,7 +178,7 @@ var updateFetch fetchRelease=download
 func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,saved bool)(Choice,error){
  var choice Choice
  if items==nil{items=[]Account{}}
- data:=map[string]any{"profiles":cfg.Profiles,"items":items,"warning":warning,"auto":cfg.Auto,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
+ data:=map[string]any{"last":lastReport(),"profiles":cfg.Profiles,"items":items,"warning":warning,"auto":cfg.Auto,"timing":cfg.Timing,"version":version,"rollback":canRollback(),"quick":quick,"saved":saved}
  html:=strings.Replace(setup,"__CONFIG__",quote(data),1)
  if nav(ctx,"data:text/html;charset=utf-8;base64,"+base64.StdEncoding.EncodeToString([]byte(html)))!=nil{return choice,errors.New("账户选择页无法打开")}
  // A slow update server must not block login, scanning or the scheduled collector.
@@ -188,7 +190,16 @@ func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,
    if e==nil&&newer(rel.Tag[1:],installed){ch<-rel.Tag[1:]}
   }(notice,updateFetch,version)
  }
+ last:=lastReport()
+ refresh:=time.Now().Add(2*time.Second)
  for ctx.Err()==nil{
+  if time.Now().After(refresh){
+   refresh=time.Now().Add(2*time.Second)
+   if msg:=lastReport();msg!=last{
+    _=chromedp.Run(ctx,chromedp.Evaluate("window.reportStatus?.("+quote(msg)+")",nil))
+    last=msg
+   }
+  }
   select{
   case v:=<-notice:
    _=chromedp.Run(ctx,chromedp.Evaluate("window.offerUpdate?.("+quote(v)+")",nil))

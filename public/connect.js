@@ -4,7 +4,7 @@ const raw=id=>id?.startsWith('ad:')?id.slice(3):id;
 const product=id=>id?.startsWith('ad:')?'巨量广告':'本地推';
 const subject=id=>id?.startsWith('ad:')?'巨量广告':id?'本地推 · '+id:'未标注主体';
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
-const download='https://github.com/popowk/AdHub/releases/download/v0.6.7/AdHub-Runner-0.6.7-';
+const download='https://github.com/popowk/AdHub/releases/download/v0.6.8/AdHub-Runner-0.6.8-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
 
 export function connections({info,dialog,modal,api,refresh,copy,toast}){
@@ -35,7 +35,7 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       </section>
       <section class="panel pad stack">
         <div class="between wrap"><h2 class="flex">${icon('Monitor')}桌面助手</h2>${badge('','Mac · Windows')}</div>
-        ${location.origin==='https://ad.tmd.pet'?`<p class="note">直接调用本机 Chrome，自动识别巨量广告和本地推，按登录账号、主体选择广告账户，整理后自动关闭专用窗口。首次运行请登录并确认配对。可设每小时整理，勾选「今日预览」后在这里查看当日汇总。</p>
+        ${location.origin==='https://ad.tmd.pet'?`<p class="note">用本机 Chrome 在后台读取巨量广告和本地推。登录配对后，按主体勾选账户，点击「后台整理」即可关闭助手窗口。可设每小时整理，勾选「今日预览」后在这里查看当日汇总。</p>
         <div class="tools wrap">${link(download+'darwin-arm64.zip','Mac 轻量版','btn')}${link(download+'win32-x64.exe','Windows EXE','btn')}</div>`:'<p class="note">助手仅连接 ad.tmd.pet。自建工作台可选择官方接口或文件导入。</p>'}
         <div class="tools wrap">${link('https://business.oceanengine.com/login?appKey=10168','打开本地推','btn')}${btn('manage-ocean-desktop','下载助手','Download')}</div>
       </section>
@@ -58,7 +58,7 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
         <p>登录巨量后可按主体全选或逐个勾选广告账户。点击「添加登录账号」可在独立窗口继续登录，最后统一保存。新配对会替换该账户原来的助手授权。</p>
       </section>
       <section class="setting-line"><h3>3. 定时整理与统计</h3>
-        <p>按北京时间设置频率，电脑需开机并登录。工作台「数据来源 → 按主体统计」可查看项目或视频汇总。如需当日暂估，请在助手勾选「今日预览」。</p>
+        <p>按北京时间设置频率，电脑需开机并登录。扫描时可最小化控制页。定时整理不会弹出登录窗口，登录过期时请在助手点「重新登录」。工作台「数据来源 → 按主体统计」可查看项目或视频汇总。如需当日暂估，请在助手勾选「今日预览」。</p>
       </section>
       <div class="d-actions">${btn('close','完成')}</div></div>`,'wide');
   }
