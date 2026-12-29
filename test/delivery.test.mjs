@@ -27,7 +27,8 @@ test('full ID plan/video edges, settings and hourly rows use the object scope wi
   const {snapshot}=s.delivery.preview(input);
   assert.equal(s.delivery.apply({...input,snapshot}).counts.pairs,3);
   const after=s.review(q);
-  assert.notEqual(after.snapshot,before.snapshot);
+  assert.equal(after.snapshot,before.snapshot);
+  assert.notEqual(after.deliverySnapshot,before.deliverySnapshot);
   assert.equal(after.totals.cost,before.totals.cost);
   const {delivery:d}=after;
   assert.deepEqual(d.settings.fields,settings[0].fields);
@@ -77,4 +78,17 @@ test('automatic detail retries are idempotent, replace whole days and retain pri
   const d=s.review(q).delivery;
   assert.equal(d.hours.length,1);assert.equal(d.hours[0].bucket,'11');
   assert.equal(d.settings.source,'runner');
+});
+
+test('a change to delivery evidence invalidates only suggestions that rely on it',t=>{
+  const s=setup(t);
+  s.delivery.apply(data,account);
+  const {query,snapshot,deliverySnapshot}=s.review(q);
+  const input={query,snapshot,deliverySnapshot,source:'review',suggestions:[{priority:'medium',title:'调整排期',evidence:'当天小时明细',action:'先复核',verify:'按小时复核'}]};
+  const [{id}]=s.submit(input);
+  assert.equal(s.idea('live',id).stale,false);
+  s.delivery.apply({...data,hours:[{...row,bucket:'12'}]},account);
+  assert.throws(()=>s.submit(input),/重新读取/);
+  assert.equal(s.review(q).snapshot,snapshot);
+  assert.ok(s.idea('live',id).staleReasons.some(x=>x.includes('关联消耗')));
 });

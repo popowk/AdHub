@@ -76,7 +76,7 @@ export const tools=[
   tool('get_sales_review','按原始获客日、计划或视频查看当前累计报价和成交。只比较 comparable 的同口径对象。回传建议沿用有效日期的 query 与 snapshot。',obj({
     ...queryProps,...paging,minAgeDays:{type:'integer',minimum:0,maximum:90,description:'距北京时间今天至少多少个自然日，默认 0'}
   })),
-  tool('get_review','查询同口径总览、前一等长周期、按消耗降序的对象及趋势。默认最近有数据的 7 日。指定平台、账户和 objectId 时，delivery 含最新设置、北京时间分时、对应计划或素材的分摊明细。仅使用已关联记录，核对覆盖天数和 gap，不与日报相加。',obj({
+  tool('get_review','查询同口径总览、前一等长周期、按消耗降序的对象及趋势。默认最近有数据的 7 日。指定平台、账户和 objectId 时，delivery 含最新设置、北京时间分时、对应计划或素材的分摊明细。仅使用已关联记录，核对覆盖天数和 gap，不与日报相加。使用明细时一并回传 deliverySnapshot。',obj({
     ...queryProps,...paging,includeDaily:{type:'boolean',description:'默认提供不超过 31 日的趋势。超过时可显式打开'}
   })),
   tool('list_suggestions','查询历史建议及人工处理状态。stale 为真时按 staleReasons 重新核对，不能直接沿用。已执行建议附基准指标 baseline 和执行后观察期 observationQuery，可直接传给 get_review。',obj({space,status:choice(statuses,'处理状态'),...paging})),
@@ -84,6 +84,7 @@ export const tools=[
     creativeId:{type:'integer',minimum:1,description:'关联同一视频多账户对照时提供档案编号'},
     creativeSnapshot:str('get_creative_review 返回的 creativeSnapshot，与 creativeId 同传',64),
     cpaSnapshot:str('关联账户成本拆解时附 get_cpa_breakdown 的 cpaSnapshot',64),
+    deliverySnapshot:str('使用对象的设置、分时或关联明细时附 get_review 原样返回的 deliverySnapshot',64),
     analysisDimension:dimension,analysisFocus:focus,analysisSnapshot:str('get_analysis 返回的 analysisSnapshot，与 analysisDimension 一起提供',64),
     reportPeriod:choice(['day','week'],'关联报告时填写 get_report 返回的 period'),
     allocation:obj(allocationFields,['goal','budgetCents','limitPct']),allocationSnapshot:str('使用试算依据时，与 get_allocation 的 allocation 一起原样传入',64),

@@ -95,6 +95,7 @@ export function deliveryStore(db,write){
       state.push([type,key,base,old,after]);
       // An automatic report never displaces a manually imported series.
       if(auto&&((hour&&(mismatch||Math.abs(delta)>Math.ceil(rows.length/2)))||
+        (!hour&&delta>Math.ceil(rows.length/2))||
         (old.length&&(hour?old.some(r=>r.leads!==null)||marker.get(...key)?.stamp!==digest(before):old.some(r=>r.source!=='runner'))))){
         counts.kept++;continue;
       }
