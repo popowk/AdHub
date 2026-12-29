@@ -68,7 +68,7 @@ func TestRunner(t *testing.T){
   if e:=nav(ctx,srv.URL+"/lamp/pc/cdp_promotion/promote-manage/project?isOC=1&advid="+id);e!=nil{return e}
   var conf []configuration
   settings:="(async()=>{"+strings.ReplaceAll(settingScript,"https://localads.chengzijianzhan.cn",srv.URL)+"\nreturn readSettings("+quote(id)+",['9000000000000000002'],true)})()"
-  if e:=evaluate(ctx,settings,&conf,20000000000);e!=nil||len(conf)!=1||conf[0].Fields["地域"]!="测试城市"{t.Fatal("settings",conf,e)}
+  if e:=evaluate(ctx,settings,&conf,20000000000);e!=nil||len(conf)!=1||conf[0].Fields["地域"]!="测试城市"||conf[0].Fields["预算类型"]!="按日预算"||conf[0].Fields["出价"]!="2.50元/线索"{t.Fatal("settings",conf,e)}
   a.Active=true
   choice,err:=choose(ctx,[]Account{a},"",Config{},true,true)
   if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatalf("account selection %v %v",choice,err)}

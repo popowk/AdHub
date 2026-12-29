@@ -57,7 +57,19 @@ async function readSettings(account,ids,modern){
         for(const n of all('.oc-promotion-detail-card-body-item',drawer)){
           add(text(n.querySelector('.oc-promotion-detail-card-body-item-label')),text(n.querySelector('.oc-promotion-detail-card-body-item-right')));
         }
-        if(fields.项目预算&&fields.出价)delete fields['预算与出价'];
+        // The drawer may contain bare amounts while the row carries the
+        // budget period and the bidding unit. Keep those qualifiers.
+        const summary=fields['预算与出价']||'';
+        const budget=summary.match(/(?:^|\n)((?:按日|每日|总|日|项目总)预算)\s*([0-9.,，]+\s*元)/);
+        const bid=summary.match(/(?:^|\n)出价\s*([0-9.,，]+\s*元[^\n]*)/);
+        const amount=v=>Number(v?.replace(/[,，]/g,'').match(/\d+(?:\.\d+)?/)?.[0]);
+        if(budget&&bid&&(!fields.项目预算||amount(fields.项目预算)===amount(budget[2]))&&
+          (!fields.出价||amount(fields.出价)===amount(bid[1]))){
+          fields.预算类型=budget[1];
+          fields.项目预算=budget[2];
+          fields.出价=bid[1];
+          delete fields['预算与出价'];
+        }
         const close=all('.oc-drawer-close');
         if(close.length===1&&verified())close[0].click();
         if(Object.keys(fields).length)settings.push({planId,fields});

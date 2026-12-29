@@ -8,7 +8,7 @@ function settings(view){
   if(!s)return missing('还没有投放设置快照',view.query.platform==='local'?'新版助手后台整理时会读取近期计划的可见设置，也可以在下方补录。':'助手会读取广告项目列表中的可见设置，也可以在下方补录。');
   const fields=new Map(Object.entries(s.fields));
   const groups=[
-    ['预算与出价','项目状态','状态','投放状态','项目预算','预算','预算类型','出价','项目出价','竞价策略','出价方式','付费方式','预算与出价','续投'],
+    ['预算与出价','项目状态','状态','投放状态','预算类型','项目预算','预算','出价','项目出价','竞价策略','出价方式','付费方式','预算与出价','续投'],
     ['投放目标','投放目的','优化目标','深度优化目标','营销场景','项目类型','投放类型','投放模式','投放内容','投放门店','跳转页面','智能生成营销页'],
     ['人群定向','地域','年龄','性别','定向方式','智能定向拓展','过滤已转化用户','过滤时间','过滤高活跃用户','过滤高关注数用户'],
     ['投放排期','投放日期','投放时间','投放时段']
@@ -29,7 +29,7 @@ function linked(view){
   if(!related.length)return missing('当前日期没有已确认的关联'+label,'需要携带计划 ID 和素材 ID 的消耗明细。不会按同名或相同日期推算。');
   return `${note(linked,view.totals.days)}
     <div class="scroll"><table class="dl-links"><thead><tr><th>${label} · ${related.length}</th><th>关联消耗</th><th>占总消耗</th><th>展示</th><th>点击</th><th>转化</th><th>转化成本</th></tr></thead>
-    <tbody>${related.map((r,i)=>`<tr><td><button type="button" class="dl-link" data-related="${i}" aria-label="查看${label} ${e(r.name)}"><span>${e(r.name)}</span>${icon('ChevronRight')}</button>
+    <tbody>${related.map((r,i)=>`<tr><td><button type="button" class="dl-link" data-related="${i}" aria-label="查看${label} ${e(r.name)}"><span title="查看完整复盘">${e(r.name)}</span>${icon('ChevronRight')}</button>
     <small>ID ${e(r.objectId)}</small><details><summary>${r.days} 天消耗</summary>${r.daily.map(d=>`<div class="note">${d.day}　${money(d.cost)}</div>`).join('')}</details></td>
     <td><strong>${money(r.cost)}</strong></td><td>${view.totals.cost?fmt('ctr',r.cost*100/view.totals.cost):'—'}</td>
     <td>${number(r.impressions)}</td><td>${number(r.clicks)}</td><td>${number(r.conversions)}</td><td>${fmt('cpa',r.cpa)}</td></tr>`).join('')}</tbody></table></div>

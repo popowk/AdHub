@@ -27,6 +27,7 @@ export function deliveryStore(db,write){
   const saveConfig=db.prepare('INSERT OR REPLACE INTO plan_settings VALUES(?,?,?,?,?,?)');
   const fact=db.prepare("SELECT name,cents,impressions,clicks,conversions FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND objectId=? AND day=?");
   const last=db.prepare("SELECT name FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND objectId=? ORDER BY day DESC LIMIT 1");
+  const nameAt=db.prepare("SELECT name FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND objectId=? AND day BETWEEN ? AND ? ORDER BY day DESC LIMIT 1");
   const hourly="space='live' AND dimension='hour' AND level='plan' AND platform=? AND account=? AND objectId=? AND day=?";
   const paired='platform=? AND account=? AND planId=? AND day=?';
   const getHours=db.prepare('SELECT * FROM breakdowns WHERE '+hourly+' ORDER BY bucket');
@@ -136,7 +137,7 @@ export function deliveryStore(db,write){
     const by=plan?'planId':'materialId',other=plan?'materialId':'planId',next=plan?'material':'plan';
     const pairs=db.prepare(`SELECT * FROM plan_media WHERE platform=? AND account=? AND ${by}=? AND day BETWEEN ? AND ? ORDER BY day,${other}`).all(...args);
     const related=Array.from(Map.groupBy(pairs,r=>r[other]),([id,rows])=>({
-      level:next,objectId:id,name:last.get(...ids,next,id)?.name||id,...summarize(rows),
+      level:next,objectId:id,name:nameAt.get(...ids,next,id,start,end)?.name||id,...summarize(rows),
       daily:rows.map(r=>({day:r.day,cost:r.cents/100}))
     })).sort((a,b)=>b.cost-a.cost||a.objectId.localeCompare(b.objectId));
     const compare=rows=>{

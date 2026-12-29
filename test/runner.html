@@ -120,8 +120,8 @@ if(location.search.includes('detail=1')){
 }
 if(location.pathname.endsWith('/promote-manage/project')){
   document.body.insertAdjacentHTML('beforeend',
-   '<div class="ovui-table__head-wrapper"><table class="ovui-table"><tr><th>项目名称</th><th>操作</th><th>项目状态</th></tr></table></div>'+
-   '<div class="ovui-table__body-wrapper"><table class="ovui-table"><tr><td>ID: 9000000000000000002</td><td><button id="inspect">详情</button></td><td>投放中</td></tr></table></div>'+
+   '<div class="ovui-table__head-wrapper"><table class="ovui-table"><tr><th>项目名称</th><th>操作</th><th>项目状态</th><th>项目设置</th></tr></table></div>'+
+   '<div class="ovui-table__body-wrapper"><table class="ovui-table"><tr><td>ID: 9000000000000000002</td><td><button id="inspect">详情</button></td><td>投放中</td><td>按日预算 58.00元<br>出价 2.50元/线索</td></tr></table></div>'+
    '<div class="info-drawer" hidden>项目ID: 9000000000000000002<div class="oc-promotion-detail-card-body-item"><div class="oc-promotion-detail-card-body-item-label">地域</div><div class="oc-promotion-detail-card-body-item-right">测试城市</div></div><button class="oc-drawer-close">关闭</button></div>');
   document.querySelector('#inspect').onclick=()=>document.querySelector('.info-drawer').hidden=false;
   document.querySelector('.oc-drawer-close').onclick=()=>document.querySelector('.info-drawer').hidden=true;
