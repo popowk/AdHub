@@ -20,7 +20,7 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
   const data=await (await creativeResponse).json();
   await page.waitForSelector('#cr-results tbody tr');
   assert.equal(data.creativeId,creativeId);
-  const comparison=await tool('get_creative_review',{space:'demo',id:creativeId,start:data.query.start,end:data.query.end});
+  const comparison=await tool('get_creative_review',{space:'live',id:creativeId,start:data.query.start,end:data.query.end});
   assert.equal(comparison.creativeSnapshot,data.creativeSnapshot);
   assert.equal(comparison.items.length,await page.locator('#cr-results tbody tr').count());
   assert.match(await page.innerText('#cr-results'),/平台转化/);
@@ -55,7 +55,7 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
   await page.waitForSelector('#st-video',{state:'attached'});
   assert.equal(await page.locator('dialog img').count(),0);
   const id=Number(await page.getAttribute('dialog [data-act=st-edit-asset]','data-id'));
-  const getAsset=async()=> (await tool('get_assets',{space:'demo',id})).items[0];
+  const getAsset=async()=> (await tool('get_assets',{space:'live',id})).items[0];
   assert(!('script' in await getAsset()));
   await act('edit-asset');await page.check('#st-share');await act('save-asset');
   await page.waitForSelector('#st-video',{state:'attached'});
@@ -84,7 +84,7 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
   const response=await page.request.get(origin+path,{headers:{Range:'bytes=0-15'}});
   assert.equal(response.status(),206);
   assert.deepEqual(await response.body(),video.subarray(0,16));
-  assert.equal((await page.request.get(origin+path.replace('space=demo','space=live'))).status(),400);
+  assert.equal((await page.request.get(origin+path.replace('space=live','space=demo'))).status(),400);
   assert.equal((await page.request.get(origin+path,{headers:{Range:'bytes=999999999-'}})).status(),416);
   assert(!JSON.stringify(await getAsset()).includes('样片 01.webm'));
   await act('delete-video');await act('confirm-delete-video');
@@ -108,7 +108,7 @@ export async function checkStudio({page,origin,tool,click,byAction,heading,width
   await act('save-study');await act('start');
   await page.waitForSelector('dialog [data-act=st-finish]');
   const expId=Number(await page.getAttribute('dialog [data-act=st-finish]','data-id'));
-  const exp=async()=> (await tool('get_experiments',{space:'demo',id:expId})).items[0];
+  const exp=async()=> (await tool('get_experiments',{space:'live',id:expId})).items[0];
   assert.equal((await exp()).status,'active');
   await act('finish');await page.fill('#st-note','此处仅限运营查看');await act('close');
   await page.waitForSelector('dialog .st-history');

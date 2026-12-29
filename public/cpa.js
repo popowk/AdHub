@@ -28,7 +28,7 @@ function overview(v){
     ${card('本期转化成本',cash(a?.cpa),volume(a))}
     ${card('每次转化成本变化',signed(v.difference),v.changePct==null?'暂无可比涨幅':(v.changePct>0?'+':'')+number(v.changePct)+'%')}
     ${card('推高成本合计',signed(v.up),'抵消合计 '+signed(v.down))}</div>
-    <small>本期 ${q.start} 至 ${q.end} · 上期 ${v.prevStart} 至 ${v.prevEnd} · ${levels[q.level]} · ${q.space==='demo'?'演示空间':'正式空间'}</small>
+    <small>本期 ${q.start} 至 ${q.end} · 上期 ${v.prevStart} 至 ${v.prevEnd} · ${levels[q.level]} · 正式空间</small>
     ${v.reason?`<div class="hint alert">${e(v.reason)}。仅展示已记录的数值，暂停拆解。</div>`:''}
     ${v.incomplete?`<div class="hint">${v.incomplete} 个对象只有单期记录或存在缺日。金额按已有记录计算，不能据此认定新投或停投。</div>`:''}`;
 }

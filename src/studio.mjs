@@ -1,7 +1,8 @@
+import {selected as currentSubject,visible,visibleKey,ideaClause} from './subjects.mjs';
 import { aggregate, check, date, dayNow, digest, num, pick, resolveQuery,
   shift, targetKey, windowDays, word } from './domain.mjs';
 
-const spaceOf=s=>pick(s??'live',['demo','live'],'空间');
+const spaceOf=s=>pick(s??'live',['live'],'空间');
 const now=()=>new Date().toISOString();
 const optional=(s,n,k)=>s==null||s===''?'':word(s,n,k);
 const lower=s=>String(s||'').toLowerCase().trim();
@@ -80,7 +81,7 @@ export function studioStore(db,{write,rules,journal}){
         WHERE space=? AND level='material' GROUP BY platform,account,objectId
       ) t LEFT JOIN creative_links l ON l.space=? AND t.platform=l.platform AND t.account=l.account AND t.objectId=l.objectId
       LEFT JOIN material_labels g ON g.space=? AND t.platform=g.platform AND t.account=g.account AND t.objectId=g.objectId
-      ORDER BY t.lastDay DESC,t.platform,t.account,t.objectId`).all(space,space,space);
+      ORDER BY t.lastDay DESC,t.platform,t.account,t.objectId`).all(space,space,space).filter(visible);
     const refs=new Map(linked.all(space).map(o=>[o.id,{...ref(o),archived:!!o.archived}]));
     return rows.map(({scene,opening,...o})=>({...o,key:targetKey(o),tags:{scene:scene||'',opening:opening||''},creative:refs.get(o.assetId)??null}));
   }
@@ -88,7 +89,7 @@ export function studioStore(db,{write,rules,journal}){
   function ideaLinks(space){
     return db.prepare(`SELECT id,status,json_extract(payload,'$.title') title,json_extract(payload,'$.target') target,
       json_extract(payload,'$.experimentId') experimentId FROM ideas
-      WHERE space=? AND json_extract(payload,'$.query.level')='material' ORDER BY id DESC`).all(space);
+      WHERE space=?${ideaClause()} AND json_extract(payload,'$.query.level')='material' ORDER BY id DESC`).all(space);
   }
   function saveAsset(v){
     const space=spaceOf(v.space),prev=v.id?readAsset(space,v.id):null;
@@ -108,7 +109,9 @@ export function studioStore(db,{write,rules,journal}){
     let id=prev?.id;
     if(prev){
       db.prepare('UPDATE creatives SET title=?,product=?,variant=?,script=?,share=?,revision=revision+1,updated=? WHERE id=?').run(...fields,t,id);
-      db.prepare('DELETE FROM creative_links WHERE assetId=?').run(id);
+      // A scoped editor only submits the visible links. Preserve bindings from other subjects.
+      const remove=currentSubject()?' AND visible_account(platform,account)':'';
+      db.prepare('DELETE FROM creative_links WHERE assetId=?'+remove).run(id);
     }else id=db.prepare('INSERT INTO creatives(space,title,product,variant,script,share,created,updated) VALUES(?,?,?,?,?,?,?,?)')
       .run(space,...fields,t,t).lastInsertRowid;
     const add=db.prepare('INSERT INTO creative_links(space,platform,account,objectId,assetId) VALUES(?,?,?,?,?)');
@@ -152,7 +155,7 @@ export function studioStore(db,{write,rules,journal}){
   function library(q,web=false){
     const space=spaceOf(q.space);
     const all=listTargets(space);
-    const query=resolveQuery({space,level:'material',start:q.start,end:q.end},all[0]?.lastDay);
+    const query=resolveQuery({space,subject:q.subject,level:'material',start:q.start,end:q.end},all[0]?.lastDay);
     const ideas=Map.groupBy(ideaLinks(space),r=>r.target);
     const links=Map.groupBy(all,r=>r.assetId);
     const files=web?new Map(db.prepare(`SELECT m.assetId,count(*) n,max(m.id) cover FROM creative_media m JOIN creatives c ON c.id=m.assetId
@@ -166,6 +169,7 @@ export function studioStore(db,{write,rules,journal}){
       FROM creatives WHERE space=? AND (?='all' OR archived=?) ORDER BY updated DESC,id DESC`)
         .all(space,status,Number(status==='archived'));
     const bindings=r=>r.target?[r.target]:links.get(r.id)||[];
+    if(currentSubject())list=list.filter(r=>bindings(r).length);
     if(filter)list=list.filter(r=>[r.title,r.product,r.variant,...bindings(r).flatMap(t=>[t.name,t.key,t.tags.scene,t.tags.opening])]
       .some(s=>contains(s,filter)));
     const limit=limitOf(q.limit),offset=offsetOf(q.offset);
@@ -188,7 +192,7 @@ export function studioStore(db,{write,rules,journal}){
           item.experiments=db.prepare('SELECT id,status,spec FROM experiments WHERE space=? ORDER BY updated DESC').all(space)
             .flatMap(({id,status,spec})=>{
               const {a,b,title}=JSON.parse(spec);
-              return [a,b].some(t=>t.creative?.id===r.id||(!t.creative&&keys.has(t.key)))?[{id,status,title}]:[];
+              return [a,b].some(t=>visibleKey(t.key)&&(t.creative?.id===r.id||(!t.creative&&keys.has(t.key))))?[{id,status,title}]:[];
             });
         }
         if(detail)item.media=db.prepare('SELECT id,name,size,mime,ts FROM creative_media WHERE assetId=? ORDER BY id DESC').all(r.id);
@@ -288,7 +292,8 @@ export function studioStore(db,{write,rules,journal}){
     const space=spaceOf(q.space),status=pick(q.status??'all',['draft','active','closed','all'],'实验状态');
     const all=q.id!=null?[readStudy(space,q.id)]:db.prepare(`SELECT * FROM experiments WHERE space=? AND (?='all' OR status=?) ORDER BY updated DESC,id DESC`).all(space,status,status);
     const offset=offsetOf(q.offset),limit=limitOf(q.limit),filter=searchTerm(q.search);
-    const matches=filter?all.filter(r=>{const s=JSON.parse(r.spec);return [s.title,s.variable,s.hypothesis,s.a.name,s.b.name].some(txt=>contains(txt,filter))}):all;
+    const scoped=all.filter(r=>visibleKey(JSON.parse(r.spec).a.key));
+    const matches=filter?scoped.filter(r=>{const s=JSON.parse(r.spec);return [s.title,s.variable,s.hypothesis,s.a.name,s.b.name].some(txt=>contains(txt,filter))}):scoped;
     const suggestions=Map.groupBy(ideaLinks(space),item=>item.experimentId);
     const items=matches.slice(offset,offset+limit).map(row=>{
       const {evidence,...current}=studyResult(row),results=JSON.parse(row.results);
@@ -314,39 +319,7 @@ export function studioStore(db,{write,rules,journal}){
     check(input.suggestions.every(s=>s&&[item.spec.a.key,item.spec.b.key].includes(s.target)),'建议须明确指向实验 A 或 B 对应的素材');
     return item.spec.goal;
   }
-  function seed(){
-    const targets=listTargets('demo');
-    const products=['站房监控','工程配套','车牌识别相机','车位检测','电梯四合一','渠道产品'];
-    const hooks=[
-      ['老站房升级，原来的监控还能用吗？先核对采样口位置。','实拍采样口，沿巡检路线找出监控盲区。'],
-      ['做监控工程，报价之前先确认这三件事。','带你看一次现场勘查，按点位逐项核对设备。'],
-      ['下雨天，出入口的车牌还能看清吗？','现场演示逆光入口，观察车辆进出时的识别画面。'],
-      ['充电车位被燃油车占了，物业怎么知道？','从车位现场看一次占位检测流程。'],
-      ['电动车进电梯，物业能及时收到提醒吗？','拍摄电梯入口，演示检测和提醒流程。'],
-      ['给园区配监控，先从哪几个场景选型？','面对工程商，把常见的选型问题逐个讲清。']
-    ];
-    for(const r of targets){
-      const i=Number(r.objectId[2]),j=Number(r.objectId[3]);
-      if(!/^80[0-5][01]$/.test(r.objectId)||r.assetId||!r.name)continue;
-      saveAsset({space:'demo',title:r.name,product:products[i],variant:j?'B · 实拍版':'A · 问题版',
-        script:hooks[i][j],share:true,targets:[r.key]});
-    }
-    const localA=targets.find(t=>t.objectId==='8000'),localB=targets.find(t=>t.objectId==='8001');
-    if(localA&&localB){
-      const local=writeStudy({space:'demo',op:'save',title:'站房改造 · 问题与现场实拍',variable:'开场形式',
-        hypothesis:'保持投放地域一致，观察采样口实拍能否降低平台转化成本。',a:localA.key,b:localB.key,
-        start:shift(localA.lastDay,-6),end:localA.lastDay,goal:'cpa',margin:10});
-      writeStudy({...local,space:'demo',op:'start'});
-    }
-    const a=targets.find(t=>t.objectId==='8010'),b=targets.find(t=>t.objectId==='8011');
-    if(!a||!b)return;
-    const end=shift(a.lastDay,-4);
-    const v=writeStudy({space:'demo',op:'save',title:'工程商获客 · 开场对比',variable:'开场形式',
-      hypothesis:'对比问题切入和安装现场实拍，观察哪一版的平台转化成本更低。',a:a.key,b:b.key,
-      start:shift(end,-6),end,goal:'cpa',margin:10});
-    writeStudy({...v,space:'demo',op:'start'});
-  }
-  return {listTargets,library,assetRefs,studies,readAsset,media,validateExperiment,seed,
+  return {listTargets,library,assetRefs,studies,readAsset,media,validateExperiment,
     assetAction:v=>write(()=>assetAction(v)),studyAction:v=>write(()=>writeStudy(v)),
     attach:(v,file)=>write(()=>attach(v,file)),detach:v=>write(()=>detach(v))};
 }

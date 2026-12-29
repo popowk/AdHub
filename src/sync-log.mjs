@@ -1,3 +1,4 @@
+import {visible} from './subjects.mjs';
 import {check,digest,num,rowKey,shift,span} from './domain.mjs';
 
 const names={daily:'日报',hour:'小时',province:'省份',city:'城市'};
@@ -135,9 +136,9 @@ export function syncJournal(db,{write,records,ingest,accounts}){
   }
   function list(){
     const issues=db.prepare(`SELECT platform,account,level,axis,count(*) days,min(day) start,max(day) end,runId,message
-      FROM sync_issues GROUP BY platform,account,level,axis,runId,message ORDER BY runId DESC`).all();
+      FROM sync_issues GROUP BY platform,account,level,axis,runId,message ORDER BY runId DESC`).all().filter(visible);
     const runs=db.prepare(`SELECT * FROM sync_runs WHERE id IN (SELECT id FROM sync_runs ORDER BY id DESC LIMIT 50)
-      OR id IN (SELECT runId FROM sync_issues) ORDER BY id DESC`).all().map(row=>{
+      OR id IN (SELECT runId FROM sync_issues) ORDER BY id DESC`).all().filter(visible).map(row=>{
       const r=parse(row),{stamp,axes,...item}=r;
       return {...item,retryable:eligible(r)&&failed(r).every(a=>a==='daily'||applicable(r).includes(a))&&stamp===fingerprint(current(r))};
     });
@@ -149,10 +150,10 @@ export function syncJournal(db,{write,records,ingest,accounts}){
     if(q.platform!=='all'){where.push('platform=?');args.push(q.platform)}
     if(q.account){where.push('account=?');args.push(q.account)}
     const items=db.prepare('SELECT * FROM sync_issues WHERE '+where.join(' AND ')+' ORDER BY day,platform,account,axis')
-      .all(...args).map(({message,...r})=>({...r,reason:names[r.axis]+'同步未完成，当前记录可能为旧数据'}));
+      .all(...args).filter(visible).map(({message,...r})=>({...r,reason:names[r.axis]+'同步未完成，当前记录可能为旧数据'}));
     // A reader can be a separate MCP process while a multi-request sync is between stages.
     const running=db.prepare("SELECT * FROM sync_runs WHERE status='running' AND level=? AND start<=? AND end>=?")
-      .all(q.level,q.end,q.start);
+      .all(q.level,q.end,q.start).filter(visible);
     for(const row of running){
       if((q.platform!=='all'&&q.platform!==row.platform)||(q.account&&q.account!==row.account))continue;
       for(const day of dates(row))if(day>=q.start&&day<=q.end){

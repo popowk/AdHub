@@ -1,3 +1,4 @@
+import {selected as currentSubject,visible} from './subjects.mjs';
 import { aggregate,check,dayNow,digest,num,pick,resolveQuery,shift,span,targetKey } from './domain.mjs';
 
 const byAccount=r=>r.platform+'/'+r.account;
@@ -16,22 +17,22 @@ export function creativeReviewService(db,{journal,rules,review}){
   const source=`FROM creative_links l CROSS JOIN facts f
     WHERE l.space=? AND l.assetId=? AND f.space=l.space AND f.level='material'
       AND f.platform=l.platform AND f.account=l.account AND f.objectId=l.objectId
-      AND (?='all' OR l.platform=?)`;
+      AND (?='all' OR l.platform=?) AND visible_account(l.platform,l.account)`;
   const latest=db.prepare('SELECT MAX(f.day) last '+source);
   const facts=db.prepare(`SELECT f.platform,f.account,f.objectId,f.day,f.cents,f.impressions,f.clicks,f.conversions
     ${source} AND f.day BETWEEN ? AND ? ORDER BY f.platform,f.account,f.objectId,f.day`);
 
   function read(args,view){
-    const space=pick(args.space??'live',['live','demo'],'空间'),creativeId=num(args.id,'素材档案编号');
+    const space=pick(args.space??'live',['live'],'空间'),creativeId=num(args.id,'素材档案编号');
     const file=asset.get(space,creativeId);
     check(file,'素材档案不存在');
     const selected=pick(args.platform??'all',['all','local','ad'],'投放平台');
-    const linked=links.all(space,creativeId),availablePlatforms=[...new Set(linked.map(r=>r.platform))];
+    const linked=links.all(space,creativeId).filter(visible),availablePlatforms=[...new Set(linked.map(r=>r.platform))];
     const bound=selected==='all'?linked:linked.filter(r=>r.platform===selected);
-    check(selected==='all'||bound.length,'档案未关联该平台，请重新核对投放来源');
+    check((selected==='all'&&!currentSubject())||bound.length,'档案未关联该平台，请重新核对投放来源');
     const scope=[space,creativeId,selected,selected];
     const platforms=new Set(bound.map(r=>r.platform)),groups=Map.groupBy(bound,byAccount);
-    const query=resolveQuery({space,level:'material',start:args.start,end:args.end,
+    const query=resolveQuery({space,subject:args.subject??view?.query.subject,level:'material',start:args.start,end:args.end,
       platform:platforms.size===1?bound[0].platform:'all',account:groups.size===1?bound[0].account:undefined},
       args.end||latest.get(...scope).last);
     view??=review(query);

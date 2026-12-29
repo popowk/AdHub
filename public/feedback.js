@@ -9,7 +9,7 @@ const describe=r=>[channels[r.platform]||'',r.account,levels[r.level]||'',r.obje
 const batchSize=20;
 
 export function openFeedback({state,dialog,modal,field,selectField,api,afterImport}){
-  dialog('导入销售回访',`<div class="hint">${state.space==='demo'?'当前为演示空间。':''}仅匹配正式空间，按获客日期归因。逐条线索在本机汇总，仅回填五项统计。</div>
+  dialog('导入销售回访',`<div class="hint">仅匹配正式空间，按获客日期归因。逐条线索在本机汇总，仅回填五项统计。</div>
     <div class="formrow">${selectField('投放平台','input-platform',{'':'自动识别',local:channels.local,ad:channels.ad},'')}
     ${selectField('报表层级','input-level',{'':'自动识别',...levels},'')}</div>
     ${field('限定账户（选填）','<input id="input-account" placeholder="留空允许跨账户匹配，文件内的 ID 优先">')}

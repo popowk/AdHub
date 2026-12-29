@@ -41,7 +41,7 @@ function summary(data){
 export function salesDialog({query,dialog,api,copy,error}){
   let generation=0,sort='cost',direction=-1,index=0,term='';
   dialog('项目转化 · '+levels[query.level],`<div class="between wrap">
-    <div><h3>${query.space==='demo'?'演示空间':'正式空间'} · ${channels[query.platform]} · ${e(query.account||'全部账户')}</h3>
+    <div><h3>正式空间 · ${channels[query.platform]} · ${e(query.account||'全部账户')}</h3>
     <p class="note">按北京时间获客日筛选，展示截至今天累计回访。含范围内全部${levels[query.level]}。</p></div>
     <label class="flex">最短跟进时间<select id="sales-age">${options(ageChoices,'0')}</select></label></div>
     <div class="stack" id="sales-content" aria-live="polite"></div>`,'wide sales-dialog');

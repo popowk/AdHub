@@ -264,7 +264,7 @@ export function studio({info,state,work,v,api,heading,dialog,modal,field,selectF
   async function act(b){
     const {act,value,revision,origin}=b.dataset,id=Number(b.dataset.id)||undefined;
     const op=act.slice(3);
-    const payload={space,id,revision:revision?Number(revision):undefined,op};
+    const payload={space,id,subject:state.subject||undefined,revision:revision?Number(revision):undefined,op};
     if(['tab','page','search','clear'].includes(op)){
       if(op==='tab')state[lib?'assetTab':'studyTab']=value;
       if(op==='search'||op==='clear')state.studioSearch=op==='clear'?'':read('search');
@@ -277,7 +277,7 @@ export function studio({info,state,work,v,api,heading,dialog,modal,field,selectF
     if(op==='new-study')return editStudy(undefined,value,id);
     if(op==='edit-study')return editStudy(id);
     if(op==='ask-study')return copy(askStudy(id));
-    if(op==='ask-asset')return copy(creativeInstruction({space,id,...assetRange(state)},'full'));
+    if(op==='ask-asset')return copy(creativeInstruction({space,subject:state.subject||undefined,id,...assetRange(state)},'full'));
     if(op==='creative-review'){
       const {start=state.start,end=state.end}=b.dataset;
       b.disabled=true;

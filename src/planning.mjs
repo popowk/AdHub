@@ -1,7 +1,8 @@
+import {visible} from './subjects.mjs';
 import { aggregate, check, date, dayNow, digest, ident, levels, money, num, pick, platforms,
   ratio, resolveQuery, shift, span, windowDays, word } from './domain.mjs';
 
-const spaceOf=s=>pick(s??'live',['live','demo'],'空间');
+const spaceOf=s=>pick(s??'live',['live'],'空间');
 const amount=v=>money(v)/100;
 const units={projectCost:'qualified',cpa:'conversions'};
 const asCents=rows=>rows.reduce((sum,r)=>sum+r.cents,0);
@@ -124,6 +125,7 @@ export function planningStore(db,{write,records,catalog,journal}){
     const all=[];
     for(const row of rows){
       const s=JSON.parse(row.spec);
+      if(!visible(s))continue;
       if(q.id==null){
         if(q.platform&&q.platform!=='all'&&s.platform!==q.platform||q.account&&s.account!==q.account)continue;
         if(search&&![s.title,s.account,s.objectId||''].some(x=>x.toLowerCase().includes(search)))continue;
@@ -150,20 +152,10 @@ export function planningStore(db,{write,records,catalog,journal}){
     check(input.suggestions.every(s=>s&&(!s.goal||s.goal===item.spec.metric)),'建议复核指标须与投放目标一致');
     return {goalId:item.id,goalSnapshot:item.snapshot,goal:item.spec.metric};
   }
-  function seed(){
-    const plans=catalog('demo').filter(t=>t.level==='plan');
-    for(const a of plans){
-      const local=a.platform==='local';
-      save({space:'demo',op:'save',title:local?'济南站房改造 · 项目线索':'华东工程商 · 线索转化',
-        platform:a.platform,account:a.account,objectId:local?'100':'101',level:'plan',
-        start:shift(a.end,-9),end:shift(a.end,4),metric:local?'projectCost':'cpa',
-        target:local?35:100,budget:local?4200:7400,ceiling:local?120:65,tolerance:10});
-    }
-  }
   function activePlans({space,platform,account},today=dayNow()){
     return db.prepare(`SELECT * FROM budget_goals WHERE space=? AND archived=0 AND start<=? AND end>=?
       AND json_extract(spec,'$.level')='plan' AND json_extract(spec,'$.platform')=? AND json_extract(spec,'$.account')=?`)
       .all(space,today,today,platform,account).map(row=>describe(row,today,false));
   }
-  return {list,validate,seed,activePlans,change:v=>write(()=>save(v))};
+  return {list,validate,activePlans,change:v=>write(()=>save(v))};
 }

@@ -4,7 +4,7 @@ const raw=id=>id?.startsWith('ad:')?id.slice(3):id;
 const product=id=>id?.startsWith('ad:')?'巨量广告':'本地推';
 const subject=id=>id?.startsWith('ad:')?'巨量广告':id?'本地推 · '+id:'未标注主体';
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
-const download='https://github.com/popowk/AdHub/releases/download/v0.6.10/AdHub-Runner-0.6.10-';
+const download='https://github.com/popowk/AdHub/releases/download/v0.6.11/AdHub-Runner-0.6.11-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
 
 export function connections({info,dialog,modal,api,refresh,copy,toast}){

@@ -66,8 +66,9 @@ export const windowDays=(start,end)=>{
 export function resolveQuery(q,endDefault) {
   const end=date(q.end || endDefault || dayNow()),start=date(q.start||shift(end,-6));
   windowDays(start,end);
-  const query={space:pick(q.space??'live',['live','demo'],'空间'),level:pick(q.level??'plan',levels,'层级'),
+  const query={space:pick(q.space??'live',['live'],'空间'),level:pick(q.level??'plan',levels,'层级'),
     platform:pick(q.platform??'all',['all',...platforms],'平台'),start,end};
+  if(q.subject)query.subject=word(q.subject,140,'主体');
   if(q.account) {check(query.platform!=='all','按账户查询时请选择平台');query.account=ident(q.account)}
   if(q.objectId) {check(query.account,'按对象查询时请指定账户和平台');query.objectId=ident(q.objectId)}
   return query;

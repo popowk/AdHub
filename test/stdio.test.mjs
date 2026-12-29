@@ -4,11 +4,11 @@ import {spawnSync} from 'node:child_process';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {openStore} from '../src/store.mjs';
+import {createFixture} from './fixtures.mjs';
 
 test('stdio exchanges JSON-RPC with independently open Web database',t=>{
   const folder=mkdtempSync(join(tmpdir(),'adhub-'));
-  const dbPath=join(folder,'test.sqlite'),db=openStore(dbPath);
+  const dbPath=join(folder,'test.sqlite'),db=createFixture(dbPath);
   t.after(()=>{db.close();rmSync(folder,{force:true,recursive:true})});
   function request(lines){
     const v=spawnSync(process.execPath,['mcp.mjs'],{
@@ -22,7 +22,7 @@ test('stdio exchanges JSON-RPC with independently open Web database',t=>{
     {method:'initialize',id:1,params:{protocolVersion:'2025-11-25'}},
     {method:'notifications/initialized'},
     {method:'tools/list',id:2},
-    {method:'tools/call',id:3,params:{name:'get_review',arguments:{space:'demo',limit:2}}},
+    {method:'tools/call',id:3,params:{name:'get_review',arguments:{space:'live',limit:2}}},
     {method:'server/discover',id:4}
   ]);
   assert.equal(legacy.result.protocolVersion,'2025-11-25');
@@ -33,7 +33,7 @@ test('stdio exchanges JSON-RPC with independently open Web database',t=>{
   const [r]=request([{method:'tools/call',id:5,params:{name:'submit_suggestions',arguments:{source:'CI',query,snapshot,
     suggestions:[{priority:'low',title:'验证回传',target:objects[0].key,evidence:'复核样本',action:'继续观察',verify:'七日后复核'}]}}}]);
   assert(!r.result.isError);
-  assert.equal(db.list('demo').items[0].title,'验证回传');
-  assert.equal(db.last('demo').transport,'stdio');
-  assert.equal(db.list('live').total,0);
+  assert.equal(db.list('live').items[0].title,'验证回传');
+  assert.equal(db.last('live').transport,'stdio');
+  assert.equal(db.list('live').total,5);
 });

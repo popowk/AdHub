@@ -1,3 +1,4 @@
+import {fixtureStore} from './fixtures.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate } from '../src/insights.mjs';
@@ -10,7 +11,7 @@ const base={level:'material',account:'123',platform:'ad',objectId:'9007199254740
 const day='2025-10-08',scope={...base,start:day,end:day};
 const row=(o={})=>({...base,day,name:'园区出入口',cost:300,impressions:2000,clicks:80,conversions:10,...o});
 const crm=(o={})=>({leads:10,qualified:5,quoted:2,won:1,pending:0,...o});
-const create=(t,demo=false)=>{const db=openStore(':memory:',demo);t.after(()=>db.close());return db};
+const create=(t,samples=false)=>{const db=samples?fixtureStore(t):openStore(':memory:');t.after(()=>db.close());return db};
 const call=(db,name,args)=>rpc(db,{jsonrpc:'2.0',method:'tools/call',id:1,params:{name,arguments:args}}).result;
 const get=(db,name,args)=>{const r=call(db,name,args);if(r.isError)throw Error(r.content[0].text);return r.structuredContent};
 const split=(rows,dimension='province')=>({space:'live',dimension,rows});
@@ -157,7 +158,7 @@ test('manual adjustments compare complete windows, exclude execution day, honor 
   assert.equal(get(db,'get_strategy_effects',{}).summary.count,0);
   db.adjustments.change({op:'share',id,share:false,expected:db.adjustments.list({},true).items[0].stamp});
   assert.equal(get(db,'get_adjustments',{}).total,0);
-  assert.equal(get(db,'get_adjustments',{space:'demo'}).total,0);
+  assert.throws(()=>db.adjustments.list({space:'demo'}),/空间/);
   const latest=db.adjustments.list({},true).items[0];
   db.adjustments.change({op:'void',id,reason:'误记',expected:latest.stamp});
   assert.equal(db.adjustments.list({},true).total,0);
@@ -167,22 +168,22 @@ test('manual adjustments compare complete windows, exclude execution day, honor 
 
 test('overlapping interventions suppress isolated scores and voiding a duplicate restores eligibility',t=>{
   const db=create(t,true);
-  const applied=get(db,'get_adjustments',{space:'demo',type:'ai'}).items[0];
+  const applied=get(db,'get_adjustments',{space:'live',type:'ai'}).items[0];
   const {level,platform,account,objectId}=applied;
   assert(applied.effect.score!=null);
-  const change=manual({level,platform,account,objectId,day:applied.day,space:'demo'});
+  const change=manual({level,platform,account,objectId,day:applied.day,space:'live'});
   const {id}=db.adjustments.change(change);
-  const affected=get(db,'get_adjustments',{space:'demo'}).items[0];
+  const affected=get(db,'get_adjustments',{space:'live'}).items[0];
   assert.equal(affected.effect.status,'overlap');assert.equal(affected.effect.score,null);
-  const fx=get(db,'get_strategy_effects',{space:'demo'});
+  const fx=get(db,'get_strategy_effects',{space:'live'});
   assert.equal(fx.summary.overlap,1);assert.equal(fx.summary.scored,0);
   assert.equal(fx.items[0].count,1);assert(!JSON.stringify(fx).includes('PRIVATE'));
-  assert.equal(get(db,'get_adjustments',{group:fx.items[0].group,space:'demo'}).items[0].id,applied.id);
-  const current=db.adjustments.list({space:'demo',type:'manual'},true).items[0];
-  db.adjustments.change({op:'void',space:'demo',id,expected:current.stamp,reason:'重复执行记录'});
-  assert.equal(get(db,'get_strategy_effects',{space:'demo'}).summary.scored,1);
-  db.decide({id:applied.ideaId,space:'demo',status:'accepted',expected:'applied'});
-  assert.equal(get(db,'get_strategy_effects',{space:'demo'}).total,0);
+  assert.equal(get(db,'get_adjustments',{group:fx.items[0].group,space:'live'}).items[0].id,applied.id);
+  const current=db.adjustments.list({space:'live',type:'manual'},true).items[0];
+  db.adjustments.change({op:'void',space:'live',id,expected:current.stamp,reason:'重复执行记录'});
+  assert.equal(get(db,'get_strategy_effects',{space:'live'}).summary.scored,1);
+  db.decide({id:applied.ideaId,space:'live',status:'accepted',expected:'applied'});
+  assert.equal(get(db,'get_strategy_effects',{space:'live'}).total,0);
 });
 
 test('AI executions group by shared strategy and window and hide operator-only detail and withdrawn strategy labels',t=>{

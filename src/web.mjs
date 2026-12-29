@@ -57,7 +57,7 @@ export function createWeb(shared,updates){
   try{
     credentials=webPassword(store,password,token);
     connect();
-    store.review({space:'demo'});
+    store.review();
     check(rpc(store,{jsonrpc:'2.0',id:1,method:'tools/list'}).result.tools.length>=5,'MCP 自检失败');
   }catch(e){store.close();throw e}
   async function handle(req,res){
@@ -117,7 +117,7 @@ export function createWeb(shared,updates){
           return ok(await upload(store.studio,dbPath,req,q));
         }
       }
-      if(get){
+      if(get)return await store.scoped(q.subject,async()=>{
         const space=spaceOf(q.space);
         if(path==='/api/analysis')return ok(store.analysis.read(q,true));
         if(path==='/api/adjustments/targets')return ok(store.adjustments.targets(space));
@@ -139,7 +139,7 @@ export function createWeb(shared,updates){
         if(path==='/api/studio/experiments')return ok(store.studio.studies(q,true));
         if(path==='/api/studio/targets')return ok(store.studio.listTargets(space));
         if(path==='/api/idea')return ok(store.idea(space,q.id));
-        if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),demo:store.catalog('demo'),
+        if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),subjects:store.subjects(),
           runtime:{node:process.versions.node,port,local},
           hasPassword:credentials.enabled,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
           desktopLinks:store.desktop.list(),oauth:auth.status(),oceanMcp:auth.source(),updates:updateStatus(),
@@ -153,7 +153,8 @@ export function createWeb(shared,updates){
         if(path==='/api/review')return ok(store.review(q,true,q.pending==='1'));
         if(path==='/api/suggestions')return ok({...store.list(space,q.status,q.limit,q.offset),unread:store.list(space,'new',0).total,last:store.last(space),batch:store.batches(space)[0]?.id??0,revision:store.revision(),today:dayNow()});
         if(path==='/api/batches')return ok(store.batches(space));
-      }
+        return send(404,{error:'地址不存在'});
+      });
       if(!post)return send(404,{error:'地址不存在'});
       if(req.headers['content-type']?.split(';')[0].trim()!=='application/json')return send(415,{error:'请提交 JSON'});
       const changing=path==='/api/password';
@@ -178,6 +179,8 @@ export function createWeb(shared,updates){
         return out===null?send(202):send(out.error?.code===-32600?400:200,out);
       }
       check(body&&typeof body==='object'&&!Array.isArray(body),'需要 JSON 对象');
+      if(body.space!==undefined)spaceOf(body.space);
+      if(body.query?.space!==undefined)spaceOf(body.query.space);
       if(desktop){
         try{
           check(!jobs.busy(),'工作台正在同步，请稍后重试');
@@ -239,7 +242,7 @@ export function createWeb(shared,updates){
       if(path==='/api/alerts/resolve')return ok(store.resolveAlert(body));
       if(path==='/api/goals')return ok(store.planning.change(body));
       if(path==='/api/strategies')return ok(store.knowledge.change(body));
-      if(path==='/api/studio/asset')return ok(store.studio.assetAction(body));
+      if(path==='/api/studio/asset')return ok(store.scoped(body.subject,()=>store.studio.assetAction(body)));
       if(path==='/api/studio/experiment')return ok(store.studio.studyAction(body));
       if(path==='/api/studio/remove-video')return ok(await remove(store.studio,dbPath,body));
       if(path==='/api/material/tags')return ok(store.setTags(body));

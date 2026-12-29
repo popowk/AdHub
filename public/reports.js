@@ -13,8 +13,8 @@ const badgeTone=k=>['missing','traffic','future','sync'].includes(k)?'high':'med
 const value=(r,k)=>r.rowCount?fmt(k,r[k])+(k==='projectCost'&&r[k]!=null&&r.provisional?' *':''):'—';
 const keys=['cost','conversions','cpa','qualified','projectCost','won'];
 const indicator=(title,n,caption,tone='')=>`<div class="panel rp-stat"><small>${title}</small><strong>${n}</strong><small class="${tone}">${caption}</small></div>`;
-const filtersOf=s=>({space:s.space,level:s.level,platform:s.platform,...s.account?{account:s.account}:{}});
-const scopeText=q=>[q.space==='demo'?'演示数据':'正式空间',channels[q.platform],q.account,levels[q.level]].filter(Boolean).join(' · ');
+const filtersOf=s=>({space:s.space,...s.subject?{subject:s.subject}:{},level:s.level,platform:s.platform,...s.account?{account:s.account}:{}});
+const scopeText=q=>[q.subject?'主体 · '+(q.subject==='unassigned'?'未标注主体':q.subject):'正式空间',channels[q.platform],q.account,levels[q.level]].filter(Boolean).join(' · ');
 const safeText=s=>String(s??'').replace(/[\r\n]+/g,' ').replace(/[\\`*_[\]<>|#!]/g,'\\$&');
 
 export const reviewReset={qualityKind:'all',reportDate:'',reportPeriod:'day'};
@@ -77,7 +77,7 @@ export function reportCenter({state,data,api,heading,filters,pager,copy,refresh,
       <section class="panel">${lines?`<div class="scroll"><table class="rp-issues"><thead><tr><th>日期与平台</th><th>类型</th><th>投放来源</th><th>检查结果与核对方法</th></tr></thead><tbody>${lines}</tbody></table></div>
        <div class="between listfoot"><span>共 ${data.total} 项</span>${pager(state.page,data.total,limit,'rp-page')}</div>`:
         empty('CircleCheck',s.rows?'此筛选下未发现问题':'暂无可检查的报表',s.rows?'请同时核对原始报表的完整性。':'先按天导入计划或素材明细。')}</section>
-      <p class="note">同一天只要账户有数据即计为覆盖，仍需核实是否漏导单条计划。回访清单含当前范围内所有未回填及待核实的记录。${state.space==='demo'?'演示清单只供查看，不能回填至正式空间。':''}</p></div>`;
+      <p class="note">同一天只要账户有数据即计为覆盖，仍需核实是否漏导单条计划。回访清单含当前范围内所有未回填及待核实的记录。</p></div>`;
   }
   function reports(){
     const r=data,period=state.reportPeriod;
@@ -141,10 +141,9 @@ export function reportCenter({state,data,api,heading,filters,pager,copy,refresh,
       const feedback=op==='follow';
       const rows=await api('quality/export?'+args({...data.query,mode:feedback?'feedback':'issues',kind:state.qualityKind}));
       if(!rows.length)return toast('当前范围没有需要导出的记录');
-      const demo=data.query.space==='demo';
-      const list=feedback?[[...feedbackTemplate()[0],'数据空间'],...rows.map(r=>[r.day,channels[r.platform],r.account,levels[r.level],r.objectId,r.name,r.leads,r.qualified,r.pending,r.quoted,r.won,demo?'demo':'live'])]:
+      const list=feedback?[[...feedbackTemplate()[0],'数据空间'],...rows.map(r=>[r.day,channels[r.platform],r.account,levels[r.level],r.objectId,r.name,r.leads,r.qualified,r.pending,r.quoted,r.won,'live'])]:
         [['日期','平台','账户ID','层级','对象ID','名称','类型','原因','建议'],...rows.map(r=>[r.day,channels[r.platform],r.account,levels[r.level],r.objectId,r.name,kinds[r.kind],r.reason,r.action])];
-      return download('AdHub-'+(demo?'demo-':'')+(feedback?'CRM':'quality')+'-'+state.end+'.csv',list);
+      return download('AdHub-'+(feedback?'CRM':'quality')+'-'+state.end+'.csv',list);
     }
     if(op==='tab'){state.qualityKind=v;state.page=0;return refresh()}
     if(op==='page'){state.page+=Number(v);return refresh()}

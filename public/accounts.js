@@ -105,8 +105,6 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
     </article>`;
   }
   function page(){
-    if(state.space!=='live')return heading('正式空间可添加多个广告账户，统一管理报表同步。')+
-      empty('Building2','切换到正式空间管理账户','演示空间不会读取授权账户。',btn('manage-live','切换到正式空间','ArrowRight','btn primary'));
     const count=openIssues.size;
     return heading('按平台和广告账户分别存放报表。账户别名与分组仅在工作台显示。',
       `<div class="tools">${btn('ac-history','同步记录','History')}${btn('ac-discover','读取授权账户','CloudDownload')}${btn('ac-add','添加账户','Plus','btn primary')}</div>`)+

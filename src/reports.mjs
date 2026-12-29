@@ -1,3 +1,4 @@
+import {filterAccounts} from './subjects.mjs';
 import { check,date,dayNow,digest,levels,pick,resolveQuery,shift,span } from './domain.mjs';
 
 export function periodEnd(day,period){
@@ -14,6 +15,7 @@ const scopeWhere=(q)=>{
   const args=[q.space,q.level],clauses=['space=?','level=?'];
   if(q.platform!=='all'){clauses.push('platform=?');args.push(q.platform)}
   if(q.account){clauses.push('account=?');args.push(q.account)}
+  filterAccounts(clauses,args);
   return {args,where:clauses.join(' AND ')};
 };
 
@@ -108,7 +110,7 @@ export function reportStore(db,{write,review,quality,records}){
   }
   function read(q={},web=false){
     const today=dayNow(),period=pick(q.period??'day',['day','week'],'报告周期');
-    const base=resolveQuery({space:q.space,level:pick(q.level??'plan',levels,'层级'),platform:q.platform,account:q.account,end:today});
+    const base=resolveQuery({space:q.space,subject:q.subject,level:pick(q.level??'plan',levels,'层级'),platform:q.platform,account:q.account,end:today});
     update(today);
     const history=dates(base,period,today);
     const end=q.date?periodEnd(q.date,period):history[0]?.ending;
@@ -118,10 +120,10 @@ export function reportStore(db,{write,review,quality,records}){
     const report=calculate({...base,start,end},period,today);
     const suggestions=db.prepare(`SELECT id,status,json_extract(payload,'$.title') title,
       json_extract(payload,'$.reportSnapshot') snapshot FROM ideas WHERE space=?
-      AND json_extract(payload,'$.reportPeriod')=? AND json_extract(payload,'$.query.level')=?
+      AND coalesce(json_extract(payload,'$.query.subject'),'')=? AND json_extract(payload,'$.reportPeriod')=? AND json_extract(payload,'$.query.level')=?
       AND json_extract(payload,'$.query.platform')=? AND COALESCE(json_extract(payload,'$.query.account'),'')=?
       AND json_extract(payload,'$.query.start')=? AND json_extract(payload,'$.query.end')=? ORDER BY id DESC LIMIT 30`)
-      .all(base.space,period,base.level,base.platform,base.account||'',start,end)
+      .all(base.space,base.subject||'',period,base.level,base.platform,base.account||'',start,end)
       .map(({snapshot,...r})=>({...r,stale:snapshot!==report.snapshot}));
     return {...report,history:web?history:history.slice(0,8),suggestions};
   }

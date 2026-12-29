@@ -44,7 +44,7 @@ test('creative links span platforms without counting other accounts or plans; sh
   assert(!('media' in item));
   assert.throws(()=>s.assetAction({...asset,targets:[b,a]}),/已绑定/);
   assert.throws(()=>s.assetAction({...asset,targets:[b,b]}),/重复/);
-  assert.throws(()=>s.assetAction({...asset,...v,space:'demo'}),/不存在/);
+  assert.throws(()=>s.assetAction({...asset,...v,space:'demo'}),/空间/);
   assert.throws(()=>db.submit({...before,source:'AI',suggestions:[suggestion]}),/报表已更新/);
   const current=db.review({level:'material'});
   assert(!JSON.stringify(current).includes(asset.script));
@@ -104,7 +104,7 @@ test('draft, experiment, advice, decision and recalculation keep immutable evide
   const args=()=>{const exp=mcp(),{query,snapshot}=db.review(exp.query);
     return {source:'Codex',query,snapshot,experimentId:id,experimentSnapshot:exp.snapshot,suggestions:[suggestion]}};
   assert.throws(()=>db.submit(args()),/草稿/);
-  assert.throws(()=>write({...draft,space:'demo',op:'start'}),/不存在/);
+  assert.throws(()=>write({...draft,space:'demo',op:'start'}),/空间/);
   const active=write({...draft,op:'start'});
   assert.throws(()=>write({...draft,op:'start'}),/已更新/);
   assert.throws(()=>write({...active,...form}),/无法修改/);

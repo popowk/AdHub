@@ -20,7 +20,7 @@ export function analysisRequest(state,api,query){
   return api('analysis?'+params({...query,dimension:life?'lifecycle':state.axis}));
 }
 export function exploration(ctx){
-  const {state,v,data,api,heading,filters,field,selectField,pager,pageSize,sorted,dialog,modal,toast,refresh,copy,render,switchSpace}=ctx;
+  const {state,v,data,api,heading,filters,field,selectField,pager,pageSize,sorted,dialog,modal,toast,refresh,copy,render,switchSubject}=ctx;
   const foot=(rows,act)=>`<div class="between listfoot"><span>共 ${rows.length} 项</span>${pager(state.page,rows.length,pageSize,act)}</div>`;
   const lifeItems=()=>{
     const items=new Map(data.items.map(r=>[r.key,r]));
@@ -148,7 +148,7 @@ export function exploration(ctx){
       try{
         const result=await api('breakdown/apply',{...payload,allowReplace:!!$('#an-replace')?.checked,allowDifference:!!$('#an-diff')?.checked});
         if(!active())return;
-        modal.close();switchSpace('live');
+        modal.close();switchSubject(state.subject);
         const start=result.start<shift(result.end,-365)?shift(result.end,-365):result.start;
         Object.assign(state,{axis:result.dimension,level:result.level,platform:result.platform,end:result.end,start,route:'audience'});
         history.replaceState(null,'','#audience');await refresh(true);toast('已更新 '+result.updated+' 组维度明细');

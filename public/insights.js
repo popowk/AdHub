@@ -77,7 +77,7 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
       <p class="note">比较类预警要求前后两期的自然日都已结束且每天有记录。标为已处理仅对当前时间段、预警条件和证据生效。此处不会修改投放。</p></div>`;
   }
   function ruleEditor(){
-    dialog('预警设置',`<p class="note">作用于当前${state.space==='demo'?'演示':'正式'}空间。样本门槛用于过滤小样本，建议按业务调整。</p>
+    dialog('预警设置',`<p class="note">作用于全部主体。样本门槛用于过滤小样本，建议按业务调整。</p>
       <div class="formrow">${Object.entries(criteria).map(([key,title])=>field(title,`<input id="ix-${key}" type="number" min="1" max="${key.endsWith('Pct')?100:100000000}" step="1" value="${policy[key]}">`)).join('')}</div>
       <details open><summary>什么情况会提示</summary><p class="note">消耗达到门槛后，检查零转化、转化成本上涨、增支未增量、项目成本上涨或回访缺口。点击率下滑按两期展示量判断。回访未齐不比较项目成本。待核实占比同时要求留资数达标。最低转化数和项目数也用于新执行建议的评分。</p></details>
       <div class="between wrap">${btn('ix-default','填入默认值',null,'link')}<div class="tools">${btn('close','取消')}${btn('ix-save','保存设置',null,'btn primary')}</div></div>`);

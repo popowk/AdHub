@@ -19,10 +19,10 @@ export async function checkReports({page,click,byAction,heading,width,tool}){
   await width();
   await page.screenshot({path:'reports.png',fullPage:true});
   const report=await download(page,byAction,'rp-download');
-  assert.match(report.name,/demo-week-.*\.md$/);
+  assert.match(report.name,/live-week-.*\.md$/);
   assert.match(report.text,/投放周报/);
-  assert.match(report.text,/演示数据/);
-  const q={space:'demo',level:await page.inputValue('#level'),platform:await page.inputValue('#platform'),period:'week',date:await page.inputValue('#rp-date')};
+  assert.match(report.text,/正式空间/);
+  const q={space:'live',level:await page.inputValue('#level'),platform:await page.inputValue('#platform'),period:'week',date:await page.inputValue('#rp-date')};
   const weekly=await tool('get_report',q);
   const detail=await tool('get_review',weekly.query);
   const receipt=await tool('submit_suggestions',{source:'Web fixture',query:weekly.query,snapshot:detail.snapshot,reportPeriod:'week',
@@ -45,11 +45,11 @@ export async function checkReports({page,click,byAction,heading,width,tool}){
   await page.waitForSelector('[data-act=rp-tab][data-value=pending].on');
   await page.waitForSelector('.rp-issues');
   await width();
-  assert.equal(await page.locator('[data-act=rp-fill]').count(),0);
+  assert(await page.locator('[data-act=rp-fill]').count()>0);
   const list=await download(page,byAction,'rp-follow');
-  assert.match(list.name,/demo-CRM-.*\.csv$/);
+  assert.match(list.name,/AdHub-CRM-.*\.csv$/);
   assert.match(list.text,/数据空间/);
-  assert.match(list.text,/demo/);
+  assert.match(list.text,/live/);
   const issues=await download(page,byAction,'rp-export');
   assert.match(issues.text,/待核实/);
   await page.setViewportSize({width:1440,height:920});await width();

@@ -73,7 +73,9 @@ npm start
 
 打开 [本机工作台](http://127.0.0.1:8787)。默认仅监听本机，适合单人使用。共享电脑请设置 `ADHUB_PASSWORD`。默认数据库在项目下的 `data/adhub.sqlite`。Web 服务与本机 MCP 必须指向同一个数据库。
 
-首次打开会看到演示空间。使用左上角的选择器切换至正式空间。导入与平台同步始终写入正式空间。演示建议为模拟内容，正式空间中所有建议来自实际 MCP 调用。
+首次打开显示「全部主体」，没有数据时可配对投放助手或导入报表。点击左上角切换主体，手机上先打开菜单。同一主体下的多个广告账户一起统计，也可继续按账户筛选。浏览器会记住选择。配对变化后若原主体不存在，刷新会回到全部主体。
+
+本地推按商家 ID 归集，巨量广告按助手确认的公司名称归集，两个平台分开显示。未确认归属的报表列为「未标注主体」。切换只影响复盘和查询，已有任务、登录和投放设置保持不变。所有主体共用同一套登录权限。
 
 ## 修改登录密码
 
@@ -149,7 +151,7 @@ npm start
 
 「数据质量」按账户、层级和日期检查。从该账户该层级的首个报表日开始，已结束日完全没有记录时提示核实是否停投或漏报。零消耗行视为有报表，有记录的日期仍可能缺少个别投放对象。同一天两层都有记录时才显示计划减素材的消耗与转化差额，差异可能来自归因或导出范围。问题 CSV 按所选类型导出。
 
-- 少量记录可直接点「回填结果」，填写五项日汇总，核对原值与本次结果后确认。演示记录不能从此入口写入正式空间。
+- 少量记录可直接点「回填结果」，填写五项日汇总，核对原值与本次结果后确认。
 - 批量处理时下载「回访清单 · Excel」。账户和对象 ID 已设为文本，蓝色区域供销售填写，包含筛选范围内所有未填和待核实的记录。保留来源列和数据空间列，补齐后从「导入销售回访」导回。也可选择 CSV，用表格软件打开时请指定 ID 列为文本。
 
 「日报与周报」按北京时间自动汇总有投放记录且已经结束的日期和自然周（周一至周日）。启动时补算历史，服务运行时检查跨日和跨周，重新同步或补填回访后重算。报告保留计划和素材两套口径，支持按账户、平台筛选、选择历史日期、导出 Markdown 和打印。缺报、前后期账户范围不同时暂停环比。回访不齐或仍有线索待核实时暂停项目指标环比。
@@ -158,7 +160,7 @@ npm start
 
 ![同一工作台中的两份独立预算，均为演示数据](docs/goals.jpg)
 
-已有数据库自动增加目标表和策略表，演示空间与正式空间分开。正式空间没有预设预算。
+工作台没有预设预算。
 
 从「目标与预算 → 新建目标」或单条计划、素材详情开始，填写账户和对象 ID、起止日期、周期预算、目标数量与考核指标。可选填单位成本上限。对象 ID 留空时按所选账户的单个层级汇总。保存后锁定投放范围，仍可修改周期、额度和指标。相同范围的未归档目标不得重叠。账户、计划和素材可能覆盖相同的消耗，工作台分别展示，不做跨范围合计。
 
@@ -190,8 +192,6 @@ npm start
 4. 外部 AI 可用平台、指标、方向和关键词检索。引用时给 `submit_suggestions` 传 `strategyId` 和 `strategySnapshot`，每次只关联一条策略，可以同时关联投放目标。工作台拒绝平台或指标不匹配、已撤回或失效的引用。AI 不能编辑目标、预算、策略或人工决定。
 
 ## 素材库
-
-切换到演示空间即可查看 12 份示例档案和开场对比实验。示例数据不含真实视频。
 
 ![素材库与回访表现，图中均为演示数据](docs/library.jpg)
 
@@ -335,22 +335,22 @@ bearer_token_env_var = "ADHUB_MCP_TOKEN"
 - `get_cpa_breakdown` 按 `total` 读完各页。`comparable` 为真时，按 `contribution` 查看涨跌来源。`canCompare` 为假时只说明覆盖或样本限制。提交时附 `cpaSnapshot`，只选择本期有记录的对象。
 - `get_creative_review` 用 `matched` 和 `commonDates` 对照同平台的可比账户。`canSubmit` 为真时，可附 `creativeId` 和 `creativeSnapshot` 回传，每条 `target` 从对应账户的 `eligibleTargets` 中选择。
 
-试算示例为 `get_allocation` 传入 `{"space":"demo","platform":"ad","account":"8002","goal":"cpa","budgetCents":100000,"limitPct":10}`。默认区间截止昨天或更早的最新报表日。按 `total` 和 `offset` 读完计划。`todaySpend` 是今日已报消耗，`additional` 是可追加金额，`suggested` 是含今日已报消耗的单计划日总额。仅今天有记录的计划带 `todayOnly`，不能作为历史复盘对象。引用时将结果中的 `query`、`snapshot`、`allocation`、`allocationSnapshot` 一起传给 `submit_suggestions`。报表、当前日期、试算参数、关联目标或预警规则变化后须重新试算。今日消耗变化也会使试算过期，建议列表及详情会给出提醒，MCP 可读取 `allocationChanged`。
+试算示例为 `get_allocation` 传入 `{"space":"live","platform":"ad","account":"8002","goal":"cpa","budgetCents":100000,"limitPct":10}`。默认区间截止昨天或更早的最新报表日。按 `total` 和 `offset` 读完计划。`todaySpend` 是今日已报消耗，`additional` 是可追加金额，`suggested` 是含今日已报消耗的单计划日总额。仅今天有记录的计划带 `todayOnly`，不能作为历史复盘对象。引用时将结果中的 `query`、`snapshot`、`allocation`、`allocationSnapshot` 一起传给 `submit_suggestions`。报表、当前日期、试算参数、关联目标或预警规则变化后须重新试算。今日消耗变化也会使试算过期，建议列表及详情会给出提醒，MCP 可读取 `allocationChanged`。
 
-使用维度数据回传时，先调用 `get_analysis`，例如 `{"space":"demo","dimension":"lifecycle","platform":"ad"}`。按 `total` 和 `offset` 读取明细，用 `query` 调用 `get_review` 核对范围。提交建议时原样提供 `query`、`snapshot`，另把 `dimension` 写入 `analysisDimension`，并传回 `analysisSnapshot`。生命周期默认 `focus=ads`，可用 `focus=all` 查看综合口径。回传时带上返回的 `analysisFocus`。历史消耗、拆分、门槛等相关依据变化后需重新读取。若主要依据为调整记录或策略效果，先核实观察范围与同期变化，再读取同一投放对象的最新 `get_review` 后回传。所有新增查询均只读。
+使用维度数据回传时，先调用 `get_analysis`，例如 `{"space":"live","dimension":"lifecycle","platform":"ad"}`。按 `total` 和 `offset` 读取明细，用 `query` 调用 `get_review` 核对范围。提交建议时原样提供 `query`、`snapshot`，另把 `dimension` 写入 `analysisDimension`，并传回 `analysisSnapshot`。生命周期默认 `focus=ads`，可用 `focus=all` 查看综合口径。回传时带上返回的 `analysisFocus`。历史消耗、拆分、门槛等相关依据变化后需重新读取。若主要依据为调整记录或策略效果，先核实观察范围与同期变化，再读取同一投放对象的最新 `get_review` 后回传。所有新增查询均只读。
 
-要让建议出现在报告中，先调用 `get_report`，例如 `{"space":"demo","level":"plan","period":"week"}`。确认有数据，再把返回的 `query` 原样传给 `get_review` 和 `get_data_quality`。调用 `submit_suggestions` 时沿用 `get_review` 的 `query` 与 `snapshot`，另将 `get_report` 的 `period` 和 `snapshot` 分别写入 `reportPeriod`、`reportSnapshot`。数据或相关质量检查有变化时，需重新读取再分析。报告和建议详情都会标明旧建议的依据已变化。打开建议详情可跳转至原日期、平台、账户和层级的最新报告。
+要让建议出现在报告中，先调用 `get_report`，例如 `{"space":"live","level":"plan","period":"week"}`。确认有数据，再把返回的 `query` 原样传给 `get_review` 和 `get_data_quality`。调用 `submit_suggestions` 时沿用 `get_review` 的 `query` 与 `snapshot`，另将 `get_report` 的 `period` 和 `snapshot` 分别写入 `reportPeriod`、`reportSnapshot`。数据或相关质量检查有变化时，需重新读取再分析。报告和建议详情都会标明旧建议的依据已变化。打开建议详情可跳转至原日期、平台、账户和层级的最新报告。
 
 可复制给外部 AI 的试用指令
 
-> 通过 AdHub 的 get_catalog 查看 demo 空间。用 get_review 查询 demo 的 plan 层最近有报表的 7 天，再用 get_insights 的 focus=ads 查看预警，按账户用 get_cpa_breakdown 查明转化成本的涨跌来源。把最值得处理的一项建议用 submit_suggestions 回传，source 填客户端名称，最后报告回执 ID。不要修改投放。
+> 通过 AdHub 的 get_catalog 查看主体和账户，按指定主体的 ID 设置 subject。用 get_review 查询该主体的 plan 层最近有报表的 7 天，再用 get_insights 的 focus=ads 查看预警，按账户用 get_cpa_breakdown 查明转化成本的涨跌来源。把最值得处理的一项建议用 submit_suggestions 回传，source 填客户端名称，最后报告回执 ID。不要修改投放。
 
-切换到真实数据时将 `space` 指定为 `live`。平台为 `local` 或 `ad`，层级为 `plan` 或 `material`。每条建议用查询返回的对象 key 标记来源。以下为参数结构，query 与 snapshot 需要从同一次读取原样填入。
+`space` 仅支持 `live`。从 `get_catalog` 返回的 `subjects` 取 `id`，以字符串传给各查询的 `subject` 参数。省略时读取全部主体，MCP 独立调用不会自动继承浏览器内的选择。平台为 `local` 或 `ad`，层级为 `plan` 或 `material`。每条建议用查询返回的对象 key 标记来源。以下为参数结构，query 与 snapshot 需要从同一次读取原样填入。
 
 ```json
 {
   "source": "Codex",
-  "query": {"space":"demo","level":"plan","platform":"all","start":"2026-12-20","end":"2026-12-26"},
+  "query": {"space":"live","level":"plan","platform":"all","start":"2026-12-20","end":"2026-12-26"},
   "snapshot": "<get_review.snapshot>",
   "suggestions": [{
     "target": "<get_review.objects[i].key>",
@@ -456,6 +456,11 @@ CI 使用 Node.js 26 验证 npm 启动、PM2 单实例重启、HTTPS 反代请�
 - [Ocean Watch](https://github.com/westng/ocean-watch)、[AdOps Copilot](https://github.com/lhdswl/adops-copilot)、[Ad Trader](https://github.com/bettermen/ad-trader) 提供报表关联、分析与操作分离、导入归一化方面的思路。
 - [MCP 规范](https://modelcontextprotocol.io/specification/)与 [Codex 配置](https://developers.openai.com/codex/mcp/)。
 - 本地 SVG 图标源自 Lucide，许可见 [LICENSE-LUCIDE](LICENSE-LUCIDE)。
+
+### 0.6.11 主体切换
+
+- 报表、导出、素材、目标与建议可按主体查看。复制分析指令会携带当前主体。
+- 不再生成演示数据。首次升级自动移除原演示空间的报表和示例内容，保留正式记录与上传原片。
 
 ### 0.6.10 登录识别、备注和历史续采
 

@@ -49,7 +49,7 @@ export function budgetDialog({state,info,dialog,modal,field,selectField,dateFiel
         </tbody></table></div><details><summary>查看分配口径</summary>
           <p class="note">仅比较每天有报表、消耗不少于 ${cash(r.policy.minSpend)} 且至少有 ${r.minimum} 个${metrics[r.unit]}的计划。按有效项目成本分配时，需全量回访并完成核实。今日总预算先扣除已报消耗，剩余部分受账户目标的剩余日均额度限制。按历史消耗占比分给计划，并应用各计划的剩余日均额度。仅对限额后的余额调配，从高于整体单位成本的计划调给低于整体的计划。试算日总额等于今日已报消耗加可追加金额。缺少今日记录时显示横线，已报金额可能低于实时消耗。请核对各计划的实际预算、投放状态和转化目标。</p></details>
         <div class="d-actions wrap"><button class="btn" type="button" id="al-export">导出试算</button><button class="btn" type="button" id="al-copy">复制 AI 复核指令</button>${btn('close','完成',null,'btn primary')}</div>`;
-      $('#al-copy').onclick=()=>copy(`用 AdHub MCP 的 get_allocation 查询 ${JSON.stringify({...r.query,...r.allocation})}，按 total 和 offset 读完计划。核对 get_goals、get_data_quality 和 get_insights 的 drivers。若 allocationSnapshot 不等于 ${r.allocationSnapshot} 请说明数据已变化并重算。若目标的 progress.syncDays 非空，先补齐日报，暂停调配建议。核对今日已报消耗、可追加金额、目标限额、暂留和试算日总额。未上报不代表零消耗，请提示核实实时消耗。若已超预算则不再追加。todayOnly 为真的计划不在历史范围，不对其提交单独建议。用返回的 query、snapshot、allocation、allocationSnapshot 调用 submit_suggestions，写明依据、调配金额、回退条件，仅提交建议，不执行。演示空间只用于测试。`);
+      $('#al-copy').onclick=()=>copy(`用 AdHub MCP 的 get_allocation 查询 ${JSON.stringify({...r.query,...r.allocation})}，按 total 和 offset 读完计划。核对 get_goals、get_data_quality 和 get_insights 的 drivers。若 allocationSnapshot 不等于 ${r.allocationSnapshot} 请说明数据已变化并重算。若目标的 progress.syncDays 非空，先补齐日报，暂停调配建议。核对今日已报消耗、可追加金额、目标限额、暂留和试算日总额。未上报不代表零消耗，请提示核实实时消耗。若已超预算则不再追加。todayOnly 为真的计划不在历史范围，不对其提交单独建议。用返回的 query、snapshot、allocation、allocationSnapshot 调用 submit_suggestions，写明依据、调配金额、回退条件，仅提交建议，不执行。`);
       const exportBtn=$('#al-export');
       exportBtn.onclick=async()=>{
         exportBtn.disabled=true;

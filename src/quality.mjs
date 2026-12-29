@@ -1,3 +1,4 @@
+import {filterAccounts} from './subjects.mjs';
 import { fields } from './feedback.mjs';
 import { aggregate,dayNow,digest,num,pick,resolveQuery,shift,span,targetKey } from './domain.mjs';
 
@@ -58,6 +59,7 @@ export function qualityStore(db,{catalog,records,journal}){
     const where=['space=?','level=?','day BETWEEN ? AND ?'],args=[space,level==='plan'?'material':'plan',start,end];
     if(platform!=='all'){where.push('platform=?');args.push(platform)}
     if(account){where.push('account=?');args.push(account)}
+    filterAccounts(where,args);
     const other=query.objectId?[]:db.prepare(`SELECT day,platform,account,SUM(cents) cents,SUM(conversions) conversions
       FROM facts WHERE ${where.join(' AND ')} GROUP BY day,platform,account ORDER BY day,platform,account`).all(...args);
     const result=inspectQuality(query,rows,accounts,other,today);

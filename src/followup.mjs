@@ -95,7 +95,7 @@ export async function followupWorkbook(rows,space){
       <Override PartName="/xl/styles.xml" ContentType="${xlsx}styles+xml"/>
       <Override PartName="/xl/worksheets/sheet1.xml" ContentType="${xlsx}worksheet+xml"/></Types>`,
     '_rels/.rels':rels([['officeDocument','xl/workbook.xml']]),
-    'xl/workbook.xml':xml+`<workbook xmlns="${main}" xmlns:r="${links}"><sheets><sheet name="${space==='demo'?'演示回访':'销售回访'}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    'xl/workbook.xml':xml+`<workbook xmlns="${main}" xmlns:r="${links}"><sheets><sheet name="销售回访" sheetId="1" r:id="rId1"/></sheets></workbook>`,
     'xl/_rels/workbook.xml.rels':rels([['worksheet','worksheets/sheet1.xml'],['styles','styles.xml']]),
     'xl/styles.xml':styles,
     'xl/worksheets/sheet1.xml':table

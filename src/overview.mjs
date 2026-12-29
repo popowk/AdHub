@@ -1,3 +1,4 @@
+import {ideaClause} from './subjects.mjs';
 import { dayNow,resolveQuery,span } from './domain.mjs';
 
 // Another account's report on the same day cannot fill a gap in this one.
@@ -42,7 +43,7 @@ export function pendingIdeas(db,q){
     SELECT id,json_extract(payload,'$.title') title,json_extract(payload,'$.priority') priority,
       json_extract(payload,'$.targetName') targetName,json_extract(payload,'$.target') target,
       json_extract(payload,'$.query') scope
-    FROM ideas WHERE space=? AND status='new'
+    FROM ideas WHERE space=? AND status='new'${ideaClause()}
   )
   SELECT * FROM pending
     WHERE json_extract(scope,'$.level')=?
