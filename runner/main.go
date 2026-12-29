@@ -20,7 +20,11 @@ import (
 )
 
 const service="AdHub Runner · ad.tmd.pet"
-type Config struct{Timing; Items,Catalog []Account; Profiles []Profile; Auto bool; Path string}
+type Config struct{Timing; Items,Catalog []Account; Profiles []Profile; Auto bool; Path string
+ // Transient controller state is never persisted in accounts.json.
+ noteDirty,repairDraft bool
+ notice string
+}
 var dir string
 func logLine(msg string){
  path:=filepath.Join(dir,"sync.log")
@@ -77,9 +81,9 @@ func post(key string,data []byte)(dailyResult,error){
 func syncOne(ctx context.Context,a Account,preview bool)(string,error){
  key,e:=keyring.Get(service,a.ID)
  if e!=nil||len(key)!=64{return "",errors.New("请重新配对当前账户")}
- if m:=lookup(ctx,a.ID);m.Merchant!=a.Merchant||m.ID!=a.ID{
+ if err:=verifyForSync(ctx,a,lookup(ctx,a.ID),reenterAd);err!=nil{
   _,_=post(key,[]byte(quote(map[string]string{"account":a.ID,"failure":"login"})))
-  return "",errors.New("登录失效或商家归属改变，已跳过，请重新扫描")
+  return "",err
  }
  today:=time.Now().UTC().Add(8*time.Hour).Format("2006-01-02")
  if !a.isAd(){return syncLocal(ctx,a,today,preview,func(data []byte)(dailyResult,error){return post(key,data)},collectLocal)}
@@ -127,6 +131,7 @@ func run(daily bool)error{
  err=controller(func(ctx context.Context)error{
    draft:=cfg
    draft.Catalog=append([]Account(nil),cfg.Catalog...)
+   draft.Profiles=append([]Profile(nil),cfg.Profiles...)
    var warning string
    // Render the controls before discovery, including on the first launch.
    quick:=len(os.Args)<2||os.Args[1]!="--updated"
@@ -134,12 +139,16 @@ func run(daily bool)error{
    for {
     choice,err=choose(ctx,draft.Catalog,warning,draft,quick,len(cfg.Catalog)>0)
     if err!=nil{return err}
-    if choice.Op=="scan"||choice.Op=="add"||choice.Op=="source"||choice.Op=="login"{
+    draft.notice=""
+    if e:=draft.editNotes(choice.Notes);e!=nil{warning=e.Error();quick=false;continue}
+    if choice.Op=="scan"||choice.Op=="add"||choice.Op=="source"||choice.Op=="login"||choice.Op=="identify"{
      if e:=draft.mark(choice.IDs);e!=nil{return e}
      draft.Auto=choice.Auto;draft.Timing=choice.Timing
      quick=false
+     draft.noteDirty=draft.noteDirty||len(choice.Notes)>0
+     draft.repairDraft=choice.Repair
      warning,err=discoverInBackground(ctx,&draft,choice)
-     if err!=nil{warning=err.Error()}
+     if err!=nil{warning=err.Error()}else if choice.Op=="identify"{draft.notice="已识别登录账号，保留原有备注和勾选。"}
      if warning!=""{logLine(warning)}
      if ctx.Err()!=nil{return errors.New("已取消扫描")}
      continue

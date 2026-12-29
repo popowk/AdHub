@@ -21,6 +21,7 @@ var advertisingScript string
 
 const adOrigin="https://ad.oceanengine.com"
 const portalOrigin="https://business.oceanengine.com"
+const adAccountsPath="/ebp/account-manage/smart/ad/bidding/all?tab=account&ebpid="
 func (a Account) isAd()bool{return strings.HasPrefix(a.ID,"ad:")}
 func (a Account) confirmed()bool{
  if a.isAd(){return valid.MatchString(a.ID[3:])&&a.Title!=""&&a.Merchant=="ad:"+a.Title}
@@ -81,6 +82,28 @@ func lookup(ctx context.Context,id string)Account{
  if readWorkbench(ctx,"subject",raw,&a)!=nil||!a.confirmed()||a.ID!=id{return Account{}}
  return a
 }
+// Reuse the normal workbench sign-in only for the selected advertiser.
+// An explicit merchant mismatch is final and must never trigger a switch.
+func reenterAd(ctx context.Context,a Account)Account{
+ if !a.isAd()||!a.confirmed(){return Account{}}
+ window,cancel:=context.WithTimeout(ctx,90*time.Second);defer cancel()
+ if seed(window,false)!="workbench"{return Account{}}
+ var d directoryResult
+ if readWorkbench(window,"organizations","",&d)!=nil{return Account{}}
+ for _,org:=range d.Orgs{
+  if window.Err()!=nil{break}
+  if !valid.MatchString(org){continue}
+  entry:=entrance{portalOrigin+adAccountsPath+org,org,"ad",a.ID[3:]}
+  if entry.open(window){return lookup(window,a.ID)}
+ }
+ return Account{}
+}
+func verifyForSync(ctx context.Context,a,current Account,reenter func(context.Context,Account)Account)error{
+ if current.ID==""&&a.isAd()&&a.confirmed()&&ctx.Err()==nil{current=reenter(ctx,a)}
+ if !current.confirmed()||current.ID!=a.ID{return errors.New("未能核对登录和账户信息，已跳过。请重新扫描，仍失败时重新登录")}
+ if current.Merchant!=a.Merchant{return errors.New("账户主体与保存时不一致，已跳过，请重新扫描后核对主体")}
+ return nil
+}
 func workbench(ctx context.Context,saved []Account)([]Account,string){
  var d directoryResult
  if readWorkbench(ctx,"portal","",&d)!=nil||len(d.Orgs)==0{return nil,"升级版组织目录未加载"}
@@ -100,7 +123,7 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
  for _,org:=range d.Orgs{
   if !valid.MatchString(org){continue}
   for _,view:=range []struct{kind,label,path string}{
-   {"ad","巨量广告","/ebp/account-manage/smart/ad/bidding/all?tab=account&ebpid="},
+   {"ad","巨量广告",adAccountsPath},
    {"local","本地推","/ebp/account-manage/bentham/standard/all/account?ebpid="},
   }{
    var page directoryResult

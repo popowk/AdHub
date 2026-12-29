@@ -38,7 +38,12 @@ async function selectReportDates(target,ui){
       const buttons=all('.ovui-date__header-'+dir+'-'+unit+':not(.ovui-date__header-'+dir+'-icon--hidden)');
       if(buttons.length!==1)throw Error('日历翻页按钮不明确');
       click(buttons[0]);
-      await wait(()=>cells().length&&cells()[0].title!==list[0].title,'日历翻页失败',3000);
+      // The picker reuses cells when two months start on the same weekday.
+      // Compare the rendered month with the number captured before the click.
+      await wait(()=>{
+        const first=cells()[0];
+        return first&&(dir==='prev'?month(first.title)<a:month(first.title)>a);
+      },'日历翻页失败',3000);
     }
     throw Error('日期不在可查询范围');
   }
@@ -82,6 +87,24 @@ function confirmedEmpty(all,clean){
   });
 }
 
+// Split only a rejected read, never an unacknowledged write. Both smaller
+// ranges must independently reconcile before returning one original window.
+async function readCheckedRange(range,load,depth=0){
+  try{return await load(range)}
+  catch(error){
+    if(depth>=2||range.start===range.end||!['重复的日期和对象 ID','明细数量与汇总不符','翻页期间汇总有变化，等待重新核对'].includes(error.message))throw error;
+    const first=Date.parse(range.start)/86400000,last=Date.parse(range.end)/86400000;
+    const mid=Math.floor((first+last)/2),iso=d=>new Date(d*86400000).toISOString().slice(0,10);
+    const left=await readCheckedRange({start:range.start,end:iso(mid)},load,depth+1);
+    const right=await readCheckedRange({start:iso(mid+1),end:range.end},load,depth+1);
+    if(left.account!==right.account||left.today!==right.today||left.start!==range.start||left.end!==iso(mid)||
+       right.start!==iso(mid+1)||right.end!==range.end||!left.backfill||!right.backfill||
+       left.metric&&right.metric&&left.metric!==right.metric)throw Error('分段报表账户、日期或口径变化');
+    return {...left,end:range.end,empty:left.empty&&right.empty,metric:left.metric||right.metric,
+      project:left.project.concat(right.project),video:left.video.concat(right.video)};
+  }
+}
+
 // Runs in a separate Chromium world. Only read the visible standard report.
 // Only report tabs, the date picker, video dimension and pagination are used.
 async function collect(account,today,preview=false,history=null){
@@ -93,7 +116,7 @@ async function collect(account,today,preview=false,history=null){
   const requireValue=(ok,m)=>{if(!ok)throw Error(m)};
   const checkAccount=()=>{
     requireValue(location.origin==='https://localads.chengzijianzhan.cn'&&location.pathname==='/lamp/pc/data2/standard'&&
-      new URL(location.href).searchParams.get('advid')===account,'请重新登录本地推');
+      accountFrom(location.href)===account,'请重新登录本地推');
     const labels=all('button.ovui-dropdown-button,[role="button"].ovui-dropdown-button').map(n=>text(n).match(/ID[:：]\s*(\d+)/)?.[1]).filter(Boolean);
     requireValue(labels.length===1&&labels[0]===account,'当前登录账户与任务不匹配');
   };
@@ -111,7 +134,7 @@ async function collect(account,today,preview=false,history=null){
   const busy=()=>all('.ovui-spin__block').length>0;
   const readDate=placeholder=>all('input[placeholder="'+placeholder+'"]')[0]?.value;
   const day=offset=>new Date(Date.parse(today)+offset*86400000).toISOString().slice(0,10);
-  const target=history||{start:day(-6),end:preview?today:day(-1)};
+  let target=history||{start:day(-6),end:preview?today:day(-1)};
   const dates=()=>{
     const start=readDate('开始时间'),end=readDate('结束时间');
     requireValue(all('input.ovui-input').some(n=>n.value==='分日')&&/^\d{4}-\d\d-\d\d$/.test(start)&&
@@ -136,7 +159,16 @@ async function collect(account,today,preview=false,history=null){
       if(!option.classList.contains('ovui-radio-item--checked'))option.click();
     }
     const rows=[],seen=new Set();
-    let total,summary,metric,last='',range;
+    let total,summary,metric,last='',range,resized=false;
+    const pagination='.oc-pagination ';
+    const activePage=()=>all(pagination+'.ovui-page-turner__item--active')[0];
+    // The report keeps the current page on some tab and page-size changes.
+    if(activePage()&&text(activePage())!=='1'){
+      const first=all(pagination+'.ovui-page-turner__item').find(n=>text(n)==='1');
+      requireValue(first,'无法回到报表第一页');
+      first.click();
+      await wait(()=>!busy()&&activePage()&&text(activePage())==='1','报表第一页未就绪');
+    }
     for(let page=1;page<=1000;page++){
       if(page>1){
         const next=all('.oc-pagination .ovui-page-turner__item').find(n=>text(n)===String(page));
@@ -153,16 +185,21 @@ async function collect(account,today,preview=false,history=null){
           return;
         }
         emptySince=0;
-        const n=table(),idx=all('.ovui-page-turner__item--active')[0];
+        const n=table(),idx=activePage();
         if(!n||clean(n.rows[0].cells[0])!==name||(idx&&text(idx)!==String(page))){snapshot='';return}
         const col=Array.from(n.rows[0].cells,clean).indexOf('时间-天');
         if(col>=0&&Array.from(n.rows).slice(2).some(r=>{const d=text(r.cells[col]);return d<target.start||d>target.end})){snapshot='';return}
-        const key=n.innerText;
+        // A new page number can be rendered while the old, asynchronously
+        // enriched rows are still visible. Use IDs and dates to detect a turn.
+        const ids=Array.from(n.rows).slice(2).map(r=>text(r.cells[0]).match(/ID[:：]\s*(\d+)\s*$/i)?.[1]);
+        if(col<0||ids.some(id=>!id)){snapshot='';return}
+        const key=JSON.stringify(ids.map((id,i)=>[id,text(n.rows[i+2].cells[col])]));
         if(key===last)return;
-        if(key!==snapshot){snapshot=key;return}
+        const current=key+n.innerText;
+        if(current!==snapshot){snapshot=current;return}
+        last=key;
         return n;
       },name+'报表未就绪、空表未确认或翻页未完成');
-      last=snapshot;
       checkAccount();
       if(video)requireValue(all('.ovui-radio-item--checked').some(n=>clean(n)==='视频'),'视频维度未选中');
       const current=dates();
@@ -182,6 +219,22 @@ async function collect(account,today,preview=false,history=null){
       const cols=['消耗(元)','展示次数','点击次数',conversion].map(get);
       const values=r=>cols.map((i,k)=>number(text(r.cells[i]),k===0));
       const count=Number(clean(sum.cells[0]).match(/^共([\d,]+)条数据$/)?.[1]?.replaceAll(',',''));
+      const sizeField=()=>all(pagination+'.ovui-select__input input');
+      if(page===1&&!resized&&count>lines.length&&sizeField().length===1&&/^(10|20|50)条\/页$/.test(sizeField()[0].value)){
+        resized=true;
+        const field=sizeField()[0];
+        field.click();
+        const options=await wait(()=>{
+          const entries=all('.ovui-option').filter(n=>/^\d+条\/页$/.test(clean(n)));
+          return entries.length&&entries.filter(n=>clean(n)==='100条/页');
+        },'报表分页选项未就绪',2500).catch(()=>[]);
+        if(options.length===1){
+          options[0].click();
+          await wait(()=>!busy()&&sizeField()[0]?.value==='100条/页'&&table()?.rows.length===2+Math.min(count,100),'报表分页大小未生效',8000);
+          last='';page=0;continue;
+        }
+        field.blur();
+      }
       total??=count;
       summary??=values(sum);
       requireValue(count===total&&total>0&&total<=30000&&metric===conversion,'明细总数或指标在翻页时变化');
@@ -210,14 +263,18 @@ async function collect(account,today,preview=false,history=null){
     await wait(()=>tab('项目')&&tab('素材')&&!busy()&&readDate('开始时间')&&readDate('结束时间')&&
       all('button.ovui-dropdown-button,[role="button"].ovui-dropdown-button').some(n=>text(n).includes(account)),'请检查本地推登录状态和标准投放权限');
     checkAccount();
-    await selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause});
-    const project=await read('项目'),video=await read('素材');
-    requireValue(project.start===video.start&&project.end===video.end&&
-      (!project.metric||!video.metric||project.metric===video.metric),'两份报表的日期或转化口径不一致');
-    const empty=!!project.empty&&!!video.empty;
-    return {account,today,start:project.start,end:history?target.end:day(-1),historyVersion:1,
-      ...(history?{backfill:true}:{}),empty,metric:project.metric||video.metric,project:project.rows,video:video.rows,
-      ...(preview&&!empty?{preview:{project:project.totals,video:video.totals}}:{})};
+    const load=async period=>{
+      target=period;
+      await selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause});
+      const project=await read('项目'),video=await read('素材');
+      requireValue(project.start===video.start&&project.end===video.end&&
+        (!project.metric||!video.metric||project.metric===video.metric),'两份报表的日期或转化口径不一致');
+      const empty=!!project.empty&&!!video.empty;
+      return {account,today,start:project.start,end:history?target.end:day(-1),historyVersion:1,
+        ...(history?{backfill:true}:{}),empty,metric:project.metric||video.metric,project:project.rows,video:video.rows,
+        ...(preview&&!empty?{preview:{project:project.totals,video:video.totals}}:{})};
+    };
+    return await (history?readCheckedRange(target,load):load(target));
   }catch(e){return {error:e.message.slice(0,90)}}
 }
-module.exports={accountFrom,reportURL,collect,confirmedEmpty,selectReportDates};
+module.exports={accountFrom,reportURL,collect,confirmedEmpty,selectReportDates,readCheckedRange};

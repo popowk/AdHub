@@ -87,7 +87,7 @@ func pairAccounts(draft *Config,previous map[string]string,repair bool,summary *
     if !interactive&&errors.Is(e,needLogin){return needLogin}
     pending=pending[1:]
     if e!=nil{
-     *summary=append(*summary,a.Name+" · "+e.Error())
+     *summary=append(*summary,a.label()+" · "+e.Error())
      if previous[a.ID]!=a.Merchant{draft.Catalog[i].Active=false;continue}
     }
     count++
@@ -101,7 +101,7 @@ func pairAccounts(draft *Config,previous map[string]string,repair bool,summary *
 
 // This local receipt contains totals only. Detailed per-account results stay
 // in the normal synchronization log, including reasons for skipped accounts.
-type reportReceipt struct{At int64; Total,Finished,Success int; Running bool}
+type reportReceipt struct{At int64; Total,Finished,Success,Partial int; Running bool}
 func (r reportReceipt)save(){
  if dir==""{return}
  p:=filepath.Join(dir,"last-report.json")
@@ -120,5 +120,12 @@ func lastReport()string{
   if err==nil{unlock()}
   return when+" · 上次后台整理中断，请重新整理"
  }
- return fmt.Sprintf("%s · 上次后台整理 %d 户 · 成功 %d 户 · 未完成 %d 户",when,r.Total,r.Success,r.Total-r.Success)
+ return when+" · 上次"+r.summary()
+}
+
+func (r reportReceipt) summary()string{
+ if r.Partial>0{
+  return fmt.Sprintf("后台整理 %d 户 · 成功 %d 户 · 已同步，历史待补 %d 户 · 失败 %d 户",r.Total,r.Success,r.Partial,r.Total-r.Success-r.Partial)
+ }
+ return fmt.Sprintf("后台整理 %d 户 · 成功 %d 户 · 未完成 %d 户",r.Total,r.Success,r.Total-r.Success)
 }

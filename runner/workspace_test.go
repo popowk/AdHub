@@ -18,7 +18,9 @@ func TestUpgradedWorkbench(t *testing.T){
   w.Header().Set("Content-Type","text/html;charset=utf-8")
   switch r.URL.Path{
   case "/ebp/":
-   fmt.Fprint(w,`<div class="org-select-panel"><button class="org-select-panel__pill">升级版组织</button>
+   fmt.Fprint(w,`<div class="ebp-header-account-info"><div class="bp-tree-container">这是组织名</div></div>
+   <span class="contont-bottom-user-info-name">测试昵称</span>
+   <div class="org-select-panel"><button class="org-select-panel__pill">升级版组织</button>
    <div class="org-card"><span class="org-card__id">ID：888881</span></div>
    <button class="org-select-panel__pill">非升级版组织分配的账户</button>
    <div class="org-select-panel__biz-tabs"><div class="ebp-main-tool-tabs__tab ebp-main-tool-tabs__tab--active">巨量本地推</div></div>
@@ -55,7 +57,12 @@ func TestUpgradedWorkbench(t *testing.T){
    if e:=nav(ctx,srv.URL+path);e!=nil{t.Fatal(e)}
    if e:=readWorkbench(ctx,mode,id,out);e!=nil{t.Fatal(e)}
   }
+  var hint loginIdentity
+  check("/ebp/?ebpid=888880","identity","",&hint)
+  if hint.Nickname!="测试昵称"{t.Fatal("login confused with organization",hint)}
   var portal directoryResult
+  check("/ebp/?ebpid=888880","organizations","",&portal)
+  if len(portal.Orgs)!=2||len(portal.Rows)!=0{t.Fatal("unexpected cross-product lookup",portal)}
   check("/ebp/?ebpid=888880","portal","",&portal)
   if len(portal.Orgs)!=2||len(portal.Rows)!=1||portal.Rows[0].ID!="999991"{t.Fatalf("portal %+v",portal)}
   for _,c:=range []struct{path,kind,key string}{{"smart/ad/bidding/all","ad","ad:"+id},{"bentham/standard/all/account","local",id}}{
@@ -71,6 +78,9 @@ func TestUpgradedWorkbench(t *testing.T){
   var a Account
   check("/ac_info/?aadvid="+id,"subject",id,&a)
   if !a.confirmed()||a.Title!="测试企业"||a.ID!="ad:"+id{t.Fatal(a)}
+  var ambiguous Account
+  check("/ac_info/?aadvid="+id+"&aadvid=88888","subject",id,&ambiguous)
+  if ambiguous.confirmed(){t.Fatal("ambiguous URL")}
   for _,suffix:=range []string{"","/search"}{
    if e:=nav(ctx,srv.URL+promo+suffix+"?aadvid="+id);e!=nil{return e}
    var result struct{Rows,Live []projectRow;Error string}

@@ -14,7 +14,7 @@ import (
 )
 
 // The empty ID keeps the pre-0.6.5 Chrome directory. Labels are never paths.
-type Profile struct{ID,Name string}
+type Profile struct{ID,Name,Remark string}
 var profileID=regexp.MustCompile("^[0-9a-f]{32}$")
 func profileDir(id string)(string,error){
  if id==""{return filepath.Join(dir,"Chrome"),nil}
@@ -32,8 +32,10 @@ func (cfg *Config) prepare()error{
   for i:=range cfg.Catalog{cfg.Catalog[i].Active=true}
  }
  known:=map[string]bool{}
- for _,p:=range cfg.Profiles{
+ for i,p:=range cfg.Profiles{
   if _,e:=profileDir(p.ID);e!=nil||known[p.ID]{return errors.New("登录账号配置异常")}
+  if p.Name==""{cfg.Profiles[i].Name=fallbackLogin(i)}
+  if p.Name!=""&&p.Name!=fallbackLogin(i)&&p.Remark==""{cfg.Profiles[i].Remark=p.Name}
   known[p.ID]=true
  }
  if !known[""]{return errors.New("默认账号配置缺失")}
@@ -62,10 +64,13 @@ func (cfg *Config) mark(ids []string)error{
 }
 func (cfg *Config) replaceProfile(p Profile,rows []Account){
  if len(rows)==0{return}
+ notes:=map[string]string{}
+ for _,old:=range cfg.Catalog{if old.Profile==p.ID{notes[old.ID+"/"+old.Merchant]=old.Remark}}
  seen:=map[string]bool{}
  var catalog []Account
  for _,a:=range rows{
   a.Profile=p.ID
+  a.Remark=notes[a.ID+"/"+a.Merchant]
   seen[a.ID]=true
   catalog=append(catalog,a)
  }
@@ -106,16 +111,21 @@ func scanProfile(parent context.Context,p Profile,loginFirst bool,read func(cont
 func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
  var p Profile
  if c.Op=="add"{
-  label:=strings.TrimSpace(c.Name)
-  if label==""{label=fmt.Sprintf("登录账号 %d",len(cfg.Profiles)+1)}
-  if len([]rune(label))>40{return "",errors.New("账号备注过长")}
-  for _,old:=range cfg.Profiles{if old.Name==label{return "",errors.New("请使用不同的账号备注")}}
+  note,err:=checkedNote(c.Name);if err!=nil{return "",err}
+  label:=note
+  if label==""{label=fallbackLogin(len(cfg.Profiles))}
+  for _,old:=range cfg.Profiles{if note!=""&&old.Remark==note{return "",errors.New("请使用不同的账号备注")}}
   key:=make([]byte,16)
   if _,err:=rand.Read(key);err!=nil{return "",err}
-  p=Profile{ID:hex.EncodeToString(key),Name:label}
+  p=Profile{ID:hex.EncodeToString(key),Name:label,Remark:note}
  }else{
   for _,old:=range cfg.Profiles{if old.ID==c.Profile{p=old}}
   if p.Name==""{return "",errors.New("未找到登录账号")}
+ }
+ if c.Op=="identify"{
+  err:=withProfile(ctx,p,true,func(tab context.Context)error{return p.identify(tab,accounts(cfg.Catalog,p.ID,false))})
+  if ctx.Err()!=nil{return "",errors.New("已停止识别，保留原有设置")}
+  return "",err
  }
  var warning string
  var rows []Account
@@ -142,7 +152,9 @@ func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
     if evaluate(tab,"location.origin==='https://business.oceanengine.com' && location.pathname==='/login' && /登录|验证码/.test(document.body.innerText)",&expired,3*time.Second)==nil&&expired{return needLogin}
     return errors.New("工作台加载失败，登录状态未确认。请重试或点击「重新登录」。")
    }
+   identity:=workbenchIdentity(tab,first)
    rows,warning=scan(tab,saved,first)
+   if tab.Err()==nil{_=identifyProfile(tab,p.ID,first,rows,identity)}
   }
   return nil
  })
@@ -158,6 +170,7 @@ func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
 }
 
 var readAndSync=syncOne
+var identifySaved=func(tab context.Context,p Profile,rows []Account)error{return p.identify(tab,rows)}
 func collectProfiles(cfg Config)error{
  receipt:=reportReceipt{Running:true}
  for _,a:=range cfg.Catalog{if a.Active{receipt.Total++}}
@@ -168,13 +181,21 @@ func collectProfiles(cfg Config)error{
   rows:=accounts(cfg.Catalog,p.ID,true)
   if len(rows)==0{continue}
   processed:=0
+  hint:=loginHints()[p.ID]
   err:=withProfile(context.Background(),p,true,func(tab context.Context)error{
+   if hint==(loginIdentity{}){
+    if identifySaved(tab,p,rows)==nil{hint=loginHints()[p.ID]}
+   }
    for _,a:=range rows{
     if tab.Err()!=nil{return errors.New("整理中断")}
     status,e:=readAndSync(tab,a,cfg.Preview)
-    if e!=nil{status=e.Error()}else{receipt.Success++}
+    var pending *pendingHistory
+    if e!=nil{
+     status=e.Error()
+     if errors.As(e,&pending){receipt.Partial++}
+    }else{receipt.Success++}
     product:="本地推";if a.isAd(){product="巨量广告"}
-    logLine(p.Name+" · "+product+" · "+a.Title+" / "+a.Name+" ("+strings.TrimPrefix(a.ID,"ad:")+") · "+status)
+    logLine(p.label(hint)+" · "+product+" · "+a.Title+" / "+a.label()+" ("+strings.TrimPrefix(a.ID,"ad:")+") · "+status)
     processed++
     receipt.Finished++
     receipt.save()
@@ -182,13 +203,13 @@ func collectProfiles(cfg Config)error{
    return nil
   })
   if err!=nil{
-   logLine(p.Name+" · "+err.Error())
+   logLine(p.label(hint)+" · "+err.Error())
    receipt.Finished+=len(rows)-processed
    receipt.save()
   }
  }
  receipt.Running=false
  receipt.save()
- logLine(fmt.Sprintf("后台整理结束 · 成功 %d 户 · 未完成 %d 户",receipt.Success,receipt.Total-receipt.Success))
+ logLine("后台整理结束 · "+receipt.summary())
  return nil
 }

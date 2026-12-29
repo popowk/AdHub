@@ -17,10 +17,26 @@ async function discover(mode,id) {
       /^[1-9]\d{4,24}$/.test(new URL(location.href).searchParams.get('ebpid')||''))return ['workbench'];
     return [];
   }
-  if(location.origin!==local||!/^\/lamp\/pc\/account\/?$/.test(location.pathname)||new URL(location.href).searchParams.get('advid')!==id)return null;
+  const advertisers=new URL(location.href).searchParams.getAll('advid');
+  if(location.origin!==local||!/^\/lamp\/pc\/account\/?$/.test(location.pathname)||advertisers.length!==1||advertisers[0]!==id)return null;
   const header=()=>list('button.ovui-dropdown-button,[role=button].ovui-dropdown-button').find(n=>ids([n])[0]===id);
   const button=await wait(header);
   if(!button)return null;
+  if(mode==='identity'){
+    // Read only the login section of the confirmed account. Pass neither a
+    // full phone number nor a full personal login ID back to the controller.
+    return await wait(()=>{
+      const fields=list('.account-info .login-info .info-item');
+      const field=key=>{
+        const matches=fields.filter(el=>el.querySelector('.name')?.innerText.trim().replace(/\s/g,'')===key);
+        return matches.length===1?matches[0].querySelector('.value')?.innerText.trim()||'':'';
+      };
+      const phone=field('手机号').replace(/^\+86\s*/,'').replace(/[\s-]/g,''),uid=field('登录ID');
+      const mobile=/^1\d{2}[\d*]{4}\d{4}$/.test(phone)?phone.slice(0,3)+'****'+phone.slice(-4):'';
+      const tail=/^\d{5,25}$/.test(uid)?uid.slice(-4):'';
+      if(header()&&(mobile||tail))return {mobile,tail};
+    },12)||null;
+  }
   if(mode==='directory'){
     for(let n=button,i=0;n&&i<4;n=n.parentElement,i++){
       n.dispatchEvent(new MouseEvent('mouseover',{bubbles:true}));
