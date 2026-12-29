@@ -42,11 +42,14 @@ func TestRunner(t *testing.T){
   var a Account
   if e:=inspect(ctx,"merchant",id,&a);e!=nil||a.Merchant!="12345678"{t.Fatalf("merchant %v %v",a,e)}
   if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?advid="+id);e!=nil{return e}
-  var r struct{Project,Video []any;Error string}
-  if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07')})()",&r,50000000000);e!=nil||len(r.Project)!=2||len(r.Video)!=2{t.Fatalf("read %v %v",e,r)}
+  var r struct{Project,Video []any;Error string;Preview struct{Project,Video struct{Cents int}}}
+  if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',true)})()",&r,50000000000);e!=nil||len(r.Project)!=2||len(r.Video)!=2||r.Preview.Project.Cents!=441||r.Preview.Video.Cents!=441{t.Fatalf("read %v %v",e,r)}
   a.Active=true
-  choice,err:=choose(ctx,[]Account{a},"",false,true,true)
+  choice,err:=choose(ctx,[]Account{a},"",Config{},true,true)
   if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatalf("account selection %v %v",choice,err)}
+  setup=strings.Replace(setup,"</script>",`q('#rate').value='60';q('#clock').value='08:15';q('#preview').checked=true;q('#save').click();</script>`,1)
+  choice,err=choose(ctx,[]Account{a},"",Config{},false,true)
+  if err!=nil||choice.Op!="save"||!choice.Auto||!choice.Preview||choice.Minutes!=60||choice.Clock!="08:15"{t.Fatalf("hourly save %v %v",choice,err)}
   return nil
  })
  if err!=nil||pid<=0{t.Fatalf("browser %d %v",pid,err)}

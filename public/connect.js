@@ -1,12 +1,17 @@
 import {$,e,btn,badge,icon,channels,dateTime} from './view.js';
 
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
-const download='https://github.com/popowk/AdHub/releases/download/v0.6.3/AdHub-Desktop-0.6.3-';
+const download='https://github.com/popowk/AdHub/releases/download/v0.6.4/AdHub-Desktop-0.6.4-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
 
 export function connections({info,dialog,modal,api,refresh,copy,toast}){
   const source=info.oceanMcp;
   const active=source.platforms.map(k=>channels[k]).join('、');
+  function preview(p){
+    if(!p)return '';
+    const line=(title,v)=>v?`<p class="note">${title} · 消耗 ¥${(v.cents/100).toFixed(2)} · 展示 ${v.impressions} · 点击 ${v.clicks} · ${e(p.metric)} ${v.conversions}</p>`:'';
+    return `<div class="hint">今日预览 · ${dateTime(p.at)} · 暂估，项目与视频请分开看${line('项目',p.project)}${line('视频',p.video)}</div>`;
+  }
   function cards(){
     const groups=new Map();
     for(const t of info.desktopLinks||[]){
@@ -27,15 +32,16 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       </section>
       <section class="panel pad stack">
         <div class="between wrap"><h2 class="flex">${icon('Monitor')}桌面助手</h2>${badge('','Mac · Windows')}</div>
-        ${location.origin==='https://ad.tmd.pet'?`<p class="note">直接调用本机 Chrome，按商家选择多个广告账户，整理后自动关闭专用窗口。首次运行请登录并确认配对。</p>
+        ${location.origin==='https://ad.tmd.pet'?`<p class="note">直接调用本机 Chrome，按商家选择多个广告账户，整理后自动关闭专用窗口。首次运行请登录并确认配对。可设每小时整理，勾选「今日预览」后在这里查看当日汇总。</p>
         <div class="tools wrap">${link(download.replace('Desktop','Runner')+'darwin-arm64.zip','Mac 轻量版','btn')}${link(download.replace('Desktop','Runner')+'win32-x64.exe','Windows EXE','btn')}</div>`:'<p class="note">在桌面助手开启本地推自动整理，每天读取标准投放的项目和视频日报。</p>'}
-        ${location.origin==='https://ad.tmd.pet'?`<p class="note">${link('https://github.com/popowk/AdHub/releases/download/v0.6.3/AdHub-Chrome-0.6.3.zip','下载 Chrome 扩展')} · 解压后在 chrome://extensions 开启开发者模式，加载已解压的扩展。在本地推账户页点击配对，同一账户与桌面版二选一。</p>`:''}
+        ${location.origin==='https://ad.tmd.pet'?`<p class="note">${link('https://github.com/popowk/AdHub/releases/download/v0.6.4/AdHub-Chrome-0.6.4.zip','下载 Chrome 扩展')} · 解压后在 chrome://extensions 开启开发者模式，加载已解压的扩展。在本地推账户页点击配对，同一账户与桌面版二选一。</p>`:''}
         <div class="tools wrap">${link('https://business.oceanengine.com/login?appKey=10168','打开本地推','btn')}${btn('manage-ocean-desktop','下载助手','Download')}${btn('manage-ocean-origin','复制工作台地址','Copy','link')}</div>
       </section>
     </div>${info.desktopLinks?.length?`<section class="panel pad stack"><h2>本地推自动整理</h2>
       ${[...groups].map(([id,items])=>`<h3>${id?e(items[0].merchantName)+' · '+e(id):'未标注商家'} · ${items.length} 个广告账户</h3>${items.map(t=>`<div class="between wrap setting-line"><div><b>${e(t.accountName||'账户')} · ${e(t.account)}</b>
         <p class="note">${e(t.status||'已配对，等待首次同步')}</p>
         <p class="note">${t.last?'上次整理 '+dateTime(t.last)+' · ':''}授权${t.expires<=Date.now()?'已过期':'至 '+dateTime(t.expires)}</p>
+        ${preview(t.preview)}
         ${t.logs?.length?`<details><summary>同步日志 · 最近 ${t.logs.length} 次</summary>${t.logs.map(l=>`<p class="note">${dateTime(l.at)} · ${e(l.status)}</p>${l.details.map(d=>`<p class="note">${e(d)}</p>`).join('')}`).join('')}</details>`:''}</div>
         ${btn('manage-ocean-revoke','撤销配对',null,'btn','data-account="'+e(t.account)+'"')}</div>`).join('')}`).join('')}
       </section>`:''}`;
@@ -51,7 +57,7 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
         <p>先填地址和公司名称，再选择平台。可直接登录巨量本地推。使用系统浏览器导出后，点击「选择已有报表」。公司名称仅用于区分本机登录环境，导入的数据由同一工作台共享。</p>
       </section>
       <section class="setting-line"><h3>3. 开启本地推自动整理</h3>
-        <p>点击「开启本地推自动整理」，登录投放账户，核对目标工作台并登录一次。助手运行时每天北京时间 08:00 自动整理，开机后会补跑。授权仅限该账户上传日报，90 天内有效。</p>
+        <p>点击「开启本地推自动整理」，登录投放账户，核对目标工作台并登录一次。默认每天北京时间 08:00 整理，可在助手中按账户调整时间或间隔。授权仅限该账户上传日报，90 天内有效。</p>
         <p>新版标准投放的项目进入计划复盘并标明「项目」，视频进入素材复盘。两个层级的消耗不能相加。助手沿用巨量登录状态，平台要求验证时再登录。AdHub 网页的 12 小时会话不影响已配对的助手。</p>
         <h3>其他平台或手动补录</h3>
         <p>在官网导出按日 CSV、TSV 或 XLSX。核对目标网址后选择「送到工作台」，在新窗口登录 AdHub，检查平台、账户和层级后确认。也可从助手选择已有报表。</p>

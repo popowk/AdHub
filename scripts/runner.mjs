@@ -17,7 +17,7 @@ const name='AdHub-Runner-'+version;
 const root='dist/AdHub Runner.app';
 const exe=mac?root+'/Contents/MacOS/AdHubRunner':'dist/'+name+'-win32-x64.exe';
 mkdirSync(mac?root+'/Contents/MacOS':'dist',{recursive:true});
-go('build','-trimpath','-ldflags=-s -w'+(mac?'':' -H=windowsgui'),'-o',resolve(exe),'.');
+go('build','-trimpath','-ldflags=-s -w -X main.version='+version+(mac?'':' -H=windowsgui'),'-o',resolve(exe),'.');
 if(mac){
   mkdirSync(root+'/Contents/Resources',{recursive:true});
   copyFileSync('dist/icon.icns',root+'/Contents/Resources/AppIcon.icns');
@@ -37,5 +37,7 @@ if(mac){
   run('codesign',['--verify','--strict',root]);
   run('ditto',['-c','-k','--keepParent',root,'dist/'+name+'-darwin-arm64.zip']);
 }
+run('go',['test','-count=1','-v','-run','^TestPackageUpdate$','.'],{cwd:'runner',env:{...process.env,ADHUB_PACKAGE:resolve(mac?'dist/'+name+'-darwin-arm64.zip':exe),ADHUB_VERSION:version}});
+run(resolve(exe),['--self-test' ,version]);
 run(resolve(exe),['--daily'],{env:{...process.env,APPDATA:resolve('dist/test-appdata'),HOME:resolve('dist/test-home')}});
 console.log('Runner executable size',statSync(exe).size);

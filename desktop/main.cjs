@@ -185,8 +185,8 @@ async function start(){
   tray.on('click',showHome);
   background=require('./background.cjs').background({profileID,work,site,protect,restrict,prefs,showHome});
   ipcMain.handle('home:read',e=>trusted(e)?{...settings,version:runtime.version,canRollback:runtime.canRollback,tasks:background.list()}:null);
-  ipcMain.handle('home:task',(e,op,origin,account)=>{
-    if(trusted(e))background.control(op,origin,account);
+  ipcMain.handle('home:task',(e,op,origin,account,options)=>{
+    if(trusted(e))return background.control(op,origin,account,options);
   });
   ipcMain.handle('home:run',async(e,op,value,profile)=>{
     if(!trusted(e))return;

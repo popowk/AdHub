@@ -4,6 +4,9 @@ permissions:
   contents: read
 jobs:
   package:
+    permissions:
+      contents: read
+      actions: read
     outputs:
       platforms: ${{ steps.platforms.outputs.runners }}
     runs-on: ubuntu-24.04
@@ -12,6 +15,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@v6
         with:
           node-version: '26'
@@ -23,8 +27,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # The 0.6.3 PR ran the native tests before merge. Reuse only the
-      # exact verified binaries for that source tree when macOS queues stall.
+      # A main merge may reuse the successful same-repository macOS build
+      # only when its complete git tree (including this workflow) is identical.
       - name: Select native builds
         id: platforms
         if: github.event_name != 'pull_request'
@@ -33,15 +37,20 @@ jobs:
         run: |
           set -euo pipefail
           echo 'runners=["macos-15","windows-latest"]' >> "$GITHUB_OUTPUT"
-          source_hash=$(git ls-tree -r HEAD | grep -v $'\t.github/workflows/check.yml$' | sha256sum | cut -d' ' -f1)
-          if [[ "$GITHUB_REPOSITORY" != popowk/AdHub || "$source_hash" != fd0b89dace25295b3776adc3da26216332aa19f24c5e53fbce9f71f3e640272a ]]; then exit 0; fi
+          if [[ "$GITHUB_REF" != refs/heads/main || "$GITHUB_EVENT_NAME" != push ]]; then exit 0; fi
+          parent=$(git rev-parse --verify HEAD^2) || exit 0
+          [[ $(git rev-parse HEAD^{tree}) == $(git rev-parse "$parent^{tree}") ]] || exit 0
           api="repos/$GITHUB_REPOSITORY/actions"
-          if ! gh api "$api/runs/52469110437" --jq '[.head_sha,.conclusion,.event] | join(" ")' | grep -Fxq '4daab90f9c28ee12e824259b869aaf3f90bd7509 success push'; then exit 0; fi
-          if ! gh api "$api/artifacts/18121669653/zip" > "$RUNNER_TEMP/mac.zip"; then exit 0; fi
-          echo "47e381c512a6d65f1adcdd2b4a650be062ec406b77d103f2314be54832c736c8  $RUNNER_TEMP/mac.zip" | sha256sum -c -
+          run=$(gh api "$api/workflows/check.yml/runs?head_sha=$parent&event=push&status=success" | jq -er --arg sha "$parent" --arg repo "$GITHUB_REPOSITORY" '[.workflow_runs[] | select(.head_sha==$sha and .head_repository.full_name==$repo and .event=="push" and .conclusion=="success")][0].id') || exit 0
+          meta=$(gh api "$api/runs/$run/artifacts" | jq -er '.artifacts[] | select(.name=="desktop-macos-15" and .expired==false) | [.id,.digest] | @tsv') || exit 0
+          read -r artifact digest <<< "$meta"
+          [[ $artifact =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]] || exit 0
+          gh api "$api/artifacts/$artifact/zip" > "$RUNNER_TEMP/mac.zip" || exit 0
+          echo "${digest#sha256:}  $RUNNER_TEMP/mac.zip" | sha256sum -c -
           mkdir verified-mac
+          version=$(node -p "require('./package.json').version")
           for kind in Runner Desktop; do
-            name="AdHub-$kind-0.6.3-darwin-arm64.zip"
+            name="AdHub-$kind-$version-darwin-arm64.zip"
             unzip -p "$RUNNER_TEMP/mac.zip" "$name" > "verified-mac/$name"
             unzip -tq "verified-mac/$name"
           done
@@ -199,9 +208,13 @@ jobs:
             fi
           else
             cat > notes.md <<'NOTES'
-          **本机 Chrome 可执行版**　使用 ad.tmd.pet 的用户可以直接运行 AdHub-Runner 的 Windows EXE 或解压 Mac APP。首次在专用 Chrome 中登录，按商家勾选广告账户，按需开启每日任务。整理完成自动关闭专用 Chrome。应用未商业签名或公证。重新扫描可发现新增商家，配对会替换所选账户的其他助手。
+          **本机 Chrome 可执行版**　使用 ad.tmd.pet 的用户可以直接运行 AdHub-Runner 的 Windows EXE 或解压 Mac APP。首次在专用 Chrome 中登录，按商家勾选广告账户，按需开启定时任务。整理完成自动关闭专用 Chrome。应用未商业签名或公证。重新扫描可发现新增商家，配对会替换所选账户的其他助手。
 
-          **后台整理**　在助手填工作台地址，点「开启本地推自动整理」，登录后按账户配对一次。每日北京时间 08:00 读取标准投放的项目及视频素材，跳过今天，自动翻页、核对和去重。请保持助手运行。网页的「数据来源」可以撤销授权。
+          **0.6.4 自动整理**　轻量版和完整版可选每天指定时间或每 15、30 分钟及 1、2、3、4、6、8、12 小时。北京时间对齐。勾选「今日预览」后在新版工作台「数据来源」查看当天项目和视频的独立汇总，不影响正式日报。
+
+          **轻量版更新**　0.6.3 请先手动更换一次，双击并保存设置以刷新定时任务路径。0.6.4 起可在助手内检查并更新，校验后下次启动生效，可回退。请保留启动文件。无需常驻，定时整理时电脑须开机且用户已登录。
+
+          **完整版后台整理**　在助手填工作台地址，点「开启本地推自动整理」，登录后按账户配对一次。默认每日北京时间 08:00 读取标准投放的项目及视频素材，跳过今天，自动翻页、核对和去重。请保持助手运行。网页的「数据来源」可以撤销授权。
 
           **同步修复**　逐行核对，保护人工更正和缺失行。工作台与助手可查看最近 12 次同步日志。
 

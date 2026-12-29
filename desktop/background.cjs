@@ -3,7 +3,7 @@ const {app,dialog,Notification,BrowserWindow,session,safeStorage}=require('elect
 const {randomBytes,createHash}=require('node:crypto');
 const {readFileSync,writeFileSync,renameSync}=require('node:fs');
 const {join}=require('node:path');
-const {workspace}=require('./guard.cjs');
+const {workspace,schedule,due}=require('./guard.cjs');
 const {accountFrom,reportURL,collect}=require('./local-report.cjs');
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const beijing=()=>new Date(Date.now()+28800000).toISOString();
@@ -28,9 +28,9 @@ function background({profileID,work,site,protect,restrict,prefs,showHome}){
     n.on('click',showHome);n.show();
   }
   function list(){
-    return tasks.map(({account,profile,origin,paused,status,at,running,logs})=>({account,profile,origin,paused,status,at,logs,running:!!running}));
+    return tasks.map(({account,profile,origin,paused,status,at,running,logs,timing})=>({timing,account,profile,origin,paused,status,at,logs,running:!!running}));
   }
-  async function scrape(profile,account,today){
+  async function scrape(profile,account,today,preview=false){
     const s=session.fromPartition('persist:local-'+profileID(profile));
     protect(s);
     const w=new BrowserWindow({show:false,width:1600,height:960,webPreferences:{...prefs,session:s,backgroundThrottling:false}});
@@ -40,7 +40,7 @@ function background({profileID,work,site,protect,restrict,prefs,showHome}){
       try{await w.loadURL(reportURL(account))}
       catch{throw new Notice('报表页面未打开，请检查网络或重新登录本地推')}
       if(w.isDestroyed()||accountFrom(w.webContents.getURL())!==account)throw new Notice('请重新登录本地推');
-      const code='('+collect.toString()+')('+JSON.stringify(account)+','+JSON.stringify(today)+')';
+      const code='('+collect.toString()+')('+JSON.stringify(account)+','+JSON.stringify(today)+','+JSON.stringify(preview)+')';
       const data=await w.webContents.executeJavaScriptInIsolatedWorld(112,[{code}]);
       if(data?.error)throw new Notice(data.error);
       if(data?.account!==account||data.today!==today||!Array.isArray(data.project)||!Array.isArray(data.video))
@@ -57,7 +57,7 @@ function background({profileID,work,site,protect,restrict,prefs,showHome}){
       body:JSON.stringify(payload)});
     try{
       if(t.expires<=Date.now())throw new Notice('桌面授权到期，请重新配对');
-      const data=await scrape(t.profile,t.account,today);
+      const data=await scrape(t.profile,t.account,today,t.timing?.preview===true);
       if(t.paused||!tasks.includes(t))return;
       phase='upload';
       if(t.offline){
@@ -74,7 +74,7 @@ function background({profileID,work,site,protect,restrict,prefs,showHome}){
       if(!result.ok||typeof result.status!=='string')throw new Notice('未收到工作台确认');
       if(Array.isArray(result.details))details=result.details.slice(0,21).filter(d=>typeof d==='string').map(d=>d.slice(0,200));
       t.status=result.status.slice(0,180);t.completed=today;t.failures=0;t.retry=0;
-      t.settled=beijing().slice(11,16)>='08:00';
+      t.lastSuccess=Date.now();
     }catch(e){
       if(phase==='upload')t.offline=true;
       if(phase==='report'&&tasks.includes(t)&&!t.paused&&t.expires>Date.now()){
@@ -95,7 +95,7 @@ function background({profileID,work,site,protect,restrict,prefs,showHome}){
     active=true;
     try{
       for(const t of [...tasks])if(tasks.includes(t)&&!t.paused&&
-        (t.manual||((!t.completed||t.completed!==day()||!t.settled)&&beijing().slice(11,16)>='08:00'&&Date.now()>=(t.retry||0)))){
+        (t.manual||due(t,Date.now()))){
         t.manual=false;
         await run(t);
       }
@@ -107,7 +107,7 @@ function background({profileID,work,site,protect,restrict,prefs,showHome}){
     pairing.add(profile);
     try{
       const {response}=await dialog.showMessageBox({type:'question',message:'开启本地推后台整理？',
-        detail:profile+' · 账户 '+account+'\n目标 '+origin+'\n首次立即运行，之后每天北京时间 08:00 自动读取近期已结束的项目和视频日报。仅发送投放指标和对象信息。配对有效期 90 天，替换此账户原有桌面授权。可在工作台撤销。',
+        detail:profile+' · 账户 '+account+'\n目标 '+origin+'\n首次立即运行，之后默认每天北京时间 08:00 自动读取近期已结束的项目和视频日报。仅发送投放指标和对象信息。配对有效期 90 天，替换此账户原有桌面授权。可在工作台撤销。',
         buttons:['取消','开启自动整理'],defaultId:1,cancelId:0,noLink:true});
       if(response!==1)return;
       if(!safeStorage.isEncryptionAvailable())throw new Notice('系统钥匙串不可用，未开启自动整理');
@@ -157,16 +157,24 @@ function background({profileID,work,site,protect,restrict,prefs,showHome}){
     void site(profile,'local',origin).catch(()=>waiting.delete(profile));
     return '请登录本地推并进入投放账户，助手将自动识别账户。';
   }
-  function control(op,origin,account){
+  function control(op,origin,account,options){
     const t=tasks.find(t=>t.origin===origin&&t.account===account);
-    if(!t||t.running)return;
+    if(!t||t.running)return false;
+    if(op==='schedule'){
+      const next=schedule(options);
+      if(!next)return false;
+      t.timing=next;t.lastSuccess=Date.now();t.retry=0;t.failures=0;
+    }
     if(op==='pause')t.paused=true;
     if(op==='run'){t.paused=false;t.manual=true}
     if(op==='remove')tasks=tasks.filter(v=>v!==t);
-    save();kick();
+    save();kick();return true;
   }
   function start(){
-    for(const task of tasks)task.running=false;
+    for(const task of tasks){
+      task.running=false;
+      if(task.lastSuccess===undefined&&task.settled&&task.completed===day())task.lastSuccess=task.at;
+    }
     setInterval(kick,60000).unref();kick();
   }
   return {list,enable,observe,control,start,scrape};

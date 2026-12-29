@@ -21,7 +21,7 @@ import (
 )
 
 const service="AdHub Runner · ad.tmd.pet"
-type Config struct{Items []Account; Auto bool}
+type Config struct{Timing; Items []Account; Auto bool; Path string}
 var dir string
 func logLine(msg string){
  path:=filepath.Join(dir,"sync.log")
@@ -69,7 +69,7 @@ func post(key string,data []byte)(string,error){
  for _,d:=range r.Details{logLine(d)}
  return r.Status,nil
 }
-func syncOne(ctx context.Context,a Account)(string,error){
+func syncOne(ctx context.Context,a Account,preview bool)(string,error){
  key,e:=keyring.Get(service,a.ID)
  if e!=nil||len(key)!=64{return "",errors.New("请重新配对当前账户")}
  if m:=detail(ctx,a.ID);m.Merchant!=a.Merchant||m.ID!=a.ID{
@@ -77,7 +77,7 @@ func syncOne(ctx context.Context,a Account)(string,error){
   return "",errors.New("登录失效或商家归属改变，已跳过，请重新扫描")
  }
  today:=time.Now().UTC().Add(8*time.Hour).Format("2006-01-02")
- data,err:=collect(ctx,a,today)
+ data,err:=collect(ctx,a,today,preview)
  if err!=nil{
   _,_=post(key,[]byte(quote(map[string]string{"account":a.ID,"failure":"report"})))
   return "",err
@@ -117,10 +117,18 @@ func run(daily bool)error{
      items,warning=scan(ctx,cfg.Items,true)
      if len(items)==0{return errors.New(warning)}
     }
-    choice,err=choose(ctx,items,warning,cfg.Auto,!first,len(cfg.Items)>0)
+    choice,err=choose(ctx,items,warning,cfg,!first,len(cfg.Items)>0)
     if err!=nil{return err}
     if choice.Op=="scan"{first=true;continue}
-    if choice.Op!="run"{return nil}
+    if choice.Op=="update"||choice.Op=="rollback"{
+     var message string
+     if choice.Op=="update"{message,err=checkUpdate(download)}else{message,err=rollback()}
+     if err!=nil{return err}
+     summary=append(summary,message)
+     return nil
+    }
+    if choice.Op!="run"&&choice.Op!="save"{return nil}
+    if _,e:=choice.slots(time.Now());e!=nil{return e}
     break
    }
    targets:=selected(items,choice.IDs)
@@ -140,16 +148,20 @@ func run(daily bool)error{
     approved=append(approved,a)
    }
    if len(targets)>0&&len(approved)==0{return errors.New(strings.Join(summary,"\n"))}
-   if cfg.Auto!=choice.Auto{
-    if e:=schedule(choice.Auto);e!=nil{summary=append(summary,"无法更改定时任务，请检查系统权限与程序位置")}else{cfg.Auto=choice.Auto}
+   next:=Config{Items:approved,Auto:choice.Auto&&len(approved)>0,Timing:choice.Timing}
+   if e:=applyConfig(cfg,next);e!=nil{return e}
+   cfg=next
+   if choice.Op=="save"{
+    label:="仅手动"
+    if cfg.Auto{label=cfg.label()}
+    summary=append(summary,fmt.Sprintf("设置已保存 · %d 个账户 · %s",len(cfg.Items),label))
+    return nil
    }
-   cfg.Items=approved
-   if e:=store(cfg);e!=nil{return e}
    if len(cfg.Items)==0{summary=append(summary,"已停止本机整理")}
   }
   for _,a:=range cfg.Items{
    if ctx.Err()!=nil{return errors.New("已中断")}
-   status,err:=syncOne(ctx,a)
+   status,err:=syncOne(ctx,a,cfg.Preview)
    if err!=nil{status=err.Error()}
    line:=a.Title+" / "+a.Name+" ("+a.ID+") · "+status
    logLine(line);summary=append(summary,line)
@@ -163,10 +175,15 @@ func run(daily bool)error{
  return err
 }
 func main(){
+ if len(os.Args)>1&&os.Args[1]=="--self-test"{
+  if len(os.Args)!=3||version!=os.Args[2]||!semver.MatchString(version)||!strings.Contains(setup,"__CONFIG__")||collector==""||directory==""{os.Exit(2)}
+  return
+ }
  base,err:=os.UserConfigDir();if err!=nil{return}
  dir=filepath.Join(base,"AdHub Runner")
  if os.MkdirAll(dir,0700)!=nil{notify("无法创建助手目录");return}
  daily:=len(os.Args)>1&&os.Args[1]=="--daily"
+ if dispatch(daily){return}
  if err:=run(daily);err!=nil{
   logLine(err.Error())
   if !daily{notify(err.Error())}

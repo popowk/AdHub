@@ -19,6 +19,28 @@ async function load(first=false){
       hint.textContent=t.origin+(t.at?' · '+new Date(t.at).toLocaleString():'');
       status.textContent=t.running?'正在核对项目和视频…':(t.paused?'已暂停 · ':'')+t.status;
       row.append(label,hint,status);
+      if(!t.running){
+        const bar=document.createElement('div');bar.className='timing';
+        const rate=document.createElement('select'),clock=document.createElement('input'),preview=document.createElement('input');
+        rate.setAttribute('aria-label','自动整理频率');
+        for(const n of [0,15,30,60,120,180,240,360,480,720])rate.add(new Option(!n?'每天一次':n<60?'每 '+n+' 分钟':n===60?'每小时一次':'每 '+n/60+' 小时',n));
+        rate.value=t.timing?.minutes??0;
+        clock.type='time';clock.value=t.timing?.clock||'08:00';clock.required=true;
+        clock.setAttribute('aria-label','北京时间对齐时刻');
+        preview.type='checkbox';preview.checked=!!t.timing?.preview;
+        const label=document.createElement('label');label.append(preview,' 今日预览');
+        const save=document.createElement('button');save.textContent='保存设置';
+        save.onclick=async()=>{
+          if(!clock.reportValidity())return;
+          save.disabled=true;
+          try{
+            const ok=await window.launcher.task('schedule',t.origin,t.account,{clock:clock.value,minutes:+rate.value,preview:preview.checked});
+            $('#status').textContent=ok?'已保存，按北京时间执行。':'任务已变化，请重试。';
+            await load();
+          }finally{save.disabled=false}
+        };
+        bar.append(rate,'北京时间对齐',clock,label,save);row.append(bar);
+      }
       if(t.logs?.length){
         const box=document.createElement('details'),summary=document.createElement('summary');
         summary.textContent='同步日志 · 最近 '+t.logs.length+' 次';box.append(summary);

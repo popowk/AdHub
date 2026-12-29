@@ -8,8 +8,14 @@ export function desktopStore(db,{write,ingest}){
   db.exec('CREATE TABLE IF NOT EXISTS desktop_rows(account TEXT,level TEXT,day TEXT,objectId TEXT,stamp TEXT,PRIMARY KEY(account,level,day,objectId)) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_logs(id INTEGER PRIMARY KEY,account TEXT,at TEXT,status TEXT,details TEXT) STRICT; CREATE INDEX IF NOT EXISTS desktop_recent ON desktop_logs(account,id)');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_merchants(account TEXT PRIMARY KEY,merchant TEXT,merchantName TEXT,accountName TEXT) STRICT');
+  db.exec('CREATE TABLE IF NOT EXISTS desktop_preview(account TEXT PRIMARY KEY,day TEXT,at TEXT,data TEXT) STRICT');
+  const preview=db.prepare('SELECT at,data FROM desktop_preview WHERE account=? AND day=?');
+  function current(account){
+    const r=preview.get(account,dayNow());
+    return r?{at:r.at,...JSON.parse(r.data)}:null;
+  }
   const recent=db.prepare('SELECT at,status,details FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 12');
-  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName FROM desktop_links LEFT JOIN desktop_merchants USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
+  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName FROM desktop_links LEFT JOIN desktop_merchants USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
   function log(account,status,details=[]){
     const at=new Date().toISOString();
     db.prepare('INSERT INTO desktop_logs(account,at,status,details) VALUES(?,?,?,?)').run(account,at,status,JSON.stringify(details));
@@ -25,6 +31,7 @@ export function desktopStore(db,{write,ingest}){
     check(validAccount(account),'本地推账户 ID 无效');
     if(op==='revoke'){
       db.prepare('DELETE FROM desktop_logs WHERE account=?').run(account);
+      db.prepare('DELETE FROM desktop_preview WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_merchants WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_links WHERE account=?').run(account);
       return {ok:true};
@@ -76,6 +83,18 @@ export function desktopStore(db,{write,ingest}){
         block.set(row.day+'/'+row.objectId,{row,stamp:stamp(n)});
       }
     }
+    const snapshot={metric:data.metric};
+    if(data.preview!==undefined){
+      for(const level of ['project','video']){
+        const item=data.preview?.[level];
+        if(item===null){snapshot[level]=null;continue}
+        snapshot[level]={};
+        for(const k of ['cents','impressions','clicks','conversions']){
+          check(Number.isSafeInteger(item?.[k])&&item[k]>=0,'今日汇总格式错误');
+          snapshot[level][k]=item[k];
+        }
+      }
+    }
     return write(()=>{
       let skipped=0,conflicts=0;
       const details=[];
@@ -104,7 +123,17 @@ export function desktopStore(db,{write,ingest}){
         }
       }
       const {created,updated}=rows.length?ingest(rows,'本地推助手 · 项目与视频 · '+data.metric):{created:0,updated:0};
-      const status=data.start+' 至 '+end+' · 新增 '+created+'，更新 '+updated+'，相同 '+skipped+'，保留 '+conflicts+' · '+data.metric;
+      let live='';
+      if(data.preview!==undefined){
+        if(snapshot.project||snapshot.video){
+          db.prepare('INSERT OR REPLACE INTO desktop_preview VALUES(?,?,?,?)').run(account,today,new Date().toISOString(),JSON.stringify(snapshot));
+          live=' · 今日预览已刷新';
+        }else{
+          db.prepare('DELETE FROM desktop_preview WHERE account=?').run(account);
+          live=' · 报表暂无今日数据';
+        }
+      }
+      const status=data.start+' 至 '+end+' · 新增 '+created+'，更新 '+updated+'，相同 '+skipped+'，保留 '+conflicts+' · '+data.metric+live;
       if(conflicts>details.length)details.push('另有 '+(conflicts-details.length)+' 条保留记录');
       return {ok:true,written:rows.length,created,updated,skipped,conflicts,...log(account,status,details)};
     });
