@@ -178,7 +178,10 @@ function filters(){
   const all=accounts().filter(a=>a.platform===state.platform&&a.level===state.level);
   const select=(id,items,selected,sym,label)=>`<label class="select">${icon(sym)}${e(items[selected])}${icon('ChevronDown')}<select id="${id}" aria-label="${label}">${options(items,selected)}</select></label>`;
   return `<div class="tools">${['home','compare','alerts','reports','quality','audience'].includes(state.route)?select('level',levels,state.level,'Layers','统计层级'):''}${state.route==='compare'?'':select('platform',channels,state.platform,'ListFilter','平台')}
-    ${all.length>1?select('account',{...Object.fromEntries(all.map(a=>[a.account,a.account])),'':'全部账户'},state.account,'Building2','账户'):''}
+    ${all.length>1?select('account',{...Object.fromEntries(all.map(a=>{
+      const t=state.space==='live'&&a.platform==='local'&&info.desktopLinks?.find(x=>x.account===a.account&&x.merchant);
+      return [a.account,t?t.merchantName+' · '+t.accountName+' · '+a.account:a.account];
+    })),'':'全部账户'},state.account,'Building2','账户'):''}
     ${state.route==='reports'?'':btn('range',short(state.start)+' – '+short(state.end)+' '+icon('ChevronDown'),'CalendarDays','btn dates','title="'+state.start+' 至 '+state.end+'"')}</div>`;
 }
 function heading(sub,tools=''){

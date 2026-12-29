@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name":"AdHub 本地推助手",
-  "version":"0.6.2",
+  "version":"0.6.3",
   "minimum_chrome_version":"120",
   "permissions":["scripting","storage","alarms"],
   "host_permissions":["https://localads.chengzijianzhan.cn/*","https://ad.tmd.pet/*"],
