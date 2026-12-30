@@ -107,7 +107,7 @@ export function reportStore(db,{write,review,quality,records,delivery}){
     else{
       notes.push(`已记录 ${t.days}/${days} 天，消耗 ${t.cost.toFixed(2)} 元，平台转化 ${t.conversions} 次。`);
       if(!t.crmComplete){
-        if(t.crmRows||!options)notes.push(`回访已覆盖 ${t.crmRows}/${t.rowCount} 行，缺失行不按无效处理。`);
+        if(t.crmRows)notes.push(`回访已覆盖 ${t.crmRows}/${t.rowCount} 行，缺失行不按无效处理。`);
       }
       else if(t.pending)notes.push(`有 ${t.pending} 条待核实线索，项目成本仍为暂计。`);
       else notes.push(`已确认 ${t.qualified} 个有效项目，已报价 ${t.quoted} 个，成交 ${t.won} 个。`);
@@ -118,6 +118,8 @@ export function reportStore(db,{write,review,quality,records,delivery}){
     const alerts=v.insights.alerts.filter(a=>!a.resolvedAt).slice(0,5).map(a=>({
       name:a.name,target:a.target,title:a.title,evidence:a.evidence,priority:a.priority,action:a.action}));
     const snapshot=digest([period,v.snapshot,checkup.snapshot,deltas,alerts]);
+    // Keep the snapshot used by existing suggestions stable when adding display metrics.
+    for(const k of ['impressions','clicks','ctr'])deltas[k]=comparable?change(t[k],b[k]):null;
     return {query:v.query,period,snapshot,reviewSnapshot:v.snapshot,totals:t,previous:b,prevStart:v.prevStart,prevEnd:v.prevEnd,
       complete,comparable,deltas,notes,byPlatform:v.byPlatform,quality:checkup.summary,alerts,
       ...(options?{ranking:ranking(v.query,v.objects,options)}:{}),

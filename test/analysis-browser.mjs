@@ -108,7 +108,8 @@ export async function checkBreakdown({page,tool,byAction,click,heading}){
   await page.waitForSelector('.an-hours');await page.waitForSelector('.an-problems');
   assert.equal(await page.inputValue('#an-target'),[r.platform,r.account,r.objectId].join('/'));
   console.log('Passed: stale segment warning and return to original dimension, dates and exact object');
-  await click('.side a[href="#changes"]');await heading('调整与效果');
+  await click('.side a[href="#ideas"]');await heading('AI 建议');
+  await click('.subnav a[href="#changes"]');await heading('调整与效果');
   const entry=page.locator('.adj-entry').filter({hasText:'实际调整值'});
   await entry.waitFor();await entry.click();
   await page.locator('dialog').filter({hasText:'实际调整值'}).waitFor();

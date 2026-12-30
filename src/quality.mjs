@@ -14,6 +14,9 @@ export function inspectQuality(query,rows,accounts,other,today=dayNow()){
     if(r.objectId)Object.assign(item,{objectId:r.objectId,name:r.name,key:targetKey(r)});
     items.push(item);
   };
+  // An ad-only account has no missing follow-ups. Scope opt-in by platform,
+  // account and layer even when several accounts are reviewed together.
+  const tracked=new Set(accounts.filter(a=>a.level===level&&a.crmRows>0).map(a=>a.platform+'/'+a.account));
   const perDay=Map.groupBy(rows,identity);
   for(const a of accounts){
     if(a.level!==level||query.platform!=='all'&&query.platform!==a.platform||query.account&&query.account!==a.account)continue;
@@ -26,8 +29,8 @@ export function inspectQuality(query,rows,accounts,other,today=dayNow()){
     }
   }
   for(const r of rows){
-    if(r.day>today){add('future',r,'获客日在未来','核对日期格式和时区');continue}
-    if(r.leads==null)add('feedback',r,'回访五项均未填','补充该来源的销售回访汇总');
+    if(r.day>today){add('future',r,'投放日期在未来','核对日期格式和时区');continue}
+    if(r.leads==null&&tracked.has(r.platform+'/'+r.account))add('feedback',r,'回访五项均未填','补充该来源的销售回访汇总');
     else if(r.pending)add('pending',r,'还有 '+r.pending+' 条留资待核实','确认跟进结果后更新当日完整汇总',{
       pending:r.pending,feedback:Object.fromEntries(fields.map(f=>[f,r[f]]))});
     if(r.day===today)continue;
@@ -83,8 +86,10 @@ export function qualityStore(db,{catalog,records,journal}){
     const kind=pick(q.kind??'all',['all','sync',...kinds],'检查项');
     const mode=pick(q.mode,['feedback','issues'],'导出内容');
     if(mode==='issues')return result.items.filter(r=>kind==='all'||kind===r.kind);
+    // The UI exports flagged rows. Existing clients may still request a full initial worksheet.
+    const pending=q.trackedOnly==='1'?new Set(result.items.filter(r=>r.kind==='feedback'||r.kind==='pending').map(r=>r.day+'/'+r.key)):null;
     const today=dayNow();
-    return rows.filter(r=>r.day<=today&&(r.leads==null||r.pending)).map(r=>{
+    return rows.filter(r=>pending?pending.has(r.day+'/'+targetKey(r)):r.day<=today&&(r.leads==null||r.pending)).map(r=>{
       const {day,platform,account,level,objectId,name,leads,qualified,pending,quoted,won}=r;
       return {day,platform,account,level,objectId,name,leads,qualified,pending,quoted,won};
     });

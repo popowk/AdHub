@@ -61,7 +61,7 @@ export function adjustmentCenter({state,data,info,api,dialog,modal,field,selectF
     const buttons=`<div class="tools">${act('ask','复制分析指令','Sparkles')}${act('new','记录调整','Plus','btn primary')}</div>`;
     const filters=`<div class="tools">${select('filter-platform','投放平台',channels,state.logPlatform)}
       ${select('filter-level','投放层级',{'':'全部层级',...levels},state.logLevel)}
-      ${select('filter-goal','复核指标',{'':'全部指标',...goals},state.logGoal)}
+      ${info.hasCRM?select('filter-goal','复核指标',{'':'全部指标',...goals},state.logGoal):''}
       ${act('range',state.logStart?short(state.logStart)+' – '+short(state.logEnd):'全部执行日期','CalendarDays')}</div>`;
     const cards=`<div class="cards">${fine('已执行',s.count,group?'按每次实际执行计数':'不含已作废与撤销执行')}
       ${fine('可评分',s.scored,'观察中 '+s.observing+' · 数据待齐 '+s.blocked)}
@@ -89,7 +89,7 @@ export function adjustmentCenter({state,data,info,api,dialog,modal,field,selectF
       ${form(field,selectField)}
       <div class="formrow">${field('实际执行日（北京时间）',`<input id="adj-day" type="date" value="${info.today}" max="${info.today}">`)}
       ${field('前后各观察天数','<input id="adj-days" type="number" min="1" max="90" value="7">')}</div>
-      ${selectField('复核指标','adj-goal',goals,state.logGoal||'cpa')}
+      ${info.hasCRM?selectField('复核指标','adj-goal',goals,state.logGoal||'cpa'):'<input type="hidden" id="adj-goal" value="cpa">'}
       ${field('内部备注（不提供给 AI）','<textarea rows="2" id="adj-note" maxlength="500" placeholder="记录调整的原因和预期"></textarea>')}
       <label class="st-check"><input type="checkbox" id="adj-share">允许 AI 查看此调整的对象、类型、前后内容和效果</label>
       <div class="d-actions">${btn('close','取消')}${act('save','保存记录',null,'btn primary')}</div>`);
