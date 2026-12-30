@@ -37,6 +37,34 @@ func TestUpgradedWorkbench(t *testing.T){
   case "/ac_info/":
    fmt.Fprint(w,`<section class="ac_info_content_item"><div class="ac_info_content_item_header_label">账户名称</div><div class="ac_info_content_item_content_value">广告一</div></section>
    <section class="ac_info_content_item"><div class="ac_info_content_item_header_label">主体名称</div><div class="ac_info_content_item_content_value">测试企业</div><div>前往认证</div></section>`)
+  case "/statistics_pages/ad_report/data-center/report":
+   fmt.Fprint(w,`<button class="navigator-dropdown-button">ID：`+id+`</button>
+    <div class="ovui-menu-item"><button class="oc-side-bar-item" onclick="openTable(false)">项目报表</button>
+    <button class="oc-side-bar-item" onclick="openTable(true)">基础素材报表</button></div>
+    <input placeholder="请选择开始日期" value="2026-03-29"><input placeholder="请选择结束日期" value="2026-03-29">
+    <label class="ovui-checkbox"><input type="checkbox" id="hour" onchange="render()">时间-小时</label>
+    <label class="ovui-checkbox"><input type="checkbox" id="proj" onchange="render()">项目ID</label>
+    <div class="ovui-table__head-wrapper"><table class="ovui-table" id="header"></table></div>
+    <div class="ovui-table__body-wrapper"><table class="ovui-table" id="detail"></table></div>
+    <script>
+      let video=false;
+      function openTable(flag){
+        video=flag;
+        history.replaceState(null,'','/statistics_pages/ad_report/customize/report/detail/88888'+location.search);
+        render();
+      }
+      function render(){
+        const d='2026-03-29',plan='9000000000000000001',material='9000000000000000002';
+        const columns=['时间-天',...video?['素材ID','素材类型',...proj.checked?['项目ID']:[]]:['项目ID',...hour.checked?['时间-小时']:[]]];
+        const row=(a,tag='td',cls='')=>'<tr class="'+cls+'">'+a.map(n=>'<'+tag+'>'+n+'</'+tag+'>').join('')+'</tr>';
+        const count=video?2:1;
+        header.innerHTML=row([...columns,'消耗(元)','展示数','点击数','转化数'],'th')+
+          row(['总计共'+count+'条记录',...columns.slice(1).map(()=>'-'),video?'1.44':'0.72',count*30,count*4,0],'td','ovui-t-summary');
+        const metrics=['0.72',30,4,0];
+        detail.innerHTML=video?['标题','竖版视频'].map((v,i)=>row([d,i?material:'9000000000000000003',v,...proj.checked?[plan]:[],...metrics])).join(''):
+          row([d,plan,...hour.checked?[d+' 08:00 - 08:59']:[],...metrics]);
+      }
+    </script>`)
   case "/slow-logo.png":
    select{case <-hold:case <-r.Context().Done():}
    return
@@ -86,6 +114,14 @@ func TestUpgradedWorkbench(t *testing.T){
   var ambiguous Account
   check("/ac_info/?aadvid="+id+"&aadvid=88888","subject",id,&ambiguous)
   if ambiguous.confirmed(){t.Fatal("ambiguous URL")}
+  for _,kind:=range []string{"days","hours","pairs"}{
+   if e:=openReportDocument(ctx,srv.URL+"/statistics_pages/ad_report/data-center/report?aadvid="+id,"数据中心");e!=nil{return e}
+   code:="(async()=>{"+collector+"\n"+strings.ReplaceAll(adReportScript,adOrigin,srv.URL)+"\nreturn adReport("+quote(id)+",'2026-12-29',{kind:"+quote(kind)+",start:'2026-03-29',end:'2026-03-29'})})()"
+   var out struct{Verified bool;Error string;Rows []struct{PlanID,MaterialID,Bucket string; Cents int64}}
+   if e:=evaluate(ctx,code,&out,30000000000);e!=nil||!out.Verified||len(out.Rows)!=1{t.Fatal(kind,e,out)}
+   r:=out.Rows[0]
+   if r.PlanID!="9000000000000000001"||r.Cents!=72||kind=="hours"&&r.Bucket!="08"||kind=="pairs"&&r.MaterialID!="9000000000000000002"{t.Fatal("advertiser, video or time scope",kind,r)}
+  }
   for _,suffix:=range []string{"","/search"}{
    if e:=openAdReport(ctx,srv.URL,id,suffix);e!=nil{return e}
    var loading bool

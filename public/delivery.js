@@ -26,7 +26,7 @@ function settings(view){
 }
 function linked(view){
   const {related,linked}=view.delivery,plan=view.query.level==='plan',label=plan?'视频素材':'广告计划';
-  if(!related.length)return missing('当前日期没有已确认的关联'+label,'需要携带计划 ID 和素材 ID 的消耗明细。不会按同名或相同日期推算。');
+  if(!related.length)return missing('当前日期没有已确认的关联'+label,'新版助手会按计划 ID 和素材 ID 自动补采。请在「数据来源」查看该账户的明细进度和失败原因。');
   return `${note(linked,view.totals.days)}
     <div class="scroll"><table class="dl-links"><thead><tr><th>${label} · ${related.length}</th><th>关联消耗</th><th>占总消耗</th><th>展示</th><th>点击</th><th>转化</th><th>转化成本</th></tr></thead>
     <tbody>${related.map((r,i)=>`<tr><td><button type="button" class="dl-link" data-related="${i}" aria-label="查看${label} ${e(r.name)}"><span title="查看完整复盘">${e(r.name)}</span>${icon('ChevronRight')}</button>
@@ -37,7 +37,7 @@ function linked(view){
 }
 function hourly(view,day){
   const {hours,hourly}=view.delivery;
-  if(!hours.length)return missing('当前日期没有分时记录','可以从「地域与时段」导入分时明细。未上报的时段不会记为零。');
+  if(!hours.length)return missing('当前日期没有分时记录','未上报的时段不会记为零。'+(view.query.level==='plan'?'助手会分批补采历史分时，进度见「数据来源」。':'可以从「地域与时段」导入素材分时明细。'));
   const list=Array.from({length:24},(_,i)=>({bucket:String(i).padStart(2,'0'),cents:0,days:0,impressions:0,clicks:0,conversions:0}));
   for(const r of hours){
     if(day&&r.day!==day)continue;

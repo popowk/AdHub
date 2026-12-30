@@ -17,12 +17,12 @@ function reportURL(account){
 // after every selection. Long jumps use overlapping ranges because the picker
 // limits each endpoint relative to the other one.
 async function selectReportDates(target,ui){
-  const {all,click,wait,checkAccount,readDate,busy,pause}=ui;
+  const {all,click,wait,checkAccount,readDate,busy,pause,fieldName=k=>k,maxDays=30}=ui;
   const shift=(d,n)=>new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);
   const cells=()=>all('td.ovui-date__cell--inview[title]').filter(n=>/^\d{4}-\d\d-\d\d$/.test(n.title));
   const month=d=>Number(d.slice(0,4))*12+Number(d.slice(5,7));
   async function pick(value){
-    for(let moves=0;moves<16;moves++){
+    for(let moves=0;moves<30;moves++){
       checkAccount();
       const list=await wait(()=>cells().length&&cells(),'报表日历未打开',3500);
       const hit=list.find(n=>n.title===value);
@@ -54,10 +54,10 @@ async function selectReportDates(target,ui){
     // Select the older side first when going backwards, and vice versa.
     const forward=target.end>end;
     let a=target.start,b=target.end;
-    if(a<shift(end,-365)){b=shift(end,-315);a=shift(b,-29)}
-    if(b>shift(start,365)){a=shift(start,315);b=shift(a,29)}
+    if(a<shift(end,-365)){b=shift(end,-315);a=shift(b,1-maxDays)}
+    if(b>shift(start,365)){a=shift(start,315);b=shift(a,maxDays-1)}
     const field=forward?'结束时间':'开始时间';
-    const inputs=all('input[placeholder="'+field+'"]');
+    const inputs=all('input[placeholder="'+fieldName(field)+'"]');
     if(inputs.length!==1)throw Error('日期选择框不明确');
     checkAccount();
     inputs[0].focus();
@@ -186,14 +186,14 @@ async function collect(account,today,preview=false,history=null,detail=null){
     checkAccount();match.click();
     await wait(()=>clean(picker).includes('已选(1/100)')&&
       Array.from(text(picker).matchAll(/ID[:：]\s*(\d+)/g)).filter(m=>m[1]===id).length>=2&&
-      match.closest('.oc-item-group')?.querySelector('input[type="checkbox"]')?.checked,'选中项目 ID 不一致',4000);
+      choices().length===1&&choices()[0].closest('.oc-item-group')?.querySelector('input[type="checkbox"]')?.checked,'选中项目 ID 不一致',4000);
     const ok=inside('button').filter(n=>clean(n)==='确定');
     requireValue(ok.length===1&&active('素材'),'项目筛选未确认');
     checkAccount();ok[0].click();
     await wait(()=>single()&&!busy()&&!visible(picker),'筛选未生效');
     await pause(1000);
   }
-  const read=async name=>{
+  const read=async (name,applyFilter=filtered)=>{
     checkAccount();
     const video=name==='素材';
     if(!active(name))tab(name).click();
@@ -201,7 +201,7 @@ async function collect(account,today,preview=false,history=null,detail=null){
     if(video){
       const option=await wait(()=>all('.ovui-radio-item').find(n=>clean(n)==='视频'),'未找到视频维度');
       if(!option.classList.contains('ovui-radio-item--checked'))option.click();
-      if(filtered){
+      if(applyFilter){
         await wait(()=>all('.ovui-radio-item--checked').some(n=>clean(n)==='视频')&&!busy(),'视频维度未就绪');
         await filterPlan(detail.planId);
       }
@@ -241,6 +241,7 @@ async function collect(account,today,preview=false,history=null,detail=null){
         // enriched rows are still visible. Use IDs and dates to detect a turn.
         const ids=Array.from(n.rows).slice(2).map(r=>text(r.cells[0]).match(/ID[:：]\s*(\d+)\s*$/i)?.[1]);
         if(col<0||ids.some(id=>!id)){snapshot='';return}
+        if(hourly&&Array.from(n.rows).slice(2).some(r=>!/^\d{4}-\d\d-\d\d\s+\d\d:00$/.test(text(r.cells[col])))){snapshot='';return}
         const key=JSON.stringify(ids.map((id,i)=>[id,text(n.rows[i+2].cells[col])]));
         if(key===last)return;
         const current=key+n.innerText;
@@ -250,7 +251,7 @@ async function collect(account,today,preview=false,history=null,detail=null){
       },name+'报表未就绪、空表未确认或翻页未完成');
       checkAccount();
       if(video)requireValue(all('.ovui-radio-item--checked').some(n=>clean(n)==='视频'),'视频维度未选中');
-      if(filtered)requireValue(single(),'项目筛选已变化');
+      if(applyFilter)requireValue(single(),'项目筛选已变化');
       const current=dates();
       if(t==='empty')return {...current,metric:null,rows:[],totals:null,empty:true};
       range??=current;
@@ -307,7 +308,7 @@ async function collect(account,today,preview=false,history=null,detail=null){
     const sums=['cents','impressions','clicks','conversions'].map(k=>rows.reduce((s,r)=>s+r[k],0));
     // Monetary cells are individually rounded. Never relax integer counters
     // or the invariant that every page reported the same grand total.
-    requireValue(sums.every((v,i)=>v===summary[i]||(!history&&i===0&&Math.abs(v-summary[i])<=Math.floor(rows.length/2))),'翻页期间汇总有变化，等待重新核对');
+    requireValue(sums.every((v,i)=>v===summary[i]||(i===0&&Math.abs(v-summary[i])<=Math.floor(rows.length/2))),'翻页期间汇总有变化，等待重新核对');
     const live=preview?rows.filter(r=>r.day===today):[];
     const totals=live.length?Object.fromEntries(['cents','impressions','clicks','conversions'].map(k=>[k,live.reduce((s,r)=>s+r[k],0)])):null;
     return {...range,metric,totals,rows:rows.filter(r=>r.day<today)};
@@ -318,11 +319,25 @@ async function collect(account,today,preview=false,history=null,detail=null){
     await wait(()=>tab('项目')&&tab('素材')&&!busy()&&readDate('开始时间')&&readDate('结束时间')&&
       all('button.ovui-dropdown-button,[role="button"].ovui-dropdown-button').some(n=>text(n).includes(account)),'请检查本地推登录状态和标准投放权限');
     checkAccount();
+    if(!hourly&&all('.ovui-select input.ovui-input').some(n=>n.value==='分时')){
+      const field=all('.ovui-select input.ovui-input').filter(n=>n.value==='分时');
+      requireValue(field.length===1,'未找到分日选项');
+      field[0].click();
+      const option=await wait(()=>all('.ovui-option').find(n=>clean(n)==='分日'),'未找到分日选项');
+      option.click();
+      await wait(()=>all('input.ovui-input').some(n=>n.value==='分日')&&!busy(),'分日未就绪');
+      await pause(600);
+    }
     if(detail){
-      requireValue(!history&&!preview&&(filtered||hourly)&&target.start===day(-6)&&target.end===day(-1),'明细日期不符');
+      requireValue(!history&&!preview&&(filtered||hourly)&&/^\d{4}-\d\d-\d\d$/.test(target.start)&&/^\d{4}-\d\d-\d\d$/.test(target.end)&&
+        target.start>=day(-749)&&target.start<=target.end&&target.end<today&&Date.parse(target.end)-Date.parse(target.start)<=6*86400000,'明细日期不符');
       if(!active('项目'))tab('项目').click();
       await wait(()=>active('项目')&&!busy(),'项目报表未就绪');
+      // Set historical dates in the daily view first. Some versions limit
+      // the picker to a week as soon as the hour dimension is active.
+      const setRange=()=>selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause,maxDays:7});
       if(hourly&&!all('input.ovui-input').some(n=>n.value==='分时')){
+        await setRange();
         const selector=all('.ovui-select input.ovui-input').filter(n=>n.value==='分日');
         requireValue(selector.length===1,'未找到分时选项');
         selector[0].click();
@@ -331,9 +346,25 @@ async function collect(account,today,preview=false,history=null,detail=null){
         await wait(()=>all('input.ovui-input').some(n=>n.value==='分时')&&!busy(),'分时未就绪');
         await pause(600);
       }
-      await selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause});
+      await setRange();
+      let basis=null;
+      if(filtered&&detail.includeVideos){
+        // Only the separately verified unfiltered report can fill missing
+        // material dailies. A missing unfiltered report must not block edges
+        // for the many videos that already have a daily on the server.
+        try{
+          const allVideo=await read('素材',false);
+          if(projectInput()&&projectInput().value===''&&!allVideo.empty)basis=allVideo;
+        }catch{checkAccount()}
+      }
       const result=await read(hourly?'项目':'素材');
-      return {account,...result,planId:detail.planId||''};
+      checkAccount();
+      const planId=detail.planId||'';
+      if(!detail.asBatch)return {account,...result,planId};
+      requireValue(result.metric&&result.rows.length,'报表没有对应明细');
+      return {account,start:result.start,end:result.end,kind:detail.mode,metric:result.metric,planId,verified:true,
+        ...(basis?.metric===result.metric?{videos:basis.rows}:{}),
+        rows:result.rows.map(({objectId,name,...r})=>({...r,...hourly?{planId:objectId}:{planId,materialId:objectId}}))};
     }
     const load=async period=>{
       target=period;
