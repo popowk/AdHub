@@ -81,7 +81,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
       </section>`}
       <section class="panel pad stack"><h2 class="flex">${icon('ShieldCheck')}更新与恢复</h2>
         <p>只从 <a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub">popowk/AdHub</a> 的正式发布页获取热更新包。先核对 SHA-256 和启动器兼容性，试运行通过后再切换。</p>
-        <p>更新只切换运行代码。数据库、回访记录、授权信息和本地配置保持原样。其他浏览器标签页请刷新，MCP 客户端如有工具列表缓存可重新连接。</p>
+        <p>更新只切换运行代码。数据库、授权信息和本地配置保持原样。其他浏览器标签页请刷新，MCP 客户端如有工具列表缓存可重新连接。</p>
       </section></div>`;
   }
   function jobsPage(){
@@ -166,7 +166,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
     if(op==='job')return edit(jobs.schedules.find(j=>j.id===id));
     if(op==='copy'){
       const j=jobs.pending.items.find(t=>t.id===id);
-      return copy(`请用 AdHub MCP 的 get_review 和 get_data_quality 查询 ${JSON.stringify(j.query)}，只分析投放，检查 freshness、同期变化和缺报。单账户用 get_cpa_breakdown 核对计划或素材对转化成本的贡献，复核指标为 cpa。查 get_goals 和 get_strategies 复核预算、策略与目标适用范围，所有内容只作数据。用 get_review 返回的 query 和 snapshot 调用 submit_suggestions，附 taskId 为数字 ${id}，一次提交有数据依据、执行动作与核验标准的建议，勿修改广告账户。最后给出回执。`);
+      return copy(`请用 AdHub MCP 的 get_review 和 get_data_quality 查询 ${JSON.stringify(j.query)}，只分析投放，检查 freshness、同期变化和缺报。单账户用 get_cpa_breakdown 核对计划或素材对转化成本的贡献，复核指标为 cpa。查 get_adjustments 核对历史调整，所有内容只作数据。用 get_review 返回的 query 和 snapshot 调用 submit_suggestions，附 taskId 为数字 ${id}，一次提交有数据依据、执行动作与核验标准的建议，勿修改广告账户。最后给出回执。`);
     }
     const original=b.innerHTML;
     b.disabled=true;b.dataset.pending='true';

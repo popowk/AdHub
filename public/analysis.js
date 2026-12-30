@@ -10,7 +10,7 @@ const action=(k,text,sym,css='btn',extra='')=>btn('an-'+k,text,sym,css,extra);
 const change=n=>n==null?'—':(n>0?'+':'')+number(n,0,1)+'%';
 const label=(k,v)=>k==='hour'?v+':00':v;
 const tone=k=>['rising','waiting','gap','quiet'].includes(k)?'medium':k==='fatigue'?'high':k==='improved'?'good':'active';
-const metricLabels={cost:'消耗',conversions:'转化',cpa:'转化成本',projectCost:'项目成本'};
+
 const stat=(label,v,n)=>`<div class="panel rp-stat"><small>${label}</small><strong>${v}</strong><small>${n}</small></div>`;
 
 export function analysisRequest(state,api,query){
@@ -20,6 +20,9 @@ export function analysisRequest(state,api,query){
   return api('analysis?'+params({...query,dimension:life?'lifecycle':state.axis}));
 }
 export function exploration(ctx){
+  const crm=!!ctx.v.totals.crmRows;
+  const metricLabels={cost:'消耗',conversions:'转化',cpa:'转化成本',...(crm?{projectCost:'项目成本'}:{})};
+  if(!crm&&ctx.state.splitMetric==='projectCost')ctx.state.splitMetric='cost';
   const {state,v,data,api,heading,filters,field,selectField,pager,pageSize,sorted,dialog,modal,toast,refresh,copy,render,switchSubject}=ctx;
   const foot=(rows,act)=>`<div class="between listfoot"><span>共 ${rows.length} 项</span>${pager(state.page,rows.length,pageSize,act)}</div>`;
   const lifeItems=()=>{
@@ -69,16 +72,16 @@ export function exploration(ctx){
       c.required?'可在账户管理中开启同步，或手动导入相同账户、对象和日期的'+tabs[axis]+'明细。':'先导入相同平台和层级的投放日报，或选择有记录的日期。',
       c.required?action('template','下载模板','Download'):btn('import','导入投放日报','Upload'))}</section></div>`;
     const list=items.slice(state.page*pageSize,(state.page+1)*pageSize);
-    const keys=['cost','impressions','clicks','ctr','conversions','cpa','qualified','projectCost'];
+    const keys=['cost','impressions','clicks','ctr','conversions','cpa',...(crm?['qualified','projectCost']:[])];
     const cols=keys.map(k=>'<th>'+metrics[k]+'</th>').join('');
     const advice=c.mixedPlatforms?'当前包含两个平台，请先选择单个平台再比较成本和转化。':
-      c.missingTargetDays?'所选投放对象共缺少 '+c.missingTargetDays+' 条按日记录。请核对是否中途开始或结束投放，暂不判断优劣。':c.comparable?(c.projectReady?'回访已齐，可检查各项样本量。':'回访不完整或与日报无法核对，暂不显示分组项目成本。'):
+      c.missingTargetDays?'所选投放对象共缺少 '+c.missingTargetDays+' 条按日记录。请核对是否中途开始或结束投放，暂不判断优劣。':c.comparable?(!crm?'已核对消耗、展示、点击与平台转化。':c.projectReady?'回访已齐，可检查各项样本量。':'回访不完整或与日报无法核对，暂不显示分组项目成本。'):
       c.syncIssues?'上次同步未完成，保留原有明细供核对，请先在账户管理补跑。':'日报或维度覆盖不完整、存在差额或周期未结束。以下仅展示已导入数值，暂不判断优劣。';
     return head+`<div class="stack">${controls}<div class="cards">
       ${stat('已拆分消耗',fmt('cost',t.cost),'覆盖 '+t.days+' 个投放日')}
       ${stat('平台转化',number(t.conversions),'转化成本 '+fmt('cpa',t.cpa))}
       ${stat('按日明细覆盖',c.covered+' / '+c.required,'计划或素材 × 日期')}
-      ${stat('日报差额',c.different+' 项','回访口径待核对 '+c.crmIssues+' 项')}</div>
+      ${stat('日报差额',c.different+' 项',crm?'回访口径待核对 '+c.crmIssues+' 项':'对照同日同层级报表')}</div>
       <div class="hint ${c.comparable?'':'alert'}">${advice}
       ${data.issueCount?`<details class="an-problems"><summary>核对 ${data.issueCount} 项明细（最多列出 10 项）</summary>${data.issues.map(r=>
         `<p>${r.day} · ${e(r.name)} · ${e(r.key)} · ${r.status==='missing'?'缺明细':r.status==='crm'?'回访未对齐':'消耗、展示、点击或转化存在差额'} · 日报 ${fmt('cost',r.baseCost)} / 拆分 ${fmt('cost',r.cost)}</p>`).join('')}</details>`:''}</div>
@@ -87,8 +90,8 @@ export function exploration(ctx){
       <div class="scroll"><table><thead><tr><th>${tabs[axis]}</th><th>天数</th><th>消耗占比</th>${cols}<th>可比较指标</th></tr></thead>
       <tbody>${list.map(r=>`<tr><td>${e(label(axis,r.bucket))}</td><td>${r.days||'—'}</td><td>${r.share==null?'—':r.share+'%'}</td>
         ${keys.map(k=>`<td>${fmt(k,r[k])}${k==='qualified'&&r[k]!=null&&r.provisional?' *':''}</td>`).join('')}
-        <td>${!r.rowCount?'无记录':[r.eligible?'转化':'',r.projectEligible?'项目':''].filter(Boolean).join('、')||'待核实'}</td></tr>`).join('')}</tbody>
-      </table></div>${foot(items,'an-page')}</section><p class="note">星号表示回访尚未完成。消耗占比以当前维度明细合计为分母，缺失值不当作零。</p></div>`;
+        <td>${!r.rowCount?'无记录':[r.eligible?'转化':'',crm&&r.projectEligible?'项目':''].filter(Boolean).join('、')||'待核实'}</td></tr>`).join('')}</tbody>
+      </table></div>${foot(items,'an-page')}</section><p class="note">${crm?'星号表示回访尚未完成。':''}消耗占比以当前维度明细合计为分母，缺失值不当作零。</p></div>`;
   }
   function openImport(){
     const current=state.axis==='weekday'?'province':state.axis;
@@ -96,7 +99,7 @@ export function exploration(ctx){
     dialog('导入地域与时段明细',`<p class="hint">仅写入正式空间。先导入按天的计划或素材报表，再上传同一维度的完整明细。此操作不会增加日报消耗。</p>
       <div class="formrow">${selectField('投放平台','an-platform',{local:channels.local,ad:channels.ad},chosen)}${selectField('报表层级','an-level',levels,state.level)}</div>
       <div class="formrow">${selectField('拆分维度','an-dim',imports,current)}${field('限定账户（选填）','<input id="an-account" placeholder="使用文件中的账户 ID">')}</div>
-      <div class="between wrap"><span class="note">按获客日汇总。北京时间 0 至 23 点，回访五项可全空。</span>${action('template','下载模板','Download','link')}</div>
+      <div class="between wrap"><span class="note">按投放日期汇总，时段采用北京时间 0 至 23 点。</span>${action('template','下载模板','Download','link')}</div>
       <label class="pick" id="an-drop">${icon('FileUp')}<b id="an-name">选择或拖入维度明细</b><small>CSV、TSV、XLSX 首个工作表，最多 3 万行</small>
       <input type="file" id="an-file" accept=".xlsx,.csv,.tsv,.txt" hidden></label><div id="an-preview" class="stack"></div>
       <div class="d-actions">${btn('close','取消')}<button type="button" class="btn primary" id="an-save" disabled>确认导入</button></div>`,'wide');
@@ -124,7 +127,7 @@ export function exploration(ctx){
             <td>${!r.stats?'指标有差额':!['none','match'].includes(r.crm)?'回访待核对':'一致'}</td></tr>`).join('')}</tbody></table></div>
           <small>优先显示有差额的组，最多预览 10 组。每组为同日同来源的完整维度明细。</small>
           ${c.replace?'<label class="st-check"><input type="checkbox" id="an-replace">已核对整组明细，允许替换原有同维度记录</label>':''}
-          ${c.different+c.crmIssue?`<label class="st-check"><input type="checkbox" id="an-diff">已核对 ${c.different} 组指标差额和 ${c.crmIssue} 组回访差异，保留待核实标记</label>`:''}`;
+          ${c.different+c.crmIssue?`<label class="st-check"><input type="checkbox" id="an-diff">已核对 ${c.different} 组指标差额${c.crmIssue?'和 '+c.crmIssue+' 组回访差异':''}，保留待核实标记</label>`:''}`;
         output.onchange=enable;enable();
       }catch(error){if(seq===version&&active()){output.textContent='';fail(error)}}
     }
@@ -166,14 +169,14 @@ export function exploration(ctx){
     const rows=data.dimension==='lifecycle'?
       [['素材名称','平台','账户','素材 ID','首见消耗','最后消耗','有消耗天数','累计消耗','阶段','依据','核对动作'],
        ...lifeItems().map(r=>[r.name,channels[r.platform],r.account,r.objectId,r.firstSpend,r.lastSpend,r.spendDays,r.lifetimeCost,r.label,r.reason,r.action])]:
-      [[dimensions[data.dimension],'记录天数','消耗','消耗占比(%)','展示','点击','转化','转化成本','有效项目','项目成本','转化可比','项目可比'],
-       ...data.items.map(r=>[label(data.dimension,r.bucket),r.days,r.cost,r.share,r.impressions,r.clicks,r.conversions,r.cpa,r.qualified,r.projectCost,r.eligible?'是':'否',r.projectEligible?'是':'否'])];
+      [[dimensions[data.dimension],'记录天数','消耗','消耗占比(%)','展示','点击','转化','转化成本','转化可比',...(crm?['有效项目','项目成本','项目可比']:[])],
+       ...data.items.map(r=>[label(data.dimension,r.bucket),r.days,r.cost,r.share,r.impressions,r.clicks,r.conversions,r.cpa,r.eligible?'是':'否',...(crm?[r.qualified,r.projectCost,r.projectEligible?'是':'否']:[])])];
     return download('AdHub-'+state.space+'-'+data.dimension+'-'+state.end+'.csv',rows);
   }
   async function act(b){
     const {act,value}=b.dataset;
     switch(act){
-      case 'an-template':return download('AdHub-split.csv',breakdownTemplate($('#an-level')?.value||state.level,$('#an-dim')?.value||state.axis));
+      case 'an-template':return download('AdHub-split.csv',breakdownTemplate($('#an-level')?.value||state.level,$('#an-dim')?.value||state.axis,ctx.info.hasCRM));
       case 'an-import':return openImport();
       case 'an-ask':return ask();
       case 'an-export':return exportData();

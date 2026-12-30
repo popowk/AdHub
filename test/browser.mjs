@@ -69,7 +69,7 @@ try{
   await page.waitForSelector('#trend svg path[stroke-width]');
   await width();
   // The sidebar overflows in short windows. Navigation must not recreate it.
-  await page.setViewportSize({width:1280,height:720});
+  await page.setViewportSize({width:1280,height:540});
   const shell=await page.evaluateHandle(()=>{
     const side=document.querySelector('.side');
     side.scrollTop=100;
@@ -88,8 +88,10 @@ try{
     },shell);
     assert.deepEqual(result,{scrolled:true,stable:true,drawn:true});
   };
-  await click('.side a[href="#changes"]');await heading('调整与效果');
-  assert.equal(await page.locator('.side [aria-current=page]').getAttribute('href'),'#changes');
+  await click('.side a[href="#ideas"]');await heading('AI 建议');
+  await click('.subnav a[href="#changes"]');await heading('调整与效果');
+  assert.equal(await page.locator('.side [aria-current=page]').getAttribute('href'),'#ideas');
+  assert.equal(await page.locator('.subnav [aria-current=page]').getAttribute('href'),'#changes');
   await assertStable();
   await byAction('refresh').click();await page.locator('#notice').filter({hasText:'已刷新'}).waitFor();
   await assertStable();
@@ -413,6 +415,21 @@ try{
   await page.reload();
   await page.getByText('当前范围暂无报表',{exact:true}).waitFor();
   assert.equal(await page.locator('#subject option').count(),1);
+  assert.deepEqual(await page.locator('.side a').evaluateAll(a=>a.map(el=>el.hash)),
+    ['#home','#plan','#material','#reports','#audience','#compare','#alerts','#ideas','#data','#accounts','#updates']);
+  await click('.side a[href="#data"]');await heading('数据来源');
+  assert.equal(await page.locator('[data-act=crm]').count(),0);
+  await click('.content a[href="#quality"]');await heading('数据质量');
+  assert.equal(await page.locator('.side [aria-current=page]').getAttribute('href'),'#reports');
+  assert.doesNotMatch(await page.locator('.content').innerText(),/回访|线索|未回填/);
+  await page.goto(origin+'/#strategies');await heading('AI 建议');
+  assert.equal(new URL(page.url()).hash,'#ideas');
+  await click('.subnav a[href="#mcp"]');await heading('MCP 连接');
+  assert.doesNotMatch(await page.locator('.content').innerText(),/get_sales_review|get_goals|get_experiments|get_assets|get_strategies/);
+  await page.goto(origin+'/#library');await heading('素材复盘');
+  assert.equal(new URL(page.url()).hash,'#material');
+  assert.equal(await page.locator('[data-act=columns][data-value=crm]').count(),0);
+  console.log('Passed: lean navigation, secondary routes, ad-only data quality and saved links');
   await click('[data-act=import]');
   await page.setInputFiles('#file',{name:'plan.csv',mimeType:'text/csv',buffer:Buffer.from(
     '日期,账户ID,素材ID,名称,消耗(元),展示,点击,转化数,去重留资,有效项目,待核实,已报价,已成交\n2026-10-02,123,9007199254740993,回传测试素材,200,1100,58,3,3,2,1,1,0\n')});
@@ -489,7 +506,8 @@ try{
   const info=await page.evaluate(async()=>await (await fetch('/api/info')).json());
   assert(!JSON.stringify(info).includes('private-credential'));
   assert(!JSON.stringify(info).includes('local-test-app-only'));
-  await click('a[href="#jobs"]');await heading('自动复盘');
+  await click('.side a[href="#ideas"]');await heading('AI 建议');
+  await click('.subnav a[href="#jobs"]');await heading('自动复盘');
   await click('[data-act=manage-job]');
   await page.selectOption('#job-platform','local');
   await page.selectOption('#job-level','material');
@@ -567,7 +585,8 @@ try{
   await page.waitForSelector('[data-act=manage-install]');
   console.log('Passed: offline scan, SHA, install and rollback preserve web login, MCP and advertising data');
   assert.equal((await tool('list_suggestions',{})).items[0].title,'复核自动任务');
-  await click('a[href="#jobs"]');await heading('自动复盘');
+  await click('.side a[href="#ideas"]');await heading('AI 建议');
+  await click('.subnav a[href="#jobs"]');await heading('自动复盘');
   await page.getByText('已回传',{exact:true}).waitFor();
   await page.setViewportSize({width:360,height:780});await width();
   await byAction('menu').click();await click('a[href="#data"]');await heading('数据来源');

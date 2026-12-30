@@ -164,7 +164,8 @@ export async function checkFeedback({page,click,byAction,heading,tool}){
   assert.equal(item.cost,200);
   assert.equal(item.qualified,0);
   assert.equal(item.pending,1);
-  await click('.side a[href="#quality"]');await heading('数据质量');
+  await click('.side a[href="#reports"]');await heading('日报与周报');
+  await click('.subnav a[href="#quality"]');await heading('数据质量');
   const [file]=await Promise.all([page.waitForEvent('download'),byAction('rp-excel').click()]);
   assert.match(file.suggestedFilename(),/live-CRM-.*\.xlsx$/);
   const workbook=new ExcelJS.Workbook();

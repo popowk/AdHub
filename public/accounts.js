@@ -131,7 +131,7 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
     dialog(r?'编辑账户':'添加账户',`${r?identity(r):`<div class="formrow">${selectField('投放平台','ac-platform',choices,'local')}${input('account','广告账户 ID','',25)}</div>`}
       <div class="formrow">${input('alias','广告账户别名（可选）',r?.alias,80)}${input('team','分组（可选）',r?.team,40)}</div>
       <h3>同步日报时一并获取</h3><div class="flex wrap">${Object.entries(axes).map(([k,n])=>box('ac-axis',k,n,r?.dimensions.includes(k))).join('')}</div>
-      <p class="note">本地推素材仅同步小时，计划地域单次最多 60 个计划日。巨量营销先检查可用字段。明细与日报不符或可能覆盖回访时会保留原明细。</p>
+      <p class="note">本地推素材仅同步小时，计划地域单次最多 60 个计划日。巨量营销先检查可用字段。明细与日报不符时会保留原明细。</p>
       <div class="d-actions">${btn('close','取消')}${btn('ac-save','保存账户',null,'btn primary',ref(r?list.indexOf(r):''))}</div>`);
   }
   function discover(){
@@ -166,7 +166,7 @@ export function accountCenter({data,info,state,api,dialog,modal,heading,field,se
     dialog(schedule?'设置自动复盘':'同步账户报表',`<p class="hint">已选 ${ids.length} 个账户 · ${e(summary)}</p>
       <div class="flex wrap">${Object.entries(levels).map(([k,n])=>box('ac-level',k,n,k==='plan')).join('')}</div>
       ${schedule?`<div class="formrow">${field('每日执行时间（北京）','<input id="ac-at" type="time" value="08:00">')}${field('过去几天','<input type="number" id="ac-days" min="1" max="30" value="7">')}</div>`:dateFields(shift(info.today,-7),shift(info.today,-1))}
-      <p class="note">${schedule?'每天同步截至昨天的报表，成功后加入 AI 待复盘列表。已有同层级任务时整批取消，请先到自动复盘中核对。':'仅写入选定账户的报表，保留销售回访。逐一读取已配置的明细，失败的账户会单独列出。'}</p>
+      <p class="note">${schedule?'每天同步截至昨天的报表，成功后加入 AI 待复盘列表。已有同层级任务时整批取消，请先到自动复盘中核对。':'仅写入选定账户的报表。逐一读取已配置的明细，失败的账户会单独列出。'}</p>
       <div class="d-actions">${btn('close','取消')}${btn(schedule?'ac-schedule':'ac-run',schedule?'创建任务':'开始同步',null,'btn primary',ref(ids.join(',')))}</div>`);
   }
   async function act(b){

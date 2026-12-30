@@ -5,7 +5,7 @@ const criteria={minSpend:'最低消耗（元）',minImpressions:'最低展示量
   minProjects:'最低有效项目数',changePct:'变化幅度（%）',pendingPct:'待核实占比（%）'};
 const label={scene:'应用场景',opening:'开场形式'};
 const scoreLabels={lower:'成本降低',higher:'成本升高',flat:'成本平稳',observing:'观察中',sync:'日报同步缺口',incomplete:'报表不全',feedback:'回访未齐',sample:'样本不足',mix:'对象有变化',overlap:'同期有其他调整'};
-const compareKeys=['cost','impressions','clicks','ctr','cpc','conversions','cpa','leads','pending','qualified','qualifiedRate','projectCost','quoted','won'];
+const allCompareKeys=['cost','impressions','clicks','ctr','cpc','conversions','cpa','leads','pending','qualified','qualifiedRate','projectCost','quoted','won'];
 const cls=kind=>['unconverted','quality','cpa','higher'].includes(kind)?'high':
   ['lower','reference'].includes(kind)?'good':['ctr','spend','overlap','missing','pending','above','noProjects'].includes(kind)?'medium':'';
 const signed=n=>(n>0?'+':'')+number(n)+'%';
@@ -36,6 +36,8 @@ export function scoreDetails(f){
 }
 export function insights({v,state,api,heading,filters,field,dialog,modal,render,refresh,toast,pager,pageSize,sorted,showObject}){
   const {alerts,policy,comparison,materials,groups,open}=v.insights;
+  const crm=!!v.totals.crmRows;
+  const compareKeys=crm?allCompareKeys:['cost','impressions','clicks','ctr','cpc','cpm','conversions','cvr','cpa'];
   const byKey=new Map(materials.map(m=>[m.target,m]));
   const detailBtn=(key,name)=>btn('detail',e(name),'ChevronRight','link ix-name',value(key));
   const count=(total,page,act)=>`<div class="listfoot between"><span>共 ${total} 条</span>${pager(page,total,pageSize,act)}</div>`;
@@ -78,8 +80,8 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
   }
   function ruleEditor(){
     dialog('预警设置',`<p class="note">作用于全部主体。样本门槛用于过滤小样本，建议按业务调整。</p>
-      <div class="formrow">${Object.entries(criteria).map(([key,title])=>field(title,`<input id="ix-${key}" type="number" min="1" max="${key.endsWith('Pct')?100:100000000}" step="1" value="${policy[key]}">`)).join('')}</div>
-      <details open><summary>什么情况会提示</summary><p class="note">消耗达到门槛后，检查零转化、转化成本上涨、增支未增量、项目成本上涨或回访缺口。点击率下滑按两期展示量判断。回访未齐不比较项目成本。待核实占比同时要求留资数达标。最低转化数和项目数也用于新执行建议的评分。</p></details>
+      <div class="formrow">${Object.entries(criteria).filter(([k])=>crm||!['minLeads','minProjects','pendingPct'].includes(k)).map(([key,title])=>field(title,`<input id="ix-${key}" type="number" min="1" max="${key.endsWith('Pct')?100:100000000}" step="1" value="${policy[key]}">`)).join('')}</div>
+      <details open><summary>什么情况会提示</summary><p class="note">消耗达到门槛后，检查零转化、转化成本上涨和增支未增量。点击率下滑按两期展示量判断。最低转化数也用于执行建议的评分。${crm?'回访未齐不比较项目成本，待核实占比同时要求留资数达标。':''}</p></details>
       <div class="between wrap">${btn('ix-default','填入默认值',null,'link')}<div class="tools">${btn('close','取消')}${btn('ix-save','保存设置',null,'btn primary')}</div></div>`);
   }
   function materialTable(){
@@ -136,7 +138,8 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
       return `<article class="panel pad ix-platform ${k}"><div class="between wrap">${platform(k)}<small>${t.days} 天有记录</small></div>
         <div class="between wrap"><b>${display('cost',t)}</b>${share!=null&&t.rowCount?`<span>消耗占比 ${share}%</span>`:''}</div>
         <div class="ix-track"><i style="width:${share||0}%"></i></div>
-        <div class="note">回访覆盖 ${t.crmRows}/${t.rowCount} 行 · ${!t.rowCount?'暂无数据':!t.crmComplete?'回访不全':t.pending?'待核实 '+t.pending+' 条':'已全部核实'}</div></article>`;
+        <div class="note">${!t.rowCount?'暂无数据':crm?`回访覆盖 ${t.crmRows}/${t.rowCount} 行 · ${!t.crmComplete?'回访不全':t.pending?'待核实 '+t.pending+' 条':'已全部核实'}`:
+          `平台转化 ${display('conversions',t)} · 转化成本 ${display('cpa',t)}`}</div></article>`;
     };
     const row=k=>{
       const max=Math.max(...pairs.map(p=>basis[p][k]||0));
@@ -150,14 +153,14 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
       <div class="ix-pair">${pairs.map(card).join('')}</div>
       <section class="panel ix-compare"><div class="ix-row ix-header">${platform('local')}<b>${matched?n+' 个共同日':'各自有记录的日期'}</b>${platform('ad')}</div>
       ${compareKeys.map(row).join('')}</section>
-      <p class="note">${matched?'仅统计两个平台均有报表的日期。':'两侧各自汇总，有记录的日期可能不同。'}横条表示该行数值大小。转化目标、归因周期或回访时长不同会影响可比性。* 为暂计，† 为部分回访结果。</p></div>`;
+      <p class="note">${matched?'仅统计两个平台均有报表的日期。':'两侧各自汇总，有记录的日期可能不同。'}横条表示该行数值大小。转化目标和归因周期不同会影响可比性。${crm?'* 为暂计，† 为部分回访结果。':''}</p></div>`;
   }
   function exportComparison(){
-    const head=['口径','层级','平台','统计日期','回访覆盖行数','报表行数','项目成本暂计',...compareKeys.map(k=>metrics[k])];
+    const head=['口径','层级','平台','统计日期',...(crm?['回访覆盖行数','报表行数','项目成本暂计']:['报表行数']),...compareKeys.map(k=>metrics[k])];
     const lines=pairs.map(k=>{
       const t=basis[k];
       return [matched?'共同日期':'全部日期',levels[v.query.level],channels[k],dates().filter(d=>d[k].rowCount).map(d=>d.day).join(' '),
-        t.crmRows,t.rowCount,t.provisional?'是':'否',...compareKeys.map(m=>t.rowCount?t[m]:null)];
+        ...(crm?[t.crmRows,t.rowCount,t.provisional?'是':'否']:[t.rowCount]),...compareKeys.map(m=>t.rowCount?t[m]:null)];
     });
     download('AdHub-平台对比-'+state.start+'-'+state.end+'.csv',[head,...lines]);
   }
@@ -172,9 +175,9 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
       case 'ix-alerts':state.alertTab=value;state.page=0;return render();
       case 'ix-page':state.page=Math.max(0,Math.min(Math.ceil((state.alertTab==='done'?alerts.length-open:open)/pageSize)-1,state.page)+Number(value));return render();
       case 'ix-rules':return ruleEditor();
-      case 'ix-default':for(const [k,val] of Object.entries(v.insights.defaults))$('#ix-'+k).value=val;return;
+      case 'ix-default':for(const [k,val] of Object.entries(v.insights.defaults))if($('#ix-'+k))$('#ix-'+k).value=val;return;
       case 'ix-save':{
-        const values=Object.fromEntries(Object.keys(criteria).map(k=>[k,$('#ix-'+k).value]));
+        const values=Object.fromEntries(Object.keys(criteria).map(k=>[k,$('#ix-'+k)?.value??policy[k]]));
         await api('alerts/rules',{space:state.space,values});
         modal.close();state.page=0;await refresh();toast('预警设置已更新');return;
       }

@@ -14,6 +14,9 @@ export function inspectQuality(query,rows,accounts,other,today=dayNow()){
     if(r.objectId)Object.assign(item,{objectId:r.objectId,name:r.name,key:targetKey(r)});
     items.push(item);
   };
+  // An ad-only account has no missing follow-ups. Scope opt-in by platform,
+  // account and layer even when several accounts are reviewed together.
+  const tracked=new Set(accounts.filter(a=>a.level===level&&a.crmRows>0).map(a=>a.platform+'/'+a.account));
   const perDay=Map.groupBy(rows,identity);
   for(const a of accounts){
     if(a.level!==level||query.platform!=='all'&&query.platform!==a.platform||query.account&&query.account!==a.account)continue;
@@ -26,8 +29,8 @@ export function inspectQuality(query,rows,accounts,other,today=dayNow()){
     }
   }
   for(const r of rows){
-    if(r.day>today){add('future',r,'获客日在未来','核对日期格式和时区');continue}
-    if(r.leads==null)add('feedback',r,'回访五项均未填','补充该来源的销售回访汇总');
+    if(r.day>today){add('future',r,'投放日期在未来','核对日期格式和时区');continue}
+    if(r.leads==null&&tracked.has(r.platform+'/'+r.account))add('feedback',r,'回访五项均未填','补充该来源的销售回访汇总');
     else if(r.pending)add('pending',r,'还有 '+r.pending+' 条留资待核实','确认跟进结果后更新当日完整汇总',{
       pending:r.pending,feedback:Object.fromEntries(fields.map(f=>[f,r[f]]))});
     if(r.day===today)continue;

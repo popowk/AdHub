@@ -769,3 +769,10 @@ dialog.delivery-drawer{width:min(755px,100vw)}
 #hook-digest .field{flex-direction:row;align-items:center;gap:10px}
 #digest-time{width:112px}
 .hook-form label.flex{font-size:13px;color:var(--label)}
+
+.subnav{display:flex;flex-wrap:wrap;gap:0 20px;margin:0 0 18px;border-bottom:1px solid var(--line)}
+.subnav a{color:var(--muted);font-size:13px;font-weight:500;padding:8px 0 10px;border-bottom:2px solid transparent;margin-bottom:-1px;text-decoration:none}
+.subnav a:hover,.subnav a[aria-current]{color:var(--text)}
+.subnav a[aria-current]{border-bottom-color:var(--accent)}
+@media(max-width:540px){.subnav{gap:0 12px}.subnav a{font-size:12px}}
+@media print{.subnav{display:none}}

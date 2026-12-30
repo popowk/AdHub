@@ -207,3 +207,24 @@ test('return worksheet keeps long IDs as text, empty feedback blank, demo proven
   assert.match(xml,/r="G3" s="3"><v>8<\/v>/);
   assert.match(xml,/>demo<\/t>/);
 });
+
+test('ad-only reviews and exports stay free of unrelated follow-up gaps, even in a mixed workspace',t=>{
+  const db=create(t);
+  assert.deepEqual(db.savedPages(),[]);
+  db.importRows([row(),row({day:shift(day,-1),impressions:600}),row({level:'plan',cost:185})]);
+  const q={platform,account,level,start:day,end:day};
+  const result=read(db,'get_data_quality',q);
+  assert.equal(result.summary.counts.feedback,0);
+  assert.equal(result.summary.counts.difference,1);
+  const report=read(db,'get_report',summary({period:'day'}));
+  assert.equal(report.deltas.impressions,100);
+  const text=reportText(report);
+  assert.match(text,/展示量.*点击量.*点击率.*平台转化.*转化成本/);
+  assert.doesNotMatch(text,/回访|成交|有效项目|未回填|项目成本/);
+  db.importRows([row({level:'plan',day:shift(day,-1),...crm()}),row({account:'456'}),
+    row({account:'456',day:shift(day,-1),...crm()}),row({platform:'ad',...crm()})]);
+  assert.equal(read(db,'get_data_quality',q).summary.counts.feedback,0);
+  assert.equal(read(db,'get_data_quality',{...q,level:'plan'}).summary.counts.feedback,1);
+  const mixed=read(db,'get_data_quality',{...q,account:undefined,kind:'feedback'});
+  assert.deepEqual(mixed.items.map(r=>r.account),['456']);
+});

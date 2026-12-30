@@ -158,11 +158,11 @@ export function parseRows(matrix,{platform,level,account,crmOnly}){
   if(!output.length || output.length>30000)fail('请导入 1 到 30000 行明细');
   return output;
 }
-export function template(level,crmOnly){
+export function template(level,crmOnly,includeCRM=true){
   const base=['日期','账户ID',level==='material'?'素材ID':'计划ID'];
   const extra=crmOnly?[]:['名称','消耗(元)','展示量','点击量','平台转化'];
   if(level==='material'&&!crmOnly)extra.push('应用场景','开场形式');
-  const head=[...base,...extra,'去重留资','有效项目','待核实','已报价','已成交'];
+  const head=[...base,...extra,...(crmOnly||includeCRM?['去重留资','有效项目','待核实','已报价','已成交']:[])];
   return [head];
 }
 export function download(name,rows){
@@ -257,9 +257,9 @@ export function parseFeedback(matrix,defaults={}){
 
 const splitLabels={province:['省份','省','省级地区','province','province_name'],city:['城市','城市名称','地市','city','city_name'],
   hour:['小时','投放小时','小时段','时段','hour','stat_time_hour']};
-export function breakdownTemplate(level,dimension){
+export function breakdownTemplate(level,dimension,includeCRM=true){
   return [['日期','账户ID',level==='material'?'素材ID':'计划ID',splitLabels[dimension][0],
-    '消耗(元)','展示量','点击量','平台转化','去重留资','有效项目','待核实','已报价','已成交']];
+    '消耗(元)','展示量','点击量','平台转化',...(includeCRM?['去重留资','有效项目','待核实','已报价','已成交']:[])]];
 }
 
 export function parseBreakdown(matrix,{platform,level,dimension,account=''}){

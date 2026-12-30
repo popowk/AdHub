@@ -143,7 +143,7 @@ export function createWeb(shared,updates){
         if(path==='/api/studio/experiments')return ok(store.studio.studies(q,true));
         if(path==='/api/studio/targets')return ok(store.studio.listTargets(space));
         if(path==='/api/idea')return ok(store.idea(space,q.id));
-        if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),subjects:store.subjects(),
+        if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),subjects:store.subjects(),savedPages:store.savedPages(),
           runtime:{node:process.versions.node,port,local},
           hasPassword:credentials.enabled,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
           desktopLinks:store.desktop.list(),webhooks:hooks.status(),oauth:auth.status(),oceanMcp:auth.source(),updates:updateStatus(),

@@ -347,7 +347,15 @@ export function openStore(filename=defaultDB) {
       INSERT OR IGNORE INTO meta VALUES('live-only-v1','1');`);
   });
   reports.update();
+  // Existing manual work remains accessible. Platform-synced media links and
+  // ad budgets are separate from manually authored assets and targets.
+  const savedPages=db.prepare(`SELECT
+    EXISTS(SELECT 1 FROM creatives WHERE space='live') AS library,
+    EXISTS(SELECT 1 FROM experiments WHERE space='live') AS experiments,
+    EXISTS(SELECT 1 FROM budget_goals WHERE space='live') AS goals,
+    EXISTS(SELECT 1 FROM strategies WHERE space='live') AS strategies`);
   return {
+    savedPages:()=>Object.entries(savedPages.get()).filter(([,used])=>used).map(([key])=>key),
     cpa,creativeReview,
     sales:q=>salesReview({review,rules,journal},q),
     catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
