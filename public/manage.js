@@ -60,7 +60,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
   }
   function updatePage(){
     const latest=u.latest,available=latest?.newer&&latest.compatible;
-    const hint=u.disabled?'已停用在线更新':u.running?'处理中…':!latest?'尚未检查':latest.newer?
+    const hint=u.disabled?'已停用更新':u.running?'处理中…':!latest?'尚未检查':latest.newer?
       (available?'可更新至 v'+latest.version:'新版本需完整安装'):'已是最新版本';
     return heading('工作台和 MCP 共用同一版本。安装前由你确认。')+`<div class="stack setup">
       <section class="panel pad stack">
@@ -74,6 +74,11 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
         <div class="between wrap setting-line"><span>基础版本</span><span class="muted">v${e(u.base)}</span></div>
         <div class="between wrap setting-line"><span>上一版本</span>${u.rollbackBlocked?'<span class="muted">旧版不兼容当前密码，已停用回退</span>':u.previous&&!u.disabled?btn('manage-rollback','切换至 v'+u.previous,'History'):'<span class="muted">暂无可切换版本</span>'}</div>
       </section>
+      ${u.disabled?'':`<section class="panel pad stack">
+        <div class="between wrap"><h2 class="flex">${icon('CloudDownload')}离线更新</h2>
+        ${info.hasPassword&&(info.runtime.local||oauth.secure)?btn('manage-offline','选择离线包',null,'btn',u.running?'disabled':''):'<span class="note">请先启用登录密码并通过 HTTPS 或本机访问</span>'}</div>
+        <p>服务器无法访问 GitHub 时，用电脑打开 <a class="link" href="https://github.com/popowk/AdHub/releases/latest" target="_blank" rel="noreferrer">正式发布页 ${icon('ArrowUpRight')}</a>，下载 <b>-hot.json</b> 文件。通过宝塔上传到数据目录下的 <b>updates/</b>，默认是 <b>data/updates/</b>。保留文件名，无需解压。</p>
+      </section>`}
       <section class="panel pad stack"><h2 class="flex">${icon('ShieldCheck')}更新与恢复</h2>
         <p>只从 <a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub">popowk/AdHub</a> 的正式发布页获取热更新包。先核对 SHA-256 和启动器兼容性，试运行通过后再切换。</p>
         <p>更新只切换运行代码。数据库、回访记录、授权信息和本地配置保持原样。其他浏览器标签页请刷新，MCP 客户端如有工具列表缓存可重新连接。</p>
@@ -116,6 +121,13 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
       <div class="d-actions">${btn('close','取消')}${btn('manage-save','保存任务',null,'btn primary',job?'data-id="'+j.id+'"':'')}</div>`);
   }
   const verify=(title,body,name,label,id='')=>dialog(title,`<p>${e(body)}</p><div class="d-actions">${btn('close','取消')}${btn('manage-do-'+name,label,null,'btn primary','data-id="'+id+'"')}</div>`);
+  function offlineDialog(versions){
+    const choices=Object.fromEntries(versions.map(v=>[v,'AdHub-Lite-'+v+'-hot.json']));
+    dialog('选择离线包',`<p>仅显示已上传且高于当前 v${e(u.current)} 的版本。${versions.length?'':'暂未找到新版，请核对目录、文件名和读取权限。'}</p>
+      ${versions.length?selectField('离线包','offline-version',choices,versions[0])+field('正式发布页的 SHA-256','<input id="offline-sha" autocomplete="off" spellcheck="false" placeholder="粘贴完整的 64 位校验值">'):''}
+      <p class="note">通过宝塔上传到数据目录的 updates 文件夹后，点「重新扫描」。请从 <a class="link" target="_blank" rel="noreferrer" href="https://github.com/popowk/AdHub/releases">官方发布页</a> 单独复制对应版本的校验值。</p>
+      <div class="d-actions">${btn('manage-offline','重新扫描')}${versions.length?btn('manage-offline-check','核对离线包',null,'btn primary'):btn('close','关闭')}</div>`);
+  }
   async function checkVersion(button){
     try{return await api('updates',{op:'check'})}
     catch(error){
@@ -160,6 +172,26 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
     b.disabled=true;b.dataset.pending='true';
     try{
       let message;
+      if(op==='offline'){
+        const {versions}=await api('updates',{op:'offline-list'});
+        if(b.isConnected)return offlineDialog(versions);
+        return;
+      }
+      if(op==='offline-check'){
+        const expected={version:$('#offline-version').value,sha:$('#offline-sha').value};
+        b.textContent='核对中…';
+        const result=await api('updates',{op,expected});
+        if(!b.isConnected||!modal.open)return;
+        return dialog('确认离线更新',`<p>v${e(u.current)} → <b>v${e(result.version)}</b> · 启动器兼容</p>
+          <p class="note" style="overflow-wrap:anywhere">SHA-256 已匹配<br>${e(result.sha)}</p>
+          <p>请确认已备份。安装前会重新校验，试运行通过后自动刷新。保留数据、配对和本地配置。</p>
+          <div class="d-actions">${btn('close','取消')}${btn('manage-offline-install','确认安装',null,'btn primary','data-version="'+e(result.version)+'" data-sha="'+e(result.sha)+'"')}</div>`);
+      }
+      if(op==='offline-install'){
+        b.textContent='切换中…';
+        await api('updates',{op,expected:{version:b.dataset.version,sha:b.dataset.sha}});
+        location.reload();return;
+      }
       if(op==='check'||op==='do-install'||op==='do-rollback'){
         b.textContent=op==='check'?'检查中…':'切换中…';
         if(op!=='check'){

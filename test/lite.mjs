@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {createHash,randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {chmodSync,cpSync,mkdtempSync,readFileSync,readdirSync,rmSync,statSync,writeFileSync} from 'node:fs';
+import {chmodSync,cpSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,statSync,writeFileSync} from 'node:fs';
 import {request} from 'node:http';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
@@ -85,6 +85,17 @@ async function run(){
   assert.equal(rolled.current,'0.0.0');assert.equal(rolled.latest,null);
   service.app.close();service=null;
   console.log('OK: real hot package activation, version check and rollback');
+  // First offline upgrade uses the tool from the new archive in the OLD cwd.
+  const inbox=join(previous,'data','updates');
+  mkdirSync(inbox,{recursive:true});
+  writeFileSync(join(inbox,runtime.hotName(version)),bytes);
+  const runOffline=()=>execFileSync(process.execPath,[file('src/offline.mjs'),'--stopped',version,hash],
+    {cwd:previous,env:{PATH:process.env.PATH},stdio:'pipe'});
+  runOffline();
+  assert.equal(older.readState(inbox).active.version,version);
+  assert.equal(older.readState(inbox).previous.version,'0.0.0');
+  assert.throws(runOffline);
+  console.log('OK: stopped older Lite upgraded offline with the real package and retained rollback');
   if(process.argv.includes('--package-only'))return;
   const listener=createServer();
   listener.listen(0,'127.0.0.1');await once(listener,'listening');

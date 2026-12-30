@@ -8,6 +8,7 @@ import { failure, rpc, protocolOf, supported, modern } from './protocol.mjs';
 import { webPassword } from './password.mjs';
 import { createAuth } from './auth.mjs';
 import { automation } from './automation.mjs';
+import {offlineBridge} from './offline.mjs';
 import {createWebhooks} from './webhooks.mjs';
 
 const localHost=h=>['localhost','127.0.0.1','::1','[::1]'].includes(h);
@@ -23,6 +24,7 @@ export function validateAccess({host,origin},env=process.env){
 export function createWeb(shared,updates){
   const {host,port,dbPath,mcpPath,sessions,attempts,states}=shared;
   let {origin,address,bindOrigin}=shared;
+  const offline=offlineBridge(shared,updates);
   const env=process.env;
   let {local,password,token}=validateAccess(shared,env);
 
@@ -280,7 +282,9 @@ export function createWeb(shared,updates){
         check(allowed.includes(req.headers.origin)&&new URL(req.headers.origin).host===req.headers.host,'请从工作台的配置地址发起更新');
         if(body.op==='rollback'&&updateStatus().rollbackBlocked)
           return send(409,{error:'上一版本无法使用当前网页密码登录，已阻止回退'});
-        try{return ok(await updates.action(body.op,body.expected))}
+        if(String(body.op).startsWith('offline-'))
+          check(credentials.enabled&&(local||auth.status().secure),'请从已登录的 HTTPS 工作台安装离线包');
+        try{return ok(await offline.action(body.op,body.expected,keyOf(req)))}
         catch(e){return send(400,{error:e.message})}
       }
       send(404,{error:'地址不存在'});
@@ -291,6 +295,6 @@ export function createWeb(shared,updates){
       send(500,{error:'服务暂不可用，请检查数据库或服务配置'});
     }
   }
-  return {version,handle,start(){if(!bindOrigin){jobs.start();if(credentials.enabled&&auth.status().secure)hooks.start()}},
-    busy:()=>checkingPassword||jobs.busy()||auth.busy()||hooks.busy(),close(){hooks.close();jobs.close();store.close()}};
+  return offline.wrap({version,handle,start(){if(!bindOrigin){jobs.start();if(credentials.enabled&&auth.status().secure)hooks.start()}},
+    busy:()=>checkingPassword||jobs.busy()||auth.busy()||hooks.busy(),close(){hooks.close();jobs.close();store.close()}});
 }
