@@ -96,7 +96,7 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',auth.cookie(''));
         res.writeHead(303,{Location:'/?oauth='+outcome+'#data'});return res.end();
       }
-      const desktop=post&&['/api/desktop/daily','/api/desktop/login-profile','/api/desktop/delivery'].includes(path);
+      const desktop=post&&['/api/desktop/daily','/api/desktop/login-profile','/api/desktop/detail-sync','/api/desktop/delivery'].includes(path);
       if(desktop){
         if(!credentials.enabled||!store.desktop.owner(req.headers.authorization))return send(401,{error:'请重新配对桌面助手'});
       }else if(mcp){
@@ -163,7 +163,7 @@ export function createWeb(shared,updates){
       const chunks=[];let bytes=0;
       for await(const buf of req){
         bytes+=buf.length;
-        if(bytes>(['/api/desktop/daily','/api/desktop/delivery','/api/delivery/preview','/api/delivery/apply','/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:changing||path==='/api/login'?'请求体超过服务大小限制':'请求过大，请分批导入'});
+        if(bytes>(['/api/desktop/daily','/api/desktop/detail-sync','/api/desktop/delivery','/api/delivery/preview','/api/delivery/apply','/api/import','/api/import/preview','/api/breakdown/preview','/api/breakdown/apply','/api/feedback/preview','/api/feedback/apply'].includes(path)?16:1)*1024*1024)return send(413,{error:changing||path==='/api/login'?'请求体超过服务大小限制':'请求过大，请分批导入'});
         chunks.push(buf);
       }
       let body;
@@ -182,6 +182,7 @@ export function createWeb(shared,updates){
       if(body.space!==undefined)spaceOf(body.space);
       if(body.query?.space!==undefined)spaceOf(body.query.space);
       if(desktop){
+        if(path==='/api/desktop/detail-sync')return ok(store.detailSync.call(store.desktop.owner(req.headers.authorization),body));
         if(path==='/api/desktop/delivery')return ok(store.delivery.apply(body,store.desktop.owner(req.headers.authorization)||null));
         if(path==='/api/desktop/login-profile')return ok(store.desktop.syncLogin(req.headers.authorization,body));
         try{

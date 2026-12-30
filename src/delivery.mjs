@@ -148,5 +148,13 @@ export function deliveryStore(db,write){
       hours:hours.map(({cents,...r})=>({...r,cost:cents/100})),related,
       hourly:compare(hours),linked:compare(pairs),basis:'北京时间，差额为明细减同日对象日报。设置为最近采集快照，分时和关联消耗均不计入日报合计。'};
   }
-  return {preview:input=>prepare(input,'web').result,apply,read};
+  // The scheduler owns a transaction covering new daily rows, validated
+  // details and the checkpoint. Never open a nested SQLite transaction.
+  function inBatch(input,owner){
+    check(db.isTransaction&&owner&&owner===(input.platform==='ad'?'ad:':'')+input.account,'明细账户或事务不匹配');
+    const {changes,result}=prepare(input,'runner');
+    for(const run of changes)run();
+    return result.counts;
+  }
+  return {preview:input=>prepare(input,'web').result,apply,read,inBatch};
 }

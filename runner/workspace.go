@@ -202,7 +202,10 @@ func openAdReport(parent context.Context,origin,id,suffix string)error{
  if !valid.MatchString(id)||(suffix!=""&&suffix!="/search"){return errors.New("广告报表范围无效")}
  dest:=origin+"/promotion/promote-manage/project"+suffix+"?aadvid="+id
  label:="通投";if suffix!=""{label="搜索"}
- ready:="(()=>{const expected=new URL("+quote(dest)+"),actual=new URL(location.href);return actual.origin===expected.origin&&actual.pathname===expected.pathname&&actual.searchParams.getAll('aadvid').length===1&&actual.searchParams.get('aadvid')===expected.searchParams.get('aadvid')&&!!document.body&&document.readyState!=='loading'})()"
+ return openReportDocument(parent,dest,"巨量广告"+label+"项目页")
+}
+func openReportDocument(parent context.Context,dest,label string)error{
+ ready:="(()=>{const expected=new URL("+quote(dest)+"),actual=new URL(location.href),key=expected.searchParams.has('aadvid')?'aadvid':'advid';return actual.origin===expected.origin&&actual.pathname===expected.pathname&&actual.searchParams.getAll(key).length===1&&actual.searchParams.get(key)===expected.searchParams.get(key)&&!!document.body&&document.readyState!=='loading'})()"
  attempt:=func()bool{
   ctx,cancel:=context.WithTimeout(parent,25*time.Second);defer cancel()
   return chromedp.Run(ctx,chromedp.ActionFunc(func(x context.Context)error{
@@ -220,7 +223,7 @@ func openAdReport(parent context.Context,origin,id,suffix string)error{
   }))==nil
  }
  for retry:=0;retry<2&&parent.Err()==nil;retry++{if attempt(){return nil}}
- return fmt.Errorf("巨量广告%s项目页未就绪，未写入报表，下次重试",label)
+ return fmt.Errorf("%s未就绪，未写入报表，下次重试",label)
 }
 func collectAdvertising(ctx context.Context,a Account,today string,preview bool)(json.RawMessage,error){
  when,e:=time.Parse("2006-01-02",today)

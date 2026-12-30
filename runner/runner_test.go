@@ -58,12 +58,12 @@ func TestRunner(t *testing.T){
   if e:=evaluate(ctx,"document.querySelector('.oc-pagination input').value",&pageSize,2000000000);e!=nil||pageSize!="100条/页"{t.Fatal("large pages",e,pageSize)}
   for _,kind:=range []string{"hours","pairs"}{
    if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?detail=1&advid="+id);e!=nil{return e}
-   var r detailResult
-   options:=map[string]string{"start":"2026-10-01","end":"2026-10-06","mode":kind}
+   var r struct{Verified bool;Error string;Rows []struct{PlanID,MaterialID,Bucket string}}
+   options:=map[string]any{"start":"2026-10-01","end":"2026-10-06","mode":kind,"asBatch":true,"includeVideos":true}
    if kind=="pairs"{options["planId"]="9000000000000000002"}
-   code:="(async()=>{"+collector+"\nreturn collect("+quote(id)+",'2026-10-07',false,null,"+quote(options)+")})()"
-   if e:=evaluate(ctx,code,&r,20000000000);e!=nil||r.Error!=""||len(r.Rows)!=2{t.Fatalf("detail %s %v %+v",kind,e,r)}
-   if kind=="hours"&&r.Rows[1].Bucket!="09"||kind=="pairs"&&r.Rows[0].ObjectID!="9000000000000000003"{t.Fatal("detail scope",r)}
+   code:="(async()=>{"+collector+"\nreturn collect("+quote(id)+",'2026-12-07',false,null,"+quote(options)+")})()"
+   if e:=evaluate(ctx,code,&r,20000000000);e!=nil||!r.Verified||r.Error!=""||len(r.Rows)!=2{t.Fatalf("detail %s %v %+v",kind,e,r)}
+   if kind=="hours"&&r.Rows[1].Bucket!="09"||kind=="pairs"&&(r.Rows[0].MaterialID!="9000000000000000003"||r.Rows[0].PlanID!="9000000000000000002"){t.Fatal("detail scope",r)}
   }
   if e:=nav(ctx,srv.URL+"/lamp/pc/cdp_promotion/promote-manage/project?isOC=1&advid="+id);e!=nil{return e}
   var conf []configuration

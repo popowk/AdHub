@@ -61,7 +61,7 @@ func pair(ctx context.Context,a Account,interactive bool)error{
 }
 
 var client=&http.Client{Timeout:30*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
-type dailyResult struct{OK bool; Status,Error string; Details []string; History *historyProgress}
+type dailyResult struct{OK bool; Status,Error string; Details []string; History *historyProgress; Task *detailTask; Pending int}
 func post(key string,data []byte)(dailyResult,error){
  return postReport(key,data,"daily")
 }
@@ -96,8 +96,8 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
    if e==nil&&receipt.History!=nil&&recent==nil{recent=data}
    return receipt,e
   },collectLocal)
-  if recent!=nil&&ctx.Err()==nil{syncDelivery(ctx,a,today,key,recent)}
-  return status,err
+  if recent!=nil&&ctx.Err()==nil{syncSettings(ctx,a,today,key,recent)}
+  return finishReports(ctx,a,today,key,status,err)
  }
  data,err:=collectAdvertising(ctx,a,today,preview)
  if preview&&err!=nil&&ctx.Err()==nil&&retrySettled(err){
@@ -106,11 +106,11 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
  }
  if err!=nil{
   _,_=post(key,reportProblem(a.ID,"report",err))
-  return "",err
+  return finishReports(ctx,a,today,key,"",err)
  }
  result,err:=post(key,data)
- if err==nil{syncDelivery(ctx,a,today,key,data)}
- return result.Status,err
+ if err==nil{syncSettings(ctx,a,today,key,data)}
+ return finishReports(ctx,a,today,key,result.Status,err)
 }
 func selected(items []Account,ids []string)[]Account{
  wanted:=map[string]bool{}

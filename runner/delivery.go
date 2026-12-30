@@ -5,6 +5,9 @@ import (
 	_ "embed"
 	"encoding/json"
 	"sort"
+	"errors"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -21,66 +24,9 @@ type deliveryReport struct {
 	Project, Video                     []projectRow
 }
 
-type detailRow struct {
-	Day         string `json:"day"`
-	PlanID      string `json:"planId"`
-	MaterialID  string `json:"materialId,omitempty"`
-	Bucket      string `json:"bucket,omitempty"`
-	Cents       int64  `json:"cents"`
-	Impressions int64  `json:"impressions"`
-	Clicks      int64  `json:"clicks"`
-	Conversions int64  `json:"conversions"`
-}
-
-type detailResult struct {
-	Account, Start, End, Metric, PlanID, Error string
-	Rows []struct {
-		projectRow
-		Bucket string
-	}
-}
-
-// Match detail rows to the same accepted date range and platform metric. A
-// filtered video ID must occur in the unfiltered video report on that day.
-func matchDelivery(d deliveryReport, r detailResult, plan string) []detailRow {
-	if r.Error != "" || r.Metric != d.Metric || r.Account != d.Account || r.Start != d.Start || r.End != d.End || r.PlanID != plan {
-		return nil
-	}
-	plans, videos := map[string]bool{}, map[string]bool{}
-	for _, p := range d.Project {
-		plans[p.Day+"/"+p.ObjectID] = true
-	}
-	for _, v := range d.Video {
-		videos[v.Day+"/"+v.ObjectID] = true
-	}
-	var rows []detailRow
-	for _, v := range r.Rows {
-		if !valid.MatchString(v.ObjectID) || v.Day < d.Start || v.Day > d.End {
-			return nil
-		}
-		row := detailRow{Day:v.Day, Cents:v.Cents, Impressions:v.Impressions, Clicks:v.Clicks, Conversions:v.Conversions}
-		if plan == "" {
-			if len(v.Bucket) != 2 || v.Bucket > "23" {
-				return nil
-			}
-			row.PlanID, row.Bucket = v.ObjectID, v.Bucket
-		} else {
-			if !videos[v.Day+"/"+v.ObjectID] || v.Bucket != "" {
-				return nil
-			}
-			row.PlanID, row.MaterialID = plan, v.ObjectID
-		}
-		if !plans[v.Day+"/"+row.PlanID] {
-			return nil
-		}
-		rows = append(rows,row)
-	}
-	return rows
-}
-
 // A supplemental failure must not undo or retry an acknowledged daily batch.
 // Each report starts in a fresh document so a previous selection cannot leak.
-func syncDelivery(parent context.Context, a Account, today, key string, raw []byte) {
+func syncSettings(parent context.Context, a Account, today, key string, raw []byte) {
 	var d deliveryReport
 	if json.Unmarshal(raw,&d)!=nil || d.Account!=a.ID || d.Today!=today || len(d.Project)==0 {
 		return
@@ -125,7 +71,7 @@ func syncDelivery(parent context.Context, a Account, today, key string, raw []by
 		if len(remaining)==0 || ctx.Err()!=nil{break}
 		target:=ads+"cdp_promotion/promote-manage/project?advid="+id+"&from=%2Flamp%2Fpc%2Fhome"
 		if modern{target=ads+"cdp_promotion/promote-manage/project?isOC=1&from=%2Fcdp_promotion%2Fpromote-manage%2Fproject&advid="+id}
-		if nav(ctx,target)!=nil{continue}
+		if openReportDocument(ctx,target,"本地推设置")!=nil{continue}
 		code:="(async()=>{"+settingScript+"\nreturn readSettings("+quote(id)+","+quote(remaining)+","+quote(modern)+")})()"
 		var part []configuration
 		if evaluate(ctx,code,&part,45*time.Second)!=nil{continue}
@@ -141,22 +87,100 @@ func syncDelivery(parent context.Context, a Account, today, key string, raw []by
 	}
 	if len(settings)>0{send("settings",settings)}
 	if len(remaining)>0{logLine("部分项目未读到投放设置，已保留上次快照")}
-	read:=func(kind,plan string){
-		if ctx.Err()!=nil{return}
-		if nav(ctx,ads+"data2/standard?advid="+id+"&from=%2Flamp%2Fpc%2Fhome")!=nil{return}
-		q:=map[string]string{"mode":kind,"planId":plan,"start":d.Start,"end":d.End}
-		code:="(async()=>{"+collector+"\nreturn collect("+quote(id)+","+quote(today)+",false,null,"+quote(q)+")})()"
-		var r detailResult
-		if evaluate(ctx,code,&r,75*time.Second)==nil {
-			if rows:=matchDelivery(d,r,plan);len(rows)>0{
-				send(kind,rows)
-				return
-			}
+}
+
+//go:embed ad-report.js
+var adReportScript string
+
+type detailTask struct {
+	Kind, Start, End, PlanID, Token string
+}
+
+func (t detailTask) validFor(ad bool,today string) bool {
+	start,e1:=time.Parse(time.DateOnly,t.Start)
+	end,e2:=time.Parse(time.DateOnly,t.End)
+	when,e3:=time.Parse(time.DateOnly,today)
+	if e1!=nil || e2!=nil || e3!=nil || end.Before(start) || !end.Before(when) || t.Token=="" {return false}
+	if t.Kind=="days"{return ad && t.PlanID=="" && end.Sub(start)<=29*24*time.Hour}
+	if !ad && start.Before(when.AddDate(0,0,-749)) || end.Sub(start)>6*24*time.Hour{return false}
+	if t.Kind=="pairs" && !ad{return valid.MatchString(t.PlanID)}
+	return (t.Kind=="hours" || t.Kind=="pairs") && t.PlanID==""
+}
+
+func detailProblem(msg string) string {
+	if strings.Contains(msg,"筛选") || strings.Contains(msg,"选中") {return "filter"}
+	if strings.Contains(msg,"没有对应明细"){return "empty"}
+	if strings.Contains(msg,"维度"){return "columns"}
+	if strings.Contains(msg,"合计"){return "totals"}
+	if reason:=reportCode(errors.New(msg));reason!="" {return reason}
+	return "report"
+}
+
+// Always start a fresh read-only document. A plan filter, dimension or page
+// left over from another report must never determine the next report.
+func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
+	id:=strings.TrimPrefix(a.ID,"ad:")
+	if !t.validFor(a.isAd(),today)||!valid.MatchString(id){return nil,"calendar"}
+	dest:=ads+"data2/standard?advid="+id+"&from=%2Flamp%2Fpc%2Fhome"
+	label:="本地推报表"
+	query:=map[string]any{"mode":t.Kind,"start":t.Start,"end":t.End,"planId":t.PlanID,"includeVideos":true,"asBatch":true}
+	code:="(async()=>{"+collector+"\nreturn collect("+quote(id)+","+quote(today)+",false,null,"+quote(query)+")})()"
+	if a.isAd(){
+		dest=adOrigin+"/statistics_pages/ad_report/data-center/report?aadvid="+id
+		label="巨量广告数据中心"
+		args:=map[string]string{"kind":t.Kind,"start":t.Start,"end":t.End}
+		code="(async()=>{"+collector+"\n"+adReportScript+"\nreturn adReport("+quote(id)+","+quote(today)+","+quote(args)+")})()"
+	}
+	if openReportDocument(ctx,dest,label)!=nil{return nil,"loading"}
+	var data json.RawMessage
+	if evaluate(ctx,code,&data,95*time.Second)!=nil{return nil,"timeout"}
+	var meta struct{Account,Kind,Start,End,Error,PlanID string; Verified bool}
+	if json.Unmarshal(data,&meta)!=nil || len(data)>15<<20{return nil,"report"}
+	if meta.Error!=""{return nil,detailProblem(meta.Error)}
+	if !meta.Verified || meta.Account!=id || meta.Kind!=t.Kind || meta.Start!=t.Start || meta.End!=t.End || meta.PlanID!=t.PlanID{return nil,"identity"}
+	return data,""
+}
+
+// The server chooses gaps independently of the daily cursor. Bound work per
+// account so an old archive cannot consume the next account's whole run.
+func syncDetails(parent context.Context,a Account,today,key string)(string,bool){
+	ctx,stop:=context.WithTimeout(parent,4*time.Minute)
+	defer stop()
+	send:=func(body map[string]any)(dailyResult,error){
+		body["account"]=a.ID
+		return postReport(key,[]byte(quote(body)),"detail-sync")
+	}
+	count:=0
+	for i:=0;i<16 && ctx.Err()==nil;i++{
+		if end,ok:=ctx.Deadline();ok && time.Until(end)<15*time.Second {break}
+		r,e:=send(map[string]any{"op":"next"})
+		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true}
+		if r.Task==nil{return r.Status,r.Pending>0}
+		t:=*r.Task
+		data,reason:=readDetail(ctx,a,today,t)
+		if ctx.Err()!=nil{break}
+		if reason==""{
+			result,err:=send(map[string]any{"op":"commit","token":t.Token,"report":data})
+			if err==nil{logLine(result.Status);count++;continue}
+			reason="network"
+			if strings.Contains(err.Error(),"HTTP 400"){reason="report"}
 		}
-		logLine("投放明细为空或核对未通过，已保留日报 · "+kind)
+		result,err:=send(map[string]any{"op":"failed","token":t.Token,"reason":reason})
+		if err!=nil{return "工作台未确认明细，下次核对",true}
+		logLine(result.Status)
+		if reason=="identity"||reason=="network"{return result.Status,true}
 	}
-	read("hours","")
-	if len(d.Video)>0{
-		for _,plan:=range ids{read("pairs",plan)}
+	return fmt.Sprintf("本轮提交 %d 批明细，下次继续核对",count),true
+}
+
+func finishReports(ctx context.Context,a Account,today,key,status string,err error)(string,error){
+	if ctx.Err()!=nil{return status,err}
+	note,partial:=syncDetails(ctx,a,today,key)
+	if err!=nil{
+		logLine(note)
+		return status,err
 	}
+	status+=" · "+note
+	if partial{return status,&pendingHistory{status}}
+	return status,nil
 }

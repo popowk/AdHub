@@ -7,7 +7,7 @@ const historyDays=749,chunkDays=30;
 const validAccount=id=>typeof id==='string'&&/^[1-9]\d{4,24}$/.test(id);
 const hash=key=>createHash('sha256').update(key).digest('hex');
 const validLink=id=>validAccount(id)||typeof id==='string'&&/^ad:[1-9]\d{4,24}$/.test(id);
-export function desktopStore(db,{write,ingest}){
+export function desktopStore(db,{write,ingest,detailSync}){
   db.exec('CREATE TABLE IF NOT EXISTS desktop_links(account TEXT PRIMARY KEY, fingerprint TEXT UNIQUE, expires INTEGER, last TEXT, status TEXT) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_rows(account TEXT,level TEXT,day TEXT,objectId TEXT,stamp TEXT,PRIMARY KEY(account,level,day,objectId)) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_logs(id INTEGER PRIMARY KEY,account TEXT,at TEXT,status TEXT,details TEXT) STRICT; CREATE INDEX IF NOT EXISTS desktop_recent ON desktop_logs(account,id)');
@@ -38,7 +38,7 @@ export function desktopStore(db,{write,ingest}){
     return r?{at:r.at,...JSON.parse(r.data)}:null;
   }
   const recent=db.prepare('SELECT at,status,details FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 12');
-  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName,loginId,loginRemark FROM desktop_links LEFT JOIN desktop_merchants USING(account) LEFT JOIN desktop_logins USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,history:history(t.account),preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
+  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName,loginId,loginRemark FROM desktop_links LEFT JOIN desktop_merchants USING(account) LEFT JOIN desktop_logins USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,history:history(t.account),detailProgress:detailSync.status(t.account),preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
   // Login notes belong to an explicitly selected set of paired advertisers.
   // Never infer login membership from a merchant name or a numeric ID alone.
   function saveLogin({id,remark,accounts,previous,priorRemark}){
@@ -92,12 +92,18 @@ export function desktopStore(db,{write,ingest}){
   }
   function link({account,fingerprint,op,merchant,merchantName,accountName}){
     check(validLink(account),'投放账户 ID 无效');
+    if(op==='retry-details'){
+      check(db.prepare('SELECT 1 FROM desktop_links WHERE account=?').get(account),'请先配对');
+      detailSync.reset(account,false,true);
+      return {ok:true};
+    }
     if(op==='rescan'){
       check(validAccount(account)&&db.prepare('SELECT 1 FROM desktop_links WHERE account=?').get(account),'请先配对本地推账户');
       db.prepare('DELETE FROM desktop_coverage WHERE account=?').run(account);
       return {ok:true};
     }
     if(op==='revoke'){
+      detailSync.reset(account,true);
       db.prepare('DELETE FROM desktop_coverage WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_logs WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_preview WHERE account=?').run(account);

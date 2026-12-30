@@ -9,6 +9,7 @@ import { evidenceService } from './evidence.mjs';
 import { syncJournal } from './sync-log.mjs';
 import { allocationService } from './allocation.mjs';
 import { accountStore } from './accounts.mjs';
+import {detailSyncStore} from './detail-sync.mjs';
 import { deliveryStore } from './delivery.mjs';
 import { analysisStore } from './analysis.mjs';
 import { adjustmentStore,adjustmentFields } from './adjustments.mjs';
@@ -105,7 +106,8 @@ export function openStore(filename=defaultDB) {
   const analysis=analysisStore(db,{write:changed,records,review,rules,catalog,journal});
   const delivery=deliveryStore(db,changed);
   const cpa=cpaService({records,review,rules});
-  const desktop=desktopStore(db,{write:changed,ingest:(rows,source)=>ingest(rows,source,'live',false)});
+  const detailSync=detailSyncStore(db,{write:changed,ingest,delivery});
+  const desktop=desktopStore(db,{detailSync,write:changed,ingest:(rows,source)=>ingest(rows,source,'live',false)});
   const {scoped,subjects}=subjectStore(db);
   const historical=(query,fn)=>scoped(query.subject,fn,true);
   const adjustments=adjustmentStore(db,{write:changed,records,rules,readIdea,knowledge,journal,historical});
@@ -350,7 +352,7 @@ export function openStore(filename=defaultDB) {
     catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
-    desktop,delivery,scoped,subjects,
+    desktop,delivery,detailSync,scoped,subjects,
     readWebPassword:()=>db.prepare("SELECT v FROM meta WHERE k='web-password'").get()?.v,
     replaceWebPassword:(expected,value)=>{
       if(expected===undefined)return db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES('web-password',?)").run(value).changes===1;
