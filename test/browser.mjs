@@ -117,12 +117,20 @@ try{
     db.prepare('INSERT INTO desktop_links(account,fingerprint,expires) VALUES(?,?,?)').run(id,randomBytes(32).toString('hex'),Date.now()+600000);
     db.prepare('INSERT INTO desktop_merchants VALUES(?,?,?,?)').run(id,i<2?'10001':'10002','同名主体','广告户 '+i);
   }
+  const logged=new Date().toISOString();
+  db.prepare('INSERT INTO desktop_logs(account,at,status,details) VALUES(?,?,?,?)')
+    .run(ids[0],logged,'同步失败 · 未读取到计费时间留资数或转化数列',JSON.stringify(['助手 v0.6.16 · 首次读取 本地推视频 · 已重试 2 次，本轮未通过']));
   const subjects=await context.newPage();
   await subjects.setViewportSize({width:360,height:780});
   await subjects.goto(origin+'/#data');
   await subjects.waitForSelector('#subject',{state:'attached'});
   assert.equal(await subjects.locator('#subject option').count(),4);
   assert.equal(await subjects.locator('#subject option[value="10001"]').innerText(),'同名主体 · 本地推 · 10001 · 2 个账户');
+  const syncLog=subjects.locator('details.sync-log').filter({hasText:'同步日志 · 最近 1 次 · 失败 1 次'});
+  await syncLog.locator('summary').click({timeout:9000});
+  assert(await syncLog.getByText(/已重试 2 次/).isVisible());
+  assert(await syncLog.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&document.documentElement.scrollWidth<=window.innerWidth+1));
+  await syncLog.locator('summary').click();
   // Partial reporting coverage must not hide the paired accounts. One
   // login may span several merchants, with separate advertiser aliases.
   await subjects.click('[data-act=manage-ocean-login]',{timeout:9000});
@@ -171,7 +179,7 @@ try{
   await subjects.locator('.login-cards').filter({hasText:'3 个广告账户待关联'}).waitFor({timeout:9000});
   console.log('Passed: login notes, empty advertisers, mobile editor, multi-subject membership and reload');
   await subjects.close();
-  for(const id of ids)for(const table of ['desktop_merchants','desktop_links'])db.prepare('DELETE FROM '+table+' WHERE account=?').run(id);
+  for(const id of ids)for(const table of ['desktop_logs','desktop_merchants','desktop_links'])db.prepare('DELETE FROM '+table+' WHERE account=?').run(id);
   db.close();
   await byAction('manage-ocean-open').click();
   assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));

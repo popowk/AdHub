@@ -34,7 +34,7 @@ func TestBackfillProtocol(t *testing.T) {
 		reads, writes int
 		want          string
 	}{
-		{"legacy", 1, 1, "更新"}, {"stale", 2, 2, "进度"}, {"date", 1, 1, "进度"}, {"interrupted", 2, 2, "下次继续"},
+		{"legacy", 1, 1, "更新"}, {"stale", 2, 2, "进度"}, {"date", 1, 1, "进度"}, {"interrupted", 4, 2, "下次继续"},
 		{"finished", 1, 1, "749 / 749"}, {"last", 2, 2, "最早消耗 2026-01-02"}, {"moving", 3, 2, "今日预览未通过"}, {"missing", 3, 2, "今日预览未通过"},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {

@@ -1,8 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {check,dayNow,date,digest,num,shift,span} from './domain.mjs';
 
-const labels={days:'项目日报',hours:'分时',pairs:'素材关联'};
-const reasons={identity:'账户未通过核对',calendar:'日期未通过核对',columns:'报表字段或口径异常',pages:'翻页不完整',
+const labels={recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
+const reasons={conversion:'转化列未加载',ambiguous:'转化列重复',values:'指标数值未加载',project:'报表中未匹配到该项目',
+  rejected:'工作台未通过明细校验',settings:'未读到计划设置',identity:'账户未通过核对',calendar:'日期未通过核对',columns:'报表字段或口径异常',pages:'翻页不完整',
   totals:'合计与明细不符',loading:'报表未就绪',timeout:'读取超时',filter:'未确认唯一项目筛选',empty:'有投放但报表未返回对应明细',
   daily:'未找到对应日报',report:'平台报表未通过核对',network:'工作台未确认接收'};
 const metrics=['cents','impressions','clicks','conversions'];
@@ -10,6 +11,15 @@ const valid=s=>typeof s==='string'&&/^[1-9]\d{4,24}$/.test(s);
 const id=v=>{check(valid(v),'明细必须包含原始文本 ID');return v};
 const sum=(rows,k)=>rows.reduce((s,r)=>s+r[k],0);
 const signature=r=>digest(metrics.map(k=>r[k]));
+const retryDelay=attempt=>Math.min(1440,5*3**Math.min(attempt-1,6))*60000;
+const needsReview=reason=>reason==='totals'||reason==='daily';
+const mismatch=(rows,base)=>{
+  const names=['消耗(分)','展示','点击','转化'];
+  return metrics.flatMap((k,i)=>{
+    const n=sum(rows,k);
+    return n===base[k]?[]:[names[i]+' '+base[k]+' → '+n];
+  }).join('、');
+};
 const add=(map,key,v)=>{if(!map.has(key))map.set(key,[]);map.get(key).push(v)};
 const accountOf=owner=>owner.startsWith('ad:')?{platform:'ad',account:owner.slice(3)}:{platform:'local',account:owner};
 const lastDay=()=>shift(dayNow(),-1);
@@ -37,10 +47,10 @@ export function detailSyncStore(db,{write,ingest,delivery}){
   const ticket=db.prepare('SELECT * FROM detail_ticket WHERE owner=?');
   const unlock=db.prepare('DELETE FROM detail_ticket WHERE owner=?');
   const fact=db.prepare("SELECT * FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND day=? AND objectId=?");
-  const events=db.prepare('SELECT at,message FROM detail_events WHERE owner=? ORDER BY id DESC LIMIT 8');
+  const events=db.prepare('SELECT at,message FROM detail_events WHERE owner=? ORDER BY id DESC LIMIT 24');
   function record(owner,message){
     db.prepare('INSERT INTO detail_events(owner,at,message) VALUES(?,?,?)').run(owner,new Date().toISOString(),message);
-    db.prepare('DELETE FROM detail_events WHERE owner=? AND id NOT IN (SELECT id FROM detail_events WHERE owner=? ORDER BY id DESC LIMIT 8)').run(owner,owner);
+    db.prepare('DELETE FROM detail_events WHERE owner=? AND id NOT IN (SELECT id FROM detail_events WHERE owner=? ORDER BY id DESC LIMIT 24)').run(owner,owner);
     return {ok:true,status:message};
   }
   function inspect(owner){
@@ -48,7 +58,8 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     const facts=base.all(platform,account,through).filter(r=>valid(r.plan));
     const from=shift(through,-748),map=new Map(rows.all(owner).map(r=>[[r.kind,r.day,r.plan].join('/'),r]));
     const status={total:0,hours:0,pairs:0,waiting:0,expired:0,from,through,events:events.all(owner)};
-    const pending={days:[],hours:[],pairs:[]};
+    const pending={days:[],hours:[],pairs:[]},reviews=new Map();
+    status.ready=0;status.nextRetry=null;status.issues=[];
     const now=Date.now();
     function consider(kind,r){
       const prev=map.get([kind,r.day,r.plan].join('/'));
@@ -57,9 +68,20 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       }
       if(prev?.attempt){
         status.waiting++;
-        if(!status.issue)status.issue=labels[kind]+' · '+r.day+' · '+(reasons[prev.reason]||reasons.report);
+        const issue=labels[kind]+' · '+r.day+' · '+(reasons[prev.reason]||reasons.report);
+        status.issue??=issue;
+        if(status.issues.length<12)status.issues.push({day:r.day,kind,plan:r.plan,attempt:prev.attempt,issue,due:prev.due>now?new Date(prev.due).toISOString():null});
+        if(prev.due>now)status.nextRetry=Math.min(status.nextRetry??Infinity,prev.due);
+        else status.ready++;
+        if(!ad&&needsReview(prev.reason)){
+          const prior=map.get('recheck/'+r.day+'/');
+          if(!prior||prior.due<=now){
+            if(!reviews.has(r.day))reviews.set(r.day,{day:r.day,plan:'',attempt:prior?.attempt||0,targets:new Map()});
+            reviews.get(r.day).targets.set(r.plan,signature(r));
+          }
+        }
       }
-      if(!prev||prev.due<=now)pending[kind].push({...r,attempt:prev?.attempt||0});
+      if(!prev||prev.due<=now)pending[kind].push({...r,attempt:prev?.attempt||0,priority:!!prev?.attempt&&prev.due===0});
     }
     for(const r of facts){
       if(r.day<from&&!ad){status.expired++;continue}
@@ -71,34 +93,50 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       status.first=facts.findLast(r=>r.cents>0)?.day||'';
       for(let day=through;day>=from;day=shift(day,-1))consider('days',{day,plan:''});
     }
-    return {status,pending,ad,facts};
+    if(status.nextRetry)status.nextRetry=new Date(status.nextRetry).toISOString();
+    status.toReview=reviews.size;
+    return {status,pending,ad,facts,reviews};
   }
-  function next(owner){
-    const {status,pending,ad}=inspect(owner);
+  function reserve(owner,task,items){
+    const spec={...task,items};
+    db.prepare('INSERT OR REPLACE INTO detail_ticket VALUES(?,?,?,?)').run(owner,task.token,JSON.stringify(spec),Date.now()+300000);
+    return {ok:true,status:'待查'+labels[task.kind],task};
+  }
+  function next(owner,recheck){
+    const {status,pending,ad,reviews}=inspect(owner);
+    // Only an upgraded runner can collect a dated daily report independent
+    // of the regular history cursor. The account and date remain ticket-bound.
+    if(recheck&&!ad&&reviews.size){
+      const {targets,...r}=reviews.values().next().value;
+      return reserve(owner,{kind:'recheck',start:r.day,end:r.day,planId:'',token:randomUUID()},[{...r,targets:[...targets]}]);
+    }
     // Retry a failed range one day at a time. Unread days and independent
     // dimensions keep moving while a particular date is in cooldown.
     const kinds=['hours','pairs','days'].filter(k=>pending[k].length);
+    // Immediately revisit the affected date after a recheck or an explicit
+    // retry. Keep the underlying lists in descending date order for batching.
+    const firstOf=k=>pending[k].find(r=>r.priority)??pending[k][0];
     kinds.sort((a,b)=>{
-      const x=pending[a][0],y=pending[b][0];
-      return x.attempt-y.attempt||y.day.localeCompare(x.day);
+      const x=firstOf(a),y=firstOf(b);
+      return Number(y.priority)-Number(x.priority)||x.attempt-y.attempt||y.day.localeCompare(x.day);
     });
     if(!kinds.length){
       const count=2*status.total-status.hours-status.pairs+(ad?749-status.days:0);
       return {ok:true,status:count?'明细待重试 '+count+' 组':'可查明细已核对',pending:count};
     }
-    const kind=kinds[0],candidates=pending[kind],first=candidates[0];
+    const kind=kinds[0],candidates=pending[kind],first=firstOf(kind);
     const size=first.attempt?1:kind==='days'?30:7,end=first.day;
     const selected=[];
     for(const item of candidates){
+      if(item.day>end)continue;
       if(item.day<shift(end,1-size))break;
+      if(item.attempt&&!first.attempt)continue;
       if(kind==='pairs'&&!ad&&item.plan!==first.plan)continue;
       if(kind==='days'&&item.day!==shift(end,-selected.length))break;
       selected.push(item);
     }
     const task={kind,start:selected.at(-1).day,end,planId:!ad&&kind==='pairs'?first.plan:'',token:randomUUID()};
-    const spec={...task,items:selected.map(r=>({day:r.day,plan:r.plan,attempt:r.attempt,stamp:kind==='days'?'ok':signature(r)}))};
-    db.prepare('INSERT OR REPLACE INTO detail_ticket VALUES(?,?,?,?)').run(owner,task.token,JSON.stringify(spec),Date.now()+300000);
-    return {ok:true,status:'待查'+labels[kind],task};
+    return reserve(owner,task,selected.map(r=>({day:r.day,plan:r.plan,attempt:r.attempt,stamp:kind==='days'?'ok':signature(r)})));
   }
   function reset(owner,remove=false,retryOnly=false){
     if(retryOnly){
@@ -112,26 +150,52 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       db.prepare('DELETE FROM detail_state WHERE owner=?').run(owner);
     }
   }
+  function checkRecheck(owner,token,day,projects){
+    const t=ticket.get(owner);
+    check(t&&typeof token==='string'&&t.token===token&&t.expires>Date.now(),'复核任务已失效，请重新领取');
+    const spec=JSON.parse(t.spec);
+    check(!owner.startsWith('ad:')&&spec.kind==='recheck'&&spec.start===day&&spec.end===day,'复核日期或账户不符');
+    if(projects){
+      const ids=new Set(projects.map(p=>p?.objectId)),targets=spec.items[0].targets;
+      check(targets?.length&&targets.every(([plan])=>ids.has(plan)),'复核缺少待核对的计划');
+      for(const [plan,stamp] of targets){
+        const prior=fact.get('local',owner,'plan',day,plan);
+        check(prior&&signature(prior)===stamp,'复核期间日报已变化，请重新领取');
+      }
+    }
+  }
+  function finishRecheck(owner,token,day,summary){
+    checkRecheck(owner,token,day);
+    check(db.isTransaction,'复核进度必须和日报一起保存');
+    unlock.run(owner);
+    // One immediate detail retry. Persistent differences, including protected
+    // corrections, cannot trigger a tight read/recheck loop.
+    save.run(owner,'recheck',day,'','ok',0,Date.now()+6*3600000,'');
+    db.prepare("UPDATE detail_state SET due=0 WHERE owner=? AND day=? AND kind IN ('hours','pairs') AND reason IN ('totals','daily')").run(owner,day);
+    return record(owner,'复核日报 · '+day+' · '+summary);
+  }
   function call(owner,input){
     check(owner&&owner===input.account&&valid(accountOf(owner).account),'桌面授权与账户不一致');
-    if(input.op==='next')return next(owner);
+    if(input.op==='next')return next(owner,input.recheck===true);
     const t=ticket.get(owner);
     check(t&&t.token===input.token&&t.expires>Date.now(),'明细任务已失效，请重新领取');
     const spec=JSON.parse(t.spec),{kind,start,end,planId,items}=spec;
     const {account,platform}=accountOf(owner),ad=platform==='ad',ids=[platform,account];
-    const title=labels[kind]+' · '+start+' 至 '+end;
+    const title=labels[kind]+' · '+start+(start===end?'':' 至 '+end)+(planId?' · 计划 '+planId:'')+(input.reread===true?' · 已重读':'');
     return write(()=>{
       unlock.run(owner);
       const done=(r,reason)=>{
         const attempt=reason?r.attempt+1:0;
         save.run(owner,kind,r.day,r.plan,reason?'':r.stamp,attempt,
-          reason?Date.now()+Math.min(24,2**Math.min(5,attempt-1))*3600000:0,reason||'');
+          reason?Date.now()+retryDelay(attempt):0,reason||'');
       };
       if(input.op==='failed'){
         const reason=typeof input.reason==='string'&&Object.hasOwn(reasons,input.reason)?input.reason:'report';
         for(const item of items)done(item,reason);
-        return record(owner,title+' · '+reasons[reason]+'，稍后重试');
+        const minutes=retryDelay(Math.min(...items.map(r=>r.attempt))+1)/60000;
+        return record(owner,title+' · '+reasons[reason]+'，'+minutes+' 分钟后可重试');
       }
+      check(kind!=='recheck','复核需提交完整日报');
       const v=input.report;
       check(input.op==='commit'&&v&&v.account===account&&v.start===start&&v.end===end&&v.kind===kind&&
         (v.planId||'')===planId&&end<=lastDay()&&span(start,end)<=(kind==='days'?30:7),'明细类型、账户、计划或日期与任务不符');
@@ -205,7 +269,11 @@ export function detailSyncStore(db,{write,ingest,delivery}){
             if(!fact.get(...ids,'material',r.day,r.materialId)){reason='daily';break}
           }
         }
-        if(reason){errors.push(reason);done(item,reason);continue}
+        if(reason){
+          const diff=reason==='totals'?mismatch(list,baseRow):'';
+          errors.push(item.day+' · 计划 '+item.plan+' · '+reasons[reason]+(diff?'（日报 → 明细，'+diff+'）':''));
+          done(item,reason);continue;
+        }
         accepted.push(item);groups.push(...list);
       }
       const materialKeys=new Set(groups.map(r=>r.day+'/'+r.materialId));
@@ -214,8 +282,8 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       const c=groups.length?delivery.inBatch({platform,account,[kind]:groups},owner):{kept:0,different:0};
       for(const item of accepted)done(item);
       return record(owner,title+' · 核对 '+accepted.length+' 组，写入 '+(c[kind]||0)+' 条'+(c.kept?'，保护原明细 '+c.kept+' 组':'')+
-        (c.different?'，同日有差额 '+c.different+' 组':'')+(errors.length?'，待重试 '+errors.length+' 组 · '+reasons[errors[0]]:''));
+        (c.different?'，同日有差额 '+c.different+' 组':'')+(errors.length?'，待重试 '+errors.length+' 组 · '+errors.slice(0,2).join('；'):''));
     });
   }
-  return {call,status:owner=>inspect(owner).status,reset};
+  return {call,status:owner=>inspect(owner).status,reset,checkRecheck,finishRecheck};
 }

@@ -18,7 +18,7 @@ async function advertising(id,today,yesterday,search,preview){
  const head=()=>list('.ovui-table__head-wrapper table.ovui-table tr').find(r=>Array.from(r.cells).some(c=>text(c)==='项目名称'));
  const lines=()=>list('.ovui-table__body-wrapper table.ovui-table tr').filter(r=>r.cells.length>2);
  const number=(v,money)=>{
-  v=v.replaceAll(',','');
+  v=v.trim().replace(/[,，]/g,'').replace(/^[¥￥]\s*/,'');
   assert((money?/^\d+(?:\.\d{1,2})?$/:/^\d+$/).test(v),'巨量广告指标缺失');
   const n=money?Math.round(Number(v)*100):Number(v);
   assert(Number.isSafeInteger(n),'指标格式有误');return n;
@@ -39,7 +39,26 @@ async function advertising(id,today,yesterday,search,preview){
    await wait(()=>ready(day)&&head()&&list('.ovui-table__head-wrapper .ovui-t-summary').length);
    await pause(450);
    assert(ready(day),'平台或报表日期发生变化');
-   const h=head(),labels=Array.from(h.cells,text),s=h.closest('table').querySelector('.ovui-t-summary');
+   // The management table can publish IDs before the numeric columns.
+   // Wait for a complete stable page, including its grand total.
+   const label=c=>text(c).replace(/[\s\u200b-\u200d\ufeff]/g,'').replace(/（/g,'(').replace(/）/g,')');
+   let stable='',candidate=null;
+   for(let poll=0;poll<24;poll++){
+    if(!match()||!dates().every(n=>n.value===day))throw Error('平台或报表日期发生变化');
+    const h=head(),s=h?.closest('table')?.querySelector('.ovui-t-summary'),rows=lines();
+    if(ready(day)&&s){
+     const labels=Array.from(h.cells,label);
+     const cols=['消耗(元)','展示数','点击数','转化数'].map(k=>labels.indexOf(k));
+     const key=[h,s,...rows].map(text).join('\n');
+     const empty=/总计\s*0\s*项/.test(text(s))&&!rows.length&&document.body.innerText.includes('暂无项目');
+     const complete=cols.every(i=>i>=0)&&rows.length&&[s,...rows].every(r=>cols.every(i=>/\d/.test(text(r.cells[i]))));
+     if((empty||complete)&&key===stable){candidate={h,labels,s,rows};break}
+     stable=empty||complete?key:'';
+    }else stable='';
+    await pause(250);
+   }
+   assert(candidate,'巨量广告指标缺失');
+   const {h,labels,s,rows:records}=candidate;
    const size=Number(text(s).match(/总计\s*([\d,]+)\s*项/)?.[1].replaceAll(',',''));
    assert(Number.isSafeInteger(size)&&size<=30000,'无法确认广告项目数量');
    if(!size&&page===1&&!lines().length&&document.body.innerText.includes('暂无项目'))return [];
@@ -51,7 +70,7 @@ async function advertising(id,today,yesterday,search,preview){
    const totals=values(s);
    sum??=totals;columns??=labels.join();
    assert(columns===labels.join()&&sum.every((v,k)=>v===totals[k]),'翻页期间数据已变化');
-   for(const row of lines()){
+   for(const row of records){
     const cell=text(row.cells[get('项目名称')]);
     const objectId=cell.match(/(?:^|\s)ID[:：]\s*([1-9]\d{4,24})(?!\d)/)?.[1];
     assert(objectId&&!seen.has(objectId)&&!cell.includes('这里是一个项目标题'),'项目 ID 重复或处于演示页');

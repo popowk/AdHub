@@ -66,6 +66,9 @@ func post(key string,data []byte)(dailyResult,error){
  return postReport(key,data,"daily")
 }
 func postReport(key string,data []byte,endpoint string)(dailyResult,error){
+ return submitReport(key,data,endpoint,0)
+}
+func submitReport(key string,data []byte,endpoint string,retries int)(dailyResult,error){
  req,_:=http.NewRequest("POST",site+"/api/desktop/"+endpoint,bytes.NewReader(data))
  req.Header.Set("Content-Type","application/json")
  req.Header.Set("Authorization","Bearer "+key)
@@ -73,6 +76,13 @@ func postReport(key string,data []byte,endpoint string)(dailyResult,error){
  defer res.Body.Close()
  var r dailyResult
  _=json.NewDecoder(io.LimitReader(res.Body,65536)).Decode(&r)
+ // Retry only an explicit refusal issued before the workbench started
+ // writing. A lost response does not prove that the write failed.
+ if res.StatusCode==400&&r.Error=="工作台正在同步，请稍后重试"&&retries<2{
+  res.Body.Close()
+  time.Sleep(time.Duration(1+retries)*time.Second)
+  return submitReport(key,data,endpoint,retries+1)
+ }
  if res.StatusCode==401{return dailyResult{},errors.New("配对已失效，请在重新扫描后勾选重新配对")}
  if res.StatusCode==400&&(strings.Contains(r.Error,"发现别的来源或人工更正")||r.Error=="转化口径无效"&&bytes.Contains(data,[]byte(`"empty":true`))){
   return dailyResult{},errors.New("请先将网页工作台更新至 0.6.9 或更高版本，再重新整理")
@@ -99,18 +109,27 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
   if recent!=nil&&ctx.Err()==nil{syncSettings(ctx,a,today,key,recent)}
   return finishReports(ctx,a,today,key,status,err)
  }
- data,err:=collectAdvertising(ctx,a,today,preview)
- if preview&&err!=nil&&ctx.Err()==nil&&retrySettled(err){
-  // Re-read both placements for yesterday. Never submit partial ad data.
-  data,err=collectAdvertising(ctx,a,today,false)
+ data,tr,err:=readVerified(ctx,preview,nil,func(parent context.Context,includeToday bool)(json.RawMessage,error){
+  return collectAdvertising(parent,a,today,includeToday)
+ },waitRetry)
+ if err!=nil&&ctx.Err()==nil&&retrySettled(err){
+  now,_:=time.Parse(time.DateOnly,today)
+  day:=now.AddDate(0,0,-1).Format(time.DateOnly)
+  task:=detailTask{Kind:"days",Start:day,End:day}
+  raw,reason:=readRange(ctx,a,today,task)
+  if reason==""{
+   if daily,e:=alternateDaily(raw,a,today,day);e==nil{
+    data=daily;tr.Alternate=true;err=nil
+   }
+  }
  }
  if err!=nil{
-  _,_=post(key,reportProblem(a.ID,"report",err))
+  _,_=post(key,withTrace(reportProblem(a.ID,"report",err),tr))
   return finishReports(ctx,a,today,key,"",err)
  }
- result,err:=post(key,data)
+ result,err:=post(key,withTrace(data,tr))
  if err==nil{syncSettings(ctx,a,today,key,data)}
- return finishReports(ctx,a,today,key,result.Status,err)
+ return finishReports(ctx,a,today,key,result.Status+readNote(tr),err)
 }
 func selected(items []Account,ids []string)[]Account{
  wanted:=map[string]bool{}

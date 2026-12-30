@@ -10,7 +10,9 @@
           const table=document.createElement('table');table.className='ovui-table';
           const line=arr=>{const r=table.insertRow();arr.forEach(a=>r.insertCell().innerText=a);return r};
           const type=tab.innerText;
-          line([type,'时间-天','消耗(元)','展示次数','点击次数','线索留资数(计费时间)']);
+          // IDs and totals arrive first. The conversion header is hydrated later.
+          const heading=line([type,'时间-天','消耗(元)','展示次数','点击次数','']);
+          setTimeout(()=>heading.cells[5].innerText='线索留资数（计费时间）',page===1?950:350);
           line(['共3条数据','','13.23','1,500','30','3']).className='ovui-t-summary';
           line(['样例 ID:900000000000000000'+page,'2026-10-0'+(8-page),'4.41','500','10','1']);
           document.querySelector('.data-wrap-new').replaceChildren(table);
@@ -101,6 +103,18 @@ if(location.search.includes('detail=1')){
   box.innerHTML='<div class="ovui-input__wrapper"><span class="ovui-input__prefix">项目:</span><input class="ovui-input" placeholder="请选择" readonly></div>'+
     '<div class="ovui-modal" hidden>选择项目<input placeholder="请输入项目名称/ID回车搜索"><label class="oc-item-group"><input type="checkbox"><span class="oc-typography-value-int">ID：9000000000000000002</span></label><div hidden>已选(1/100) ID: 9000000000000000002</div><button>确定</button></div>';
   const pick=box.querySelector('input'),modal=box.querySelector('.ovui-modal');
+  // The old edition contains this ID. A query left over from the new
+  // edition would hide it. It arrives after the tab itself becomes active.
+  const editions=document.createElement('section');
+  editions.innerHTML='<span class="ovui-radio-item ovui-radio-item--checked">新版项目</span><span class="ovui-radio-item"><span>旧版项目</span></span>';
+  modal.prepend(editions);
+  const [modern,legacy]=editions.children,entry=modal.querySelector('.oc-item-group'),query=modal.querySelector('input');
+  entry.hidden=true;
+  legacy.onclick=()=>{
+    modern.classList.remove('ovui-radio-item--checked');
+    legacy.classList.add('ovui-radio-item--checked');
+    setTimeout(()=>{if(!query.value)entry.hidden=false},800);
+  };
   pick.onclick=()=>modal.hidden=false;
   modal.querySelector('input[type=checkbox]').onchange=()=>modal.querySelector('div').hidden=false;
   modal.querySelector('button').onclick=()=>{pick.value='已选择1个';modal.hidden=true;render(tabs[1])};

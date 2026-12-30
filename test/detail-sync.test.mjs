@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openStore} from '../src/store.mjs';
@@ -93,4 +94,93 @@ test('a verified ad recheck can discover earlier dates without deleting linked r
   assert.equal(status().days,0);
   assert.equal(read(planId,'plan',d.start).delivery.related.length,1);
   assert.equal(next().kind,'days');
+});
+
+function paired(t){
+  const api=open(t),token='c'.repeat(64),fingerprint=createHash('sha256').update(token).digest('hex');
+  api.s.desktop.link({op:'pair',account,fingerprint});
+  const send=data=>api.s.desktop.receive('Bearer '+token,{account,...data});
+  const today=dayNow(),date=shift(today,-8);
+  const report=(conversions,options={})=>({today,start:date,end:shift(today,-1),historyVersion:1,empty:false,
+    metric:'线索留资数(计费时间)',project:[{...row,day:date,objectId:planId,name:'P',conversions}],
+    video:[{...row,day:date,objectId:materialId,name:'M',conversions}],...options});
+  return {...api,send,report,date};
+}
+test('late attribution rechecks one confirmed daily before retrying hours and related videos without resetting history',t=>{
+  const {s,send,report,date,run,commit,status,read}=paired(t);
+  send(report(1));
+  const history=s.desktop.list()[0].history;
+  const task=()=>run({op:'next',recheck:true}).task;
+  const hours=[{...row,day:date,bucket:'12',conversions:2}];
+  const bad=commit(task(),hours);
+  assert.match(bad.status,/转化 1 → 2/);
+  assert.equal(status().toReview,1);
+  assert.equal(status().issues[0].attempt,1);
+  assert(status().nextRetry);
+  const check=task();
+  assert.equal(check.kind,'recheck');
+  assert.equal(check.start,date);assert.equal(check.end,date);
+  const body=report(2,{backfill:true,end:date,recheck:check.token});
+  assert.throws(()=>send({...body,recheck:'wrong'}),/复核/);
+  assert.throws(()=>send({...body,start:shift(date,-1)}),/单日/);
+  assert.throws(()=>send({...body,empty:true,project:[]}),/复核/);
+  assert.throws(()=>send({...body,project:[{...body.project[0],objectId:other}]}),/待核对的计划/);
+  const repair=send(body);
+  assert.equal(repair.updated,2);
+  assert.match(repair.status,/转化 1 → 2/);
+  assert.throws(()=>send(body),/复核任务/);
+  assert.deepEqual(s.desktop.list()[0].history,history);
+  assert.equal(read(planId,'plan',date).totals.conversions,2);
+  const a=task(),b=()=>task();
+  assert.equal(a.kind,'hours'); // Retry the repaired day before the ordinary queue.
+  const finish=q=>commit(q,q.kind==='hours'?hours:[{...row,day:date,materialId,conversions:2}]);
+  finish(a);finish(b());
+  assert.equal(status().waiting,0);assert.equal(status().hours,1);assert.equal(status().pairs,1);
+  assert.equal(task(),undefined);
+});
+test('manual daily corrections survive recheck and unresolved differences cannot spin',t=>{
+  const {s,send,report,date,run,commit,read,status}=paired(t);
+  send(report(1));
+  s.importRows([{...daily,day:date,name:'手工',conversions:3}]);
+  const task=()=>run({op:'next',recheck:true}).task;
+  const hours=[{...row,day:date,bucket:'12',conversions:2}];
+  commit(task(),hours);
+  const check=task();
+  const result=send(report(2,{backfill:true,end:date,recheck:check.token}));
+  assert.equal(result.conflicts,1);
+  assert.equal(read(planId,'plan',date).totals.conversions,3);
+  for(let i=0;i<2;i++){
+    const gap=task();
+    assert.notEqual(gap.kind,'recheck');
+    if(gap.kind==='hours')commit(gap,hours);
+    else run({op:'failed',reason:'loading',token:gap.token});
+  }
+  assert.equal(task(),undefined);
+  assert(status().nextRetry);assert.equal(status().waiting,2);
+});
+test('paired sync log allowlists diagnostic fields and keeps a separate successful daily timestamp',t=>{
+  const {s,send,report}=paired(t);
+  const diagnostic={version:'0.6.16',stage:'video',first:'conversion',attempts:2,skipped:true,raw:'PRIVATE'};
+  send({...report(1),diagnostic});
+  send({failure:'report',reason:'conversion',diagnostic:{...diagnostic,stage:'PRIVATE',first:'PRIVATE'}});
+  const item=s.desktop.list()[0];
+  assert.match(item.status,/转化数列/);
+  assert.match(item.logs[1].details[0],/本地推视频.*已重试 1 次.*已恢复.*今日预览未刷新/);
+  assert(!JSON.stringify(item.logs).includes('PRIVATE'));
+  assert.equal(item.lastDaily,item.logs[1].at);
+  for(let i=0;i<26;i++)send({failure:'report',reason:'timeout'});
+  assert.equal(s.desktop.list()[0].lastDaily,item.lastDaily);
+});
+
+test('recheck rejects stale days and a failed recheck leaves other dates available',t=>{
+  const {s,send,report,date,run,commit,read}=paired(t);
+  send(report(1));
+  const task=()=>run({op:'next',recheck:true}).task;
+  commit(task(),[{...row,day:date,bucket:'12',conversions:2}]);
+  const check=task();
+  s.importRows([{...daily,day:date,name:'changed',conversions:4},{...daily,day}]);
+  assert.throws(()=>send(report(2,{backfill:true,end:date,recheck:check.token})),/已变化/);
+  run({op:'failed',token:check.token,reason:'loading'});
+  assert.equal(read(planId,'plan',date).totals.conversions,4);
+  assert.notEqual(task().kind,'recheck');
 });

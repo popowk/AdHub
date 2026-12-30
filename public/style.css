@@ -223,6 +223,13 @@ dialog.drawer{margin:0 0 0 auto;border-radius:0;max-height:100dvh;height:100dvh;
 .setup .setting-line .note{margin-top:4px}
 .setting-line .flex,.release>div{min-width:0}
 .setting-line b{overflow-wrap:anywhere}
+.sync-log{margin-top:7px;max-width:100%;font-size:12.5px;color:var(--label)}
+.sync-log>summary{width:fit-content;max-width:100%;cursor:pointer;color:var(--accent);padding-block:3px}
+.sync-events{max-height:320px;overflow:auto;background:var(--side);border-radius:8px;margin:6px 0;padding:0 12px;line-height:1.65;overflow-wrap:anywhere}
+.sync-events>div{padding:10px 0}
+.sync-events>div+div{border-top:1px solid var(--rule)}
+.sync-events time{color:var(--muted);font-variant-numeric:tabular-nums;margin-right:10px}
+.detail-progress .link{white-space:normal}
 #account-list{display:none}
 @media(max-width:640px){
   .setting-line .tools{gap:7px}

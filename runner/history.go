@@ -57,11 +57,14 @@ func reportCode(err error) string {
 	}
 	for _, rule := range []struct{ match, code string }{
 		{"登录", "identity"}, {"权限", "identity"}, {"账户", "identity"},
-		{"通投项目页", "general"}, {"搜索项目页", "search"},
+		{"转化列重复", "ambiguous"}, {"转化列未加载", "conversion"}, {"缺少唯一的转化数列","conversion"},
+        {"缺少唯一的线索留资数", "conversion"}, {"指标值未加载","values"}, {"指标缺失","values"},
+        {"未匹配唯一项目","filter"}, {"项目选择","filter"}, {"项目筛选","filter"},
+        {"通投项目页", "general"}, {"搜索项目页", "search"},
 		{"重复的日期和对象 ID", "pages"}, {"日期", "calendar"}, {"日历", "calendar"},
 		{"翻页", "pages"}, {"分页", "pages"}, {"项目 ID 重复", "pages"},
 		{"报表金额", "columns"}, {"明细总数", "totals"}, {"项目数量", "loading"}, {"报表页面未打开", "loading"},
-		{"明细数量", "totals"}, {"明细与合计", "totals"},
+		{"翻页期间", "totals"}, {"明细数量", "totals"}, {"明细与合计", "totals"},
 		{"转化口径", "columns"}, {"指标", "columns"}, {"缺少广告列", "columns"},
 		{"报表缺少", "columns"}, {"超时", "timeout"}, {"中断", "timeout"},
 		{"未完整加载", "loading"}, {"未就绪", "loading"},
@@ -75,7 +78,7 @@ func reportCode(err error) string {
 
 func retrySettled(err error) bool {
 	switch reportCode(err) {
-	case "pages", "totals", "loading", "timeout":
+	case "pages", "totals", "loading", "timeout", "columns", "conversion", "values", "ambiguous":
 		return true
 	}
 	return false
@@ -88,23 +91,22 @@ func reportProblem(account, kind string, err error) []byte {
 // Only a positive acknowledgement from a history-aware workbench can start
 // a backfill. Never send older ranges to legacy servers that assume yesterday.
 func syncLocal(ctx context.Context, a Account, today string, preview bool, send deliverReport, read readReport) (status string, failure error) {
-	fail := func(kind string, err error) { _, _ = send(reportProblem(a.ID, kind, err)) }
-	data, err := read(ctx, a, today, preview, nil)
-	note := ""
-	if preview && err != nil && ctx.Err() == nil && retrySettled(err) {
-		// Today's counters can move while paging. Never lose yesterday to a preview.
-		note = " · 今日预览未通过核对，仅整理已结束日期"
-		data, err = read(ctx, a, today, false, nil)
-	}
+    load:=func(current bool,r *reportRange)(json.RawMessage,readTrace,error){
+        return readVerified(ctx,current,r,func(c context.Context,p bool)(json.RawMessage,error){
+            return read(c,a,today,p,r)
+        },waitRetry)
+    }
+    fail:=func(kind string,err error,tr readTrace){_,_=send(withTrace(reportProblem(a.ID,kind,err),tr))}
+    data,tr,err:=load(preview,nil)
 	if err != nil {
-		fail("report", err)
+		fail("report",err,tr)
 		return "", err
 	}
-	receipt, err := send(data)
+	receipt, err := send(withTrace(data,tr))
 	if err != nil {
 		return "", err
 	}
-	recent := receipt.Status + note
+	recent := receipt.Status + readNote(tr)
 	h := receipt.History
 	if err = h.validate(today, 0); err != nil {
 		return "", err
@@ -122,12 +124,12 @@ func syncLocal(ctx context.Context, a Account, today string, preview bool, send 
 			return "", errors.New("历史补采已中断，下次继续")
 		}
 		r := h.Next
-		data, err = read(ctx, a, today, false, r)
+		data,tr,err=load(false,r)
 		if err != nil {
-			fail("history", err)
+			fail("history",err,tr)
 			return "", fmt.Errorf("%s · 补采 %s 至 %s 中断，下次继续 · %w", recent, r.Start, r.End, err)
 		}
-		part, e := send(data)
+		part, e := send(withTrace(data,tr))
 		if e != nil {
 			return "", fmt.Errorf("%s · 补采 %s 至 %s 未确认，下次继续 · %w", recent, r.Start, r.End, e)
 		}

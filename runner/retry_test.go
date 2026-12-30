@@ -1,0 +1,79 @@
+package main
+
+import (
+    "context"
+    "encoding/json"
+    "errors"
+    "io"
+    "net/http"
+    "strings"
+    "testing"
+)
+
+func TestBoundedRetryAndRedactedReceipt(t *testing.T) {
+    for _,tc:=range []struct{
+        message,reason string
+        preview bool
+        failures,attempts int
+    }{
+        {"素材报表 · 转化列未加载","conversion",true,1,2},
+        {"报表缺少唯一的转化数列","conversion",false,2,3},
+        {"项目报表 · 转化列重复","ambiguous",true,4,3},
+        {"巨量广告指标缺失","values",false,3,3},
+        {"账户与任务不符","identity",true,3,1},
+        {"报表与指定日期不符","calendar",false,3,1},
+    }{
+        count:=0
+        read:=func(ctx context.Context,preview bool)(json.RawMessage,error){
+            count++
+            if preview!=(tc.preview&&count==1){t.Fatal("preview should be dropped on retry")}
+            if count<=tc.failures{return nil,errors.New(tc.message+" local-only-secret")}
+            return json.RawMessage(`{"account":"12345","project":[{"objectId":"9007199254740993210"}]}`),nil
+        }
+        delay:=func(_ context.Context,n int)bool{return n<3}
+        data,tr,err:=readVerified(context.Background(),tc.preview,nil,read,delay)
+        if count!=tc.attempts||tr.Attempts!=count||tr.First!=tc.reason||tr.Skipped!=(tc.preview&&count>1)||(err!=nil)!=(tc.failures>=count){t.Fatal(tc,tr,err)}
+        if err!=nil{data=reportProblem("12345","report",err)}
+        msg:=string(withTrace(data,tr))
+        if strings.Contains(msg,"secret")||!strings.Contains(msg,tc.reason)||err==nil&&!strings.Contains(msg,"9007199254740993210"){t.Fatal(msg)}
+    }
+    if retryDetail("identity")||retryDetail("calendar")||!retryDetail("conversion")||!retryDetail("project")||detailProblem("未匹配唯一项目")!="project"{t.Fatal("detail retry")}
+}
+func TestRecheckTaskAndAlternateAdDaily(t *testing.T) {
+    const day="2026-10-08"
+    const today="2026-10-09"
+    task:=detailTask{Kind:"recheck",Start:day,End:day,Token:"t"}
+    if !task.validFor(false,today)||task.validFor(true,today){t.Fatal("recheck scope")}
+    task.Start="2026-10-07"
+    if task.validFor(false,today){t.Fatal("multi-day recheck")}
+    a:=Account{ID:"ad:123456"}
+    data:=`{"kind":"days","verified":true,"account":"123456","start":"2026-10-08","end":"2026-10-08","metric":"转化数","empty":false,"rows":[{"day":"2026-10-08","planId":"900000001","cents":10,"impressions":50,"clicks":5,"conversions":0}]}`
+    got,e:=alternateDaily([]byte(data),a,today,day)
+    if e!=nil||strings.Contains(string(got),"preview")||!strings.Contains(string(got),`"objectId":"900000001"`){t.Fatal(string(got),e)}
+    for _,pair:=range [][2]string{{"123456","123457"},{"true","false"},{"转化数","点击数"},{"10-08","10-07"},{`"conversions":0`,`"conversions":null`}}{
+        if _,e:=alternateDaily([]byte(strings.ReplaceAll(data,pair[0],pair[1])),a,today,day);e==nil{t.Fatal(pair)}
+    }
+}
+
+type receiptTransport func(*http.Request)(*http.Response,error)
+func (f receiptTransport) RoundTrip(r *http.Request)(*http.Response,error){return f(r)}
+
+func TestBusyReceiptRetriesOnlyBeforeWrites(t *testing.T){
+    old:=client
+    defer func(){client=old}()
+    for _,mode:=range []string{"busy","lost","bad"}{
+        calls:=0
+        client=&http.Client{Transport:receiptTransport(func(req *http.Request)(*http.Response,error){
+            calls++
+            if mode=="lost"{return nil,errors.New("offline")}
+            status,body:=400,`{"error":"工作台正在同步，请稍后重试"}`
+            if mode=="bad"{body=`{"error":"请核对账户"}`}
+            if calls>1{status,body=200,`{"ok":true,"status":"已同步"}`}
+            return &http.Response{StatusCode:status,Body:io.NopCloser(strings.NewReader(body))},nil
+        })}
+        _,err:=post("test",[]byte("{}"))
+        if mode=="busy"{
+            if err!=nil||calls!=2{t.Fatal(mode,calls,err)}
+        }else if err==nil||calls!=1{t.Fatal(mode,calls,err)}
+    }
+}

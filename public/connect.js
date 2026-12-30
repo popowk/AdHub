@@ -4,7 +4,7 @@ const raw=id=>id?.startsWith('ad:')?id.slice(3):id;
 const product=id=>id?.startsWith('ad:')?'巨量广告':'本地推';
 const subject=id=>id?.startsWith('ad:')?'巨量广告':id?'本地推 · '+id:'未标注主体';
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
-const download='https://github.com/popowk/AdHub/releases/download/v0.6.15/AdHub-Runner-0.6.15-';
+const download='https://github.com/popowk/AdHub/releases/download/v0.6.16/AdHub-Runner-0.6.16-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
 
 export function loginCards(info){
@@ -35,6 +35,14 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
     const line=(title,v)=>v?`<p class="note">${title} · 消耗 ¥${(v.cents/100).toFixed(2)} · 展示 ${v.impressions} · 点击 ${v.clicks} · ${e(p.metric)} ${v.conversions}</p>`:'';
     return `<div class="hint">今日预览 · ${dateTime(p.at)} · 暂估，项目与视频请分开看${line('项目',p.project)}${line('视频',p.video)}</div>`;
   }
+  function syncHistory(t){
+    if(!t.logs?.length)return '';
+    const failures=t.logs.filter(l=>l.status.startsWith('同步失败')).length;
+    return `<details class="sync-log"><summary>同步日志 · 最近 ${t.logs.length} 次${failures?' · 失败 '+failures+' 次':''}</summary>
+      <div class="sync-events">${t.logs.map(l=>`<div><time>${dateTime(l.at)}</time>
+        <span class="${l.status.startsWith('同步失败')?'rp-warning':''}">${e(l.status)}</span>
+        ${l.details.map(d=>`<p class="note">${e(d)}</p>`).join('')}</div>`).join('')}</div></details>`;
+  }
   function detailProgress(t){
     const d=t.detailProgress;
     if(!d)return '';
@@ -45,9 +53,17 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       ${d.days?btn('manage-ocean-rescan','重新核对历史',null,'link','data-account="'+e(t.account)+'"'):''}
       <p>${d.total?'分时 '+d.hours+' / '+d.total+' · 素材关联 '+d.pairs+' / '+d.total+'　按计划和日期计数':'当前可查日期没有活动计划日报'}</p>
       ${d.expired?`<p>另有 ${d.expired} 组早于本地推可查范围。</p>`:''}
-      ${d.waiting?`<p>待重试 ${d.waiting} 组 · ${e(d.issue)} ${btn('manage-ocean-retry-details','下次整理重试',null,'link','data-account="'+e(t.account)+'"')}</p>`:''}
-      ${d.events.length?`<details><summary>明细日志 · ${dateTime(d.events[0].at)}</summary>${d.events.map(r=>`<p>${dateTime(r.at)} · ${e(r.message)}</p>`).join('')}</details>`:
-        !complete&&(d.total||d.days!=null)?'<p>等待新版助手整理。请将助手更新至 0.6.14 或更高版本。</p>':''}</div>`;
+      ${d.waiting?`<p class="rp-warning">待重试 ${d.waiting} 组${d.ready?' · 已到重试时间 '+d.ready+' 组':''}
+        ${d.nextRetry?' · 最早 '+dateTime(d.nextRetry)+' 后可重试':''}</p>
+        <p>${e(d.issue)}</p>
+        ${d.toReview?`<p>有 ${d.toReview} 天需先复核日报，助手 v0.6.16 起自动处理。</p>`:''}
+        <p>到期后由下一轮整理执行。${btn('manage-ocean-retry-details','下次整理提前重试',null,'link','data-account="'+e(t.account)+'"')}</p>
+        <details class="sync-log"><summary>查看待重试记录${d.issues.length<d.waiting?' · 前 '+d.issues.length+' 组':''}</summary>
+          <div class="sync-events">${d.issues.map(r=>`<div>${e(r.issue)}${r.plan?' · 计划 '+e(r.plan):''}
+            <p>连续失败 ${r.attempt} 次 · ${r.due?dateTime(r.due)+' 后可重试':'等待下次整理'}</p></div>`).join('')}</div></details>`:''}
+      ${d.events.length?`<details class="sync-log"><summary>明细日志 · ${dateTime(d.events[0].at)}</summary>
+        <div class="sync-events">${d.events.map(r=>`<div><time>${dateTime(r.at)}</time>${e(r.message)}</div>`).join('')}</div></details>`:
+        !complete&&(d.total||d.days!=null)?'<p>未收到明细回执。请使用 v0.6.16 或更高版本助手进行后台整理。</p>':''}</div>`;
   }
   function historyNote(t){
     const h=t.history;
@@ -126,9 +142,10 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
         ${t.loginRemark?`<p class="note">登录账号 · ${e(t.loginRemark)}</p>`:''}
         <p class="note">${e(t.status||'已配对，等待首次同步')}</p>
         <p class="note">${t.last?'上次整理 '+dateTime(t.last)+' · ':''}授权${t.expires<=Date.now()?'已过期':'至 '+dateTime(t.expires)}</p>
+        ${t.lastDaily&&t.lastDaily!==t.last?`<p class="note">最近日报成功 ${dateTime(t.lastDaily)}</p>`:''}
         ${historyNote(t)}${detailProgress(t)}
         ${preview(t.preview)}
-        ${t.logs?.length?`<details><summary>同步日志 · 最近 ${t.logs.length} 次</summary>${t.logs.map(l=>`<p class="note">${dateTime(l.at)} · ${e(l.status)}</p>${l.details.map(d=>`<p class="note">${e(d)}</p>`).join('')}`).join('')}</details>`:''}</div>
+        ${syncHistory(t)}</div>
         ${btn('manage-ocean-revoke','撤销配对',null,'btn','data-account="'+e(t.account)+'"')}</div>`).join('')}`).join('')}
       </section>`:''}`;
   }
@@ -238,7 +255,7 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
     if(op==='stats')return statistics();
     if(op==='retry-details'){
       await api('desktop/link',{op:'retry-details',account:b.dataset.account});
-      await refresh(true);return toast('下次整理会重试缺失明细，已有日报保持不变');
+      await refresh(true);return toast('已解除等待，下次整理会优先重试并核对相关日报');
     }
     if(op==='rescan')return dialog('重新核对历史',`<p>下次整理将重新核对${product(b.dataset.account)}账户 ${e(raw(b.dataset.account))} 最近 749 个已结束日的项目日报，并检查缺失的分时和素材关联。已有日报与人工更正会保留。</p>
       <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-confirm-rescan','重新核对',null,'btn primary','data-account="'+e(b.dataset.account)+'"')}</div>`);

@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {confirmedEmpty,selectReportDates,readCheckedRange} from '../runner/local-report.cjs';
+import {localColumns,confirmedEmpty,selectReportDates,readCheckedRange} from '../runner/local-report.cjs';
 import {shift} from '../src/domain.mjs';
+
+test('late or duplicate conversions never select cost, another attribution clock or an arbitrary column',()=>{
+  const labels=['项目','时间-天','消耗（元）','展示次数','点击次数','线索留资成本(计费时间)'];
+  const check=(...extra)=>localColumns([...labels,...extra],'时间-天');
+  assert.match(check('线索留资数(转化时间)').error,/未加载/);
+  assert.match(check('转化数','转化数').error,/重复/);
+  assert.match(check('线索留资数(计费时间)','线索留资数（计费时间）','转化数').error,/重复/);
+  assert.deepEqual(check('转化数','线索留资数\n（计费时间）\u200b'),{dateCol:1,cols:[2,3,4,7],metric:'线索留资数(计费时间)'});
+  assert.equal(check('转化数').metric,'转化数');
+});
 
 test('empty reports require an explicit placeholder and three zero counters, with no table or warning',()=>{
   const data={
