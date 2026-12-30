@@ -103,6 +103,18 @@ if(location.search.includes('detail=1')){
   box.innerHTML='<div class="ovui-input__wrapper"><span class="ovui-input__prefix">项目:</span><input class="ovui-input" placeholder="请选择" readonly></div>'+
     '<div class="ovui-modal" hidden>选择项目<input placeholder="请输入项目名称/ID回车搜索"><label class="oc-item-group"><input type="checkbox"><span class="oc-typography-value-int">ID：9000000000000000002</span></label><div hidden>已选(1/100) ID: 9000000000000000002</div><button>确定</button></div>';
   const pick=box.querySelector('input'),modal=box.querySelector('.ovui-modal');
+  // The old edition contains this ID. A query left over from the new
+  // edition would hide it. It arrives after the tab itself becomes active.
+  const editions=document.createElement('section');
+  editions.innerHTML='<span class="ovui-radio-item ovui-radio-item--checked">新版项目</span><span class="ovui-radio-item"><span>旧版项目</span></span>';
+  modal.prepend(editions);
+  const [modern,legacy]=editions.children,entry=modal.querySelector('.oc-item-group'),query=modal.querySelector('input');
+  entry.hidden=true;
+  legacy.onclick=()=>{
+    modern.classList.remove('ovui-radio-item--checked');
+    legacy.classList.add('ovui-radio-item--checked');
+    setTimeout(()=>{if(!query.value)entry.hidden=false},800);
+  };
   pick.onclick=()=>modal.hidden=false;
   modal.querySelector('input[type=checkbox]').onchange=()=>modal.querySelector('div').hidden=false;
   modal.querySelector('button').onclick=()=>{pick.value='已选择1个';modal.hidden=true;render(tabs[1])};

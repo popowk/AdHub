@@ -37,7 +37,7 @@ func TestBoundedRetryAndRedactedReceipt(t *testing.T) {
         msg:=string(withTrace(data,tr))
         if strings.Contains(msg,"secret")||!strings.Contains(msg,tc.reason)||err==nil&&!strings.Contains(msg,"9007199254740993210"){t.Fatal(msg)}
     }
-    if retryDetail("identity")||retryDetail("calendar")||!retryDetail("conversion")||detailProblem("未匹配唯一项目")!="project"{t.Fatal("detail retry")}
+    if retryDetail("identity")||retryDetail("calendar")||!retryDetail("conversion")||!retryDetail("project")||detailProblem("未匹配唯一项目")!="project"{t.Fatal("detail retry")}
 }
 func TestRecheckTaskAndAlternateAdDaily(t *testing.T) {
     const day="2026-10-08"

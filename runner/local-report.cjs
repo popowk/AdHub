@@ -182,24 +182,60 @@ async function collect(account,today,preview=false,history=null,detail=null){
     const input=await wait(()=>!busy()&&projectInput(),'未找到报表项目筛选');
     requireValue(!input.value&&input.placeholder==='请选择','请先清空其他项目筛选');
     checkAccount();input.click();
-    const picker=await wait(()=>all('.ovui-modal').find(n=>clean(n).includes('选择项目')&&n.querySelector('input[placeholder="请输入项目名称/ID回车搜索"]')),'项目选择未就绪');
+    const field='input[placeholder="请输入项目名称/ID回车搜索"]';
+    const dialog=()=>all('.ovui-modal').find(n=>clean(n).includes('选择项目')&&n.querySelector(field));
+    let picker=await wait(dialog,'项目选择未就绪');
     const inside=s=>Array.from(picker.querySelectorAll(s)).filter(visible);
     const choices=()=>inside('.oc-typography-value-int').filter(n=>/^ID[:：]/.test(clean(n))&&clean(n).slice(3)===id&&n.closest('.oc-item-group')?.querySelector('input[type="checkbox"]'));
+    const editions=()=>inside('.ovui-radio-item').filter(n=>/^(新版|旧版)项目$/.test(clean(n)));
+    const selected=n=>n.classList.contains('ovui-radio-item--checked');
+    const switchList=async label=>{
+      checkAccount();
+      const tabs=editions().filter(n=>clean(n)===label);
+      requireValue(tabs.length===1,'项目筛选版本不唯一');
+      if(!selected(tabs[0]))tabs[0].click();
+      await wait(()=>{
+        const current=dialog();
+        if(!current)return;
+        picker=current;
+        return editions().some(n=>selected(n)&&clean(n)===label)&&!busy();
+      },'项目筛选切换未就绪',4500);
+    };
+    const matchID=async ms=>{
+      let last=null;
+      return wait(()=>{
+        const list=choices(),hit=list.length===1&&!busy()?list[0]:null;
+        if(hit&&hit===last)return hit;
+        last=hit;
+      },'未匹配项目',ms).catch(()=>null);
+    };
+    // New and old projects have separate lists. Check both before typing:
+    // some versions retain the previous list's empty search on tab change.
+    let match=await matchID(1250);
+    const tabs=editions(),other=tabs.find(n=>!selected(n)),first=tabs.find(selected);
+    const both=tabs.length===2&&first&&other&&clean(first)!==clean(other);
+    const original=both?clean(first):'';
+    if(!match&&both){
+      await switchList(clean(other));
+      match=await matchID(2000);
+    }
     const find=async()=>{
-      if(choices().length===1)return choices()[0];
-      const search=inside('input[placeholder="请输入项目名称/ID回车搜索"]')[0];
+      const search=inside(field)[0];
       if(!search)return;
       search.focus();
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(search,id);
       search.dispatchEvent(new Event('input',{bubbles:true}));
+      await pause(150);
       for(const type of ['keydown','keyup'])search.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
-      return wait(()=>choices().length===1&&choices()[0],'未匹配项目',3500).catch(()=>null);
+      return matchID(4500);
     };
-    await pause(450);
-    let match=await find();
-    if(!match){
+    if(!match)match=await find();
+    if(!match&&both){
+      await switchList(original);
+      match=await matchID(1250)||await find();
+    }else if(!match&&!both){
       const legacy=inside('*').filter(n=>!n.childElementCount&&clean(n)==='旧版项目');
-      if(legacy.length===1){legacy[0].click();await pause(500);match=await find()}
+      if(legacy.length===1){legacy[0].click();await pause(500);picker=dialog()||picker;match=await matchID(1250)||await find()}
     }
     requireValue(match&&choices().length===1,'未匹配唯一项目');
     checkAccount();match.click();

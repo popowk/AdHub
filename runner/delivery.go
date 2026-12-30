@@ -163,7 +163,7 @@ func readRange(ctx context.Context,a Account,today string,t detailTask)(json.Raw
 
 func retryDetail(reason string)bool{
     switch reason{
-    case "loading","timeout","columns","values","conversion","ambiguous","pages","filter","totals":return true
+    case "loading","timeout","columns","values","conversion","ambiguous","pages","filter","project","totals":return true
     }
     return false
 }
