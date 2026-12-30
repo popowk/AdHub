@@ -6,7 +6,7 @@ async function discover(mode,id) {
   const text=n=>n.innerText.trim();
   const exact=(s,v)=>list(s).find(n=>text(n)===v);
   const wait=async (fn,n=60)=>{while(n--){const v=fn();if(v)return v;await sleep(200)}};
-  const ids=nodes=>nodes.map(n=>text(n).match(/ID[:：]\s*([1-9]\d{4,24})(?!\d)/i)?.[1]).filter(Boolean);
+  const ids=nodes=>nodes.map(n=>text(n).match(/ID\s*[:：]\s*([1-9]\d{4,24})(?!\d)/i)?.[1]).filter(Boolean);
   const local='https://localads.chengzijianzhan.cn';
   if(mode==='seed'){
     if(location.origin===local&&location.pathname.startsWith('/lamp/pc/')){
@@ -18,6 +18,12 @@ async function discover(mode,id) {
     return [];
   }
   const advertisers=new URL(location.href).searchParams.getAll('advid');
+  if(mode==='landing'){
+    if(location.origin!==local||!location.pathname.startsWith('/lamp/pc/')||
+       advertisers.length!==1||advertisers[0]!==id)return false;
+    const headers=ids(list('button.ovui-dropdown-button,[role=button].ovui-dropdown-button'));
+    return document.readyState!=='loading'&&headers.length===1&&headers[0]===id;
+  }
   if(location.origin!==local||!/^\/lamp\/pc\/account\/?$/.test(location.pathname)||advertisers.length!==1||advertisers[0]!==id)return null;
   const header=()=>list('button.ovui-dropdown-button,[role=button].ovui-dropdown-button').find(n=>ids([n])[0]===id);
   const button=await wait(header);

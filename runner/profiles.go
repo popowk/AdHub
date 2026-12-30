@@ -144,8 +144,15 @@ func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
   if ctx.Err()!=nil{return "",errors.New("已停止识别，保留原有设置")}
   return "",err
  }
+ if c.Op=="localResume"{
+  pending:=cfg.pendingLocal[p.ID]
+  if len(pending)==0{return "",errors.New("当前登录没有待核对的本地推账户")}
+  if err:=withProfile(ctx,p,false,func(tab context.Context)error{return waitLocalEntry(tab,pending)});err!=nil{
+   return "",err
+  }
+ }
  var warning string
- var rows []Account
+ var rows,unresolved []Account
  id:=sourceID(c.Source)
  if c.Op=="source"&&id==""{return "",errors.New("请粘贴本地推或巨量广告账户页链接，也可以直接填本地推广告账户 ID")}
  path,e:=profileDir(p.ID);if e!=nil{return "",e}
@@ -170,13 +177,17 @@ func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
     return errors.New("工作台加载失败，登录状态未确认。请重试或点击「重新登录」。")
    }
    identity:=workbenchIdentity(tab,first)
-   rows,warning=scan(tab,saved,first)
+   rows,warning=scan(tab,saved,first,&unresolved)
    if tab.Err()==nil{_=identifyProfile(tab,p.ID,first,rows,identity)}
   }
   return nil
  })
  if ctx.Err()!=nil{return "",errors.New("已停止扫描，保留原有勾选")}
  if err!=nil{return "",err}
+ if c.Op!="source"{
+  if cfg.pendingLocal==nil{cfg.pendingLocal=map[string][]Account{}}
+  cfg.pendingLocal[p.ID]=unresolved
+ }
  if len(rows)==0{
   if warning==""{warning="账户列表未加载，请重试。"}
   if c.Op=="add"||c.Op=="recover"{cfg.Profiles=append(cfg.Profiles,p)}

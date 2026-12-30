@@ -32,6 +32,7 @@ func TestRunner(t *testing.T){
   }
   w.Write(page)
  }));defer srv.Close()
+ previousDirectory:=directory;defer func(){directory=previousDirectory}()
  directory=strings.ReplaceAll(directory,"https://localads.chengzijianzhan.cn",srv.URL)
  collector=strings.ReplaceAll(collector,"https://localads.chengzijianzhan.cn",srv.URL)
  profile:=filepath.Join(t.TempDir(),"test-profile")
@@ -104,6 +105,11 @@ func TestRunner(t *testing.T){
   setup=strings.Replace(original,"</script>",`q('.source input').value='9000000012345678';q('.source button').click();</script>`,1)
   choice,err=choose(ctx,nil,"未加载",Config{},false,false)
   if err!=nil||choice.Op!="source"||choice.Source!=id{t.Fatalf("source recovery %v %v",choice,err)}
+  setup=strings.Replace(original,"</script>",`try{
+    if(!boxes.length&&q('.pending').textContent.includes('待核对账户')&&q('#run').hidden)q('.pending button').click();
+  }finally{if(!window.result)finish('cancel')}</script>`,1)
+  choice,err=choose(ctx,nil,"本地推待核对",Config{pendingLocal:map[string][]Account{"":{{ID:id,Name:"待核对账户"}}}},false,false)
+  if err!=nil||choice.Op!="localResume"||len(choice.IDs)!=0{t.Fatal("unconfirmed accounts must never be selected",choice,err)}
   originalFetch:=updateFetch
   defer func(){updateFetch=originalFetch}()
   updateFetch=func(string,int64)([]byte,error){return []byte(`{"tag_name":"v0.0.0"}`),nil}
