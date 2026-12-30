@@ -205,7 +205,7 @@ export function reportCenter({state,feedbackTools,data,openDetail,api,heading,fi
     }
     if(op==='fill'&&state.space==='live')return feedbackTools.quickFeedback(data.items[Number(v)],{api,dialog,modal,field,refresh,toast});
     if(op==='excel'){
-      const res=await fetch('/api/quality/followup.xlsx?'+args(data.query));
+      const res=await fetch('/api/quality/followup.xlsx?'+args({...data.query,trackedOnly:'1'}));
       if(!res.ok)throw Error((await res.json()).error||'下载失败，请重新登录后再试');
       const a=document.createElement('a');
       a.download='AdHub-'+data.query.space+'-CRM-'+data.query.end+'.xlsx';
@@ -214,7 +214,7 @@ export function reportCenter({state,feedbackTools,data,openDetail,api,heading,fi
     }
     if(op==='export'||op==='follow'){
       const feedback=op==='follow';
-      const rows=await api('quality/export?'+args({...data.query,mode:feedback?'feedback':'issues',kind:state.qualityKind}));
+      const rows=await api('quality/export?'+args({...data.query,mode:feedback?'feedback':'issues',kind:state.qualityKind,trackedOnly:'1'}));
       if(!rows.length)return toast('当前范围没有需要导出的记录');
       const list=feedback?[[...feedbackTemplate()[0],'数据空间'],...rows.map(r=>[r.day,channels[r.platform],r.account,levels[r.level],r.objectId,r.name,r.leads,r.qualified,r.pending,r.quoted,r.won,'live'])]:
         [['日期','平台','账户ID','层级','对象ID','名称','类型','原因','建议'],...rows.map(r=>[r.day,channels[r.platform],r.account,levels[r.level],r.objectId,r.name,kinds[r.kind],r.reason,r.action])];

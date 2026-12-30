@@ -86,9 +86,10 @@ export function qualityStore(db,{catalog,records,journal}){
     const kind=pick(q.kind??'all',['all','sync',...kinds],'检查项');
     const mode=pick(q.mode,['feedback','issues'],'导出内容');
     if(mode==='issues')return result.items.filter(r=>kind==='all'||kind===r.kind);
-    // Export only the rows actually flagged by this quality check.
-    const pending=new Set(result.items.filter(r=>r.kind==='feedback'||r.kind==='pending').map(r=>r.day+'/'+r.key));
-    return rows.filter(r=>pending.has(r.day+'/'+targetKey(r))).map(r=>{
+    // The UI exports flagged rows. Existing clients may still request a full initial worksheet.
+    const pending=q.trackedOnly==='1'?new Set(result.items.filter(r=>r.kind==='feedback'||r.kind==='pending').map(r=>r.day+'/'+r.key)):null;
+    const today=dayNow();
+    return rows.filter(r=>pending?pending.has(r.day+'/'+targetKey(r)):r.day<=today&&(r.leads==null||r.pending)).map(r=>{
       const {day,platform,account,level,objectId,name,leads,qualified,pending,quoted,won}=r;
       return {day,platform,account,level,objectId,name,leads,qualified,pending,quoted,won};
     });
