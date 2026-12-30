@@ -7,7 +7,7 @@ import meta from '../package.json' with {type:'json'};
 export const version=meta.version.replace(/\d+$/,n=>String(+n+1));
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const file=(path,body)=>({path,data:Buffer.from(body).toString('base64')});
-function makePackage({broken,unsafe,duplicate,missing,changedLauncher,changedEngine}={}){
+export function makePackage({broken,unsafe,duplicate,missing,changedLauncher,changedEngine}={}){
   const files=[file('package.json',JSON.stringify({...meta,adhubLite:true,version,...changedEngine?{engines:{node:'27.x'}}:{}}))];
   for(const folder of ['src','public']){
     for(const name of readdirSync(join(root,folder)).sort()){

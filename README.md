@@ -93,7 +93,24 @@ npm start
 
 - 自动获取对应的 `AdHub-Lite-版本号-hot.json`，校验文件大小、SHA-256、启动器版本和文件范围。通过 Web 和 MCP 试加载后再切换，失败时保留原服务。可在同一页面切回上一版本，报表、建议和授权记录保留。切换代码不撤销业务操作。
 - 页面自动刷新，其他标签页请手动刷新。本机 MCP 在下一次请求时读取版本指针。如果客户端缓存工具列表，请重连。更新目录默认位于 `data/updates`，仅授予工作台进程写入权限。更换基础版本会以新的基础包为准。
-- 启动器改动或不兼容的数据迁移需要完整安装。热更新只面向兼容的增量版本，使用单个 Web 实例。`ADHUB_DISABLE_UPDATES=1` 可禁用检查和在线切换。
+- 启动器改动或不兼容的数据迁移需要完整安装。热更新只面向兼容的增量版本，使用单个 Web 实例。`ADHUB_DISABLE_UPDATES=1` 可禁用检查、在线及离线切换。
+
+### 离线更新
+
+服务器无法连接 GitHub 时，无需设置代理。请先备份 `.env`、完整数据目录及自定义数据库，确认没有同步或本机 MCP 写入任务。只使用[正式发布页](https://github.com/popowk/AdHub/releases)对应版本的文件与校验值。
+
+1. 在能访问 GitHub 的电脑上下载 `AdHub-Lite-版本号-hot.json`。复制发布说明中该文件的 SHA-256，亦可使用该附件的 `sha256:…`。不要用待安装文件自己算出的值替代发布页校验值。
+2. 用宝塔文件管理或 SFTP 把文件按原名上传至工作台数据目录下的 `updates/`，默认是 `/www/wwwroot/AdHub/data/updates/`。使用 `ADHUB_DATA_DIR` 时以配置目录为准。文件只需运行用户可读，目录只允许受信任的管理员和工作台进程写入。不要解压、公开目录或改动 `active.json`。
+3. 自 0.6.19 起，用密码登录 HTTPS 工作台，点「系统更新 → 选择离线包」，选择比当前版本高的文件，粘贴完整校验值，核对后在 10 分钟内确认安装。工作台会再读一次文件，试运行通过后切换。安装成功可删除上传的 JSON，保留版本目录。需要时在「系统更新」回退。`ADHUB_DISABLE_UPDATES=1` 同时禁止在线和离线更新。
+
+**旧版首次离线迁入**　兼容的旧版 Lite 没有离线入口时，先完成上面前两步。另下载同版本 `-linux.tar.gz`，对照正式发布附件的 SHA-256 核验后解压到独立临时目录，例如 `/tmp/adhub-new/AdHub`。不要在现有安装目录上解压。停止工作台及本机 MCP，完成备份。使用原工作台运行用户、Node.js 26 和相同环境变量，在原项目目录执行以下命令，将示例版本和校验值改为对应发布值。
+
+```sh
+cd /www/wwwroot/AdHub
+node /tmp/adhub-new/AdHub/src/offline.mjs --stopped 0.6.19 '发布页上热更新包的64位SHA-256'
+```
+
+正常完成后按原方式启动工作台，检查 `/healthz`、运行版本和报表，再重连 MCP。校验或试加载失败时保留原版本，启动器不兼容时请改用完整迁移。以后只需上传单个 JSON。
 
 ## 第一次复盘
 
@@ -469,6 +486,10 @@ CI 使用 Node.js 26 验证 npm 启动、PM2 单实例重启、HTTPS 反代请�
 - [Ocean Watch](https://github.com/westng/ocean-watch)、[AdOps Copilot](https://github.com/lhdswl/adops-copilot)、[Ad Trader](https://github.com/bettermen/ad-trader) 提供报表关联、分析与操作分离、导入归一化方面的思路。
 - [MCP 规范](https://modelcontextprotocol.io/specification/)与 [Codex 配置](https://developers.openai.com/codex/mcp/)。
 - 本地 SVG 图标源自 Lucide，许可见 [LICENSE-LUCIDE](LICENSE-LUCIDE)。
+
+### 0.6.19 服务器离线更新
+
+宝塔上传正式热更新包，在「系统更新」核对 SHA-256 并确认安装。保留上一版回退，支持旧版首次离线迁入。无需更新助手。详见[离线更新](#离线更新)。
 
 ### 0.6.18 每天发送昨日投放报告
 
