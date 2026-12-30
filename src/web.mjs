@@ -232,7 +232,7 @@ export function createWeb(shared,updates){
       }
       if(path==='/api/logout'){sessions.delete(keyOf(req));res.setHeader('Set-Cookie',cookie('',0));return ok({ok:true})}
       if(path==='/api/webhooks'){
-        check(credentials.enabled&&site&&allowed.includes(site)&&auth.status().secure,'请从已登录的 HTTPS 工作台管理报错通知');
+        check(credentials.enabled&&site&&allowed.includes(site)&&auth.status().secure,'请从已登录的 HTTPS 工作台管理通知');
         const result=await hooks.action(body);
         return ok({...result,channels:hooks.status()});
       }

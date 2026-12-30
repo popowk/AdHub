@@ -759,4 +759,11 @@ dialog.delivery-drawer{width:min(755px,100vw)}
 .hook-form .link{white-space:normal}
 .hook-form .tools{gap:14px}
 .hook-form .setting-line.stack{gap:10px}
+#hook-digest .entity-groups label{flex-wrap:nowrap;align-items:flex-start}
+#hook-digest .entity-groups input{margin:3px 0}
+#hook-digest .entity-groups span,#hook-digest .entity-groups b{min-width:0}
+#hook-digest input[type=checkbox]{accent-color:var(--accent);flex:none}
+#digest-text{padding:14px;background:var(--tint);border-radius:8px;font-size:13px;line-height:1.8}
+#hook-digest .field{flex-direction:row;align-items:center;gap:10px}
+#digest-time{width:112px}
 .hook-form label.flex{font-size:13px;color:var(--label)}

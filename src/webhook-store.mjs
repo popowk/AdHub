@@ -1,3 +1,4 @@
+import {dailyReports} from './daily-digest.mjs';
 import {digest,dayNow,shift} from './domain.mjs';
 
 const label=(p,id)=>(p==='ad'?'巨量营销':'本地推')+(/^\d{5,}$/.test(id)?' · 尾号 '+id.slice(-4):'');
@@ -20,7 +21,7 @@ function description(status){
   return '日报同步失败，请检查同步日志';
 }
 
-export function webhookStore(db){
+export function webhookStore(db,subjects){
   db.exec(`CREATE TABLE IF NOT EXISTS webhook_channels(
     kind TEXT PRIMARY KEY,revision TEXT NOT NULL,settings TEXT NOT NULL,delivery TEXT NOT NULL
   ) STRICT;
@@ -58,7 +59,7 @@ export function webhookStore(db){
     const today=dayNow();
     return {accounts:links.all(),details:detail.all(shift(today,-1),shift(today,-749)),issues:gaps.all(),jobs:tasks.all()};
   }
-  return {list,save,receipt,remove,snapshot};
+  return {list,save,receipt,remove,snapshot,reports:dailyReports(db,subjects)};
 }
 
 export function incidents({accounts,details,issues,jobs},config,now){

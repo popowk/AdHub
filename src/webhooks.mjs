@@ -2,6 +2,7 @@ import {createHmac,randomUUID} from 'node:crypto';
 import {BadInput,check,pick} from './domain.mjs';
 import {keyFile,pack,unpack} from './vault.mjs';
 import {incidents} from './webhook-store.mjs';
+import {dailyTiming,yesterday} from './daily-digest.mjs';
 
 const providers={
   feishu:/^https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9_-]{8,256}$/,
@@ -10,6 +11,7 @@ const providers={
 };
 const kinds=Object.keys(providers);
 const minute=60000;
+const retryAt=(now,n)=>now+minute*[1,5,15,60,360][Math.min(n-1,4)];
 const bj=t=>new Date(t+480*minute).toISOString().slice(0,16).replace('T',' ');
 const sign=(key,text)=>createHmac('sha256',key).update(text,'utf8').digest('base64');
 function validate(kind,url,secret){
@@ -104,14 +106,32 @@ export function createWebhooks(store,{dbPath=':memory:',clock=Date.now,request=f
       const row=rows.find(r=>r.kind===kind);
       if(!row)return {kind,configured:false,enabled:false};
       const {rev,enabled,signed,idle,recovery,delivery:d}=row;
-      return {kind,rev,configured:true,enabled,signed,idle,recovery,last:d.last,test:d.test,next:d.next};
+      const schedule=dailyTiming(row.daily,d.report,clock());
+      return {kind,rev,configured:true,enabled,signed,idle,recovery,last:d.last,test:d.test,next:d.next,
+        daily:row.daily,report:d.report,nextReport:schedule?.next};
     });
   }
   async function action(input){
-    const kind=pick(input.kind,kinds,'通知渠道'),op=pick(input.op,['save','remove','test'],'操作');
+    const kind=pick(input.kind,kinds,'通知渠道'),op=pick(input.op,['save','remove','test','preview','daily'],'操作');
     const row=store.list().find(r=>r.kind===kind),now=clock();
     check(!busy.has(kind),'正在发送，请稍后再试');
     check((input.rev??null)===(row?.rev??null),'通知设置已变化，请刷新后重试');
+    if(op==='preview'){
+      const cfg=store.reports.config({...input.daily,enabled:true},now);
+      return {ok:true,preview:store.reports.build(cfg,yesterday(now))};
+    }
+    if(op==='daily'){
+      check(row,'请先保存机器人地址');
+      const daily=store.reports.config(input.daily,now);
+      const {encrypted,signed,enabled,recovery,idle,since,delivery}=row;
+      if(daily.enabled&&row.daily?.enabled&&daily.time===row.daily.time)daily.from=row.daily.from;
+      // Editing a schedule must not send a second copy of a confirmed day.
+      if(!daily.enabled||daily.from!==row.daily?.from){
+        if(delivery.report?.problem||delivery.report?.waiting)delete delivery.report;
+      }
+      store.save(kind,randomUUID(),{encrypted,signed,enabled,recovery,idle,since,daily},delivery);
+      return {ok:true};
+    }
     if(op==='save'){
       const {enabled,recovery,idle}=input;
       check(typeof enabled==='boolean'&&typeof recovery==='boolean','请确认通知设置');
@@ -131,7 +151,8 @@ export function createWebhooks(store,{dbPath=':memory:',clock=Date.now,request=f
       }
       if(!enabled||!row?.enabled)delete delivery.sent;
       if(!idle&&delivery.sent)for(const [key,state] of Object.entries(delivery.sent))if(state.source==='idle')delete delivery.sent[key];
-      store.save(kind,randomUUID(),{encrypted,signed:!!conn.secret,enabled,recovery,idle,
+      // A different destination must opt in separately before receiving any spend.
+      store.save(kind,randomUUID(),{encrypted,signed:!!conn.secret,enabled,recovery,idle,daily:fresh?undefined:row.daily,
         since:enabled&&row?.enabled&&!fresh?row.since:now},delivery);
       return {ok:true};
     }
@@ -146,32 +167,60 @@ export function createWebhooks(store,{dbPath=':memory:',clock=Date.now,request=f
       return {ok:!problem,problem};
     }finally{busy.delete(kind)}
   }
-  async function send(row,snapshot,now){
+  async function transmit(row,text,now){
+    try{return await deliver(read(row),text,now,request)}
+    catch{return '无法读取通知配置，请重新保存机器人地址'}
+  }
+  async function sendAlert(row,snapshot,now){
     const {kind,rev,delivery:d}=row;
-    if(stopped||busy.has(kind)||d.next>now)return;
     const {text,sent}=changes(snapshot,row,now);
     if(!text){
       if(d.next||JSON.stringify(d.sent||{})!==JSON.stringify(sent))
         store.receipt(kind,rev,{...d,sent,next:null,tries:0});
       return;
     }
-    busy.add(kind);
-    try{
-      let problem;
-      try{problem=await deliver(read(row),text,now,request)}
-      catch{problem='无法读取通知配置，请重新保存机器人地址'}
-      if(stopped)return;
-      const tries=problem?(d.tries||0)+1:0;
-      const next=problem?now+minute*[1,5,15,60,360][Math.min(tries-1,4)]:null;
-      store.receipt(kind,rev,{...d,sent:problem?d.sent:sent,tries,next,last:{at:now,problem}});
-    }finally{busy.delete(kind)}
+    const problem=await transmit(row,text,now);
+    if(stopped)return;
+    const tries=problem?(d.tries||0)+1:0;
+    store.receipt(kind,rev,{...d,sent:problem?d.sent:sent,tries,next:problem?retryAt(now,tries):null,last:{at:now,problem}});
+  }
+  async function sendReport(row,timing,now){
+    const {day,last,until}=timing,{kind,rev,delivery:d}=row;
+    const report=store.reports.build(row.daily,day);
+    const {missing,count}=report;
+    if(missing&&now<until){
+      if(!last?.waiting||last.missing!==missing){
+        d.report={day,waiting:true,until,missing,count};
+        store.receipt(kind,rev,d);
+      }
+      return;
+    }
+    const problem=await transmit(row,report.text,now);
+    if(stopped)return;
+    const tries=problem?(last?.tries||0)+1:0;
+    d.report={day,at:now,missing,count,problem,tries,next:problem?retryAt(now,tries):null};
+    store.receipt(kind,rev,d);
   }
   async function tick(){
     if(stopped)return;
-    const now=clock(),rows=store.list().filter(r=>r.enabled&&!busy.has(r.kind)&&!(r.delivery.next>now));
-    if(!rows.length)return;
-    const snapshot=store.snapshot();
-    await Promise.all(rows.map(row=>send(row,snapshot,now)));
+    const now=clock();
+    let snapshot;
+    // Serialize both deliveries within a channel so neither receipt can
+    // overwrite the other. Independent clocks keep alarm backoff local.
+    await Promise.all(store.list().map(async row=>{
+      const {kind,delivery:d}=row;
+      const alert=row.enabled&&!(d.next>now);
+      const timing=dailyTiming(row.daily,d.report,now);
+      if(busy.has(kind)||(!alert&&!timing?.due))return;
+      busy.add(kind);
+      try{
+        if(timing?.due)await sendReport(row,timing,now);
+      }finally{
+        try{
+          if(!stopped&&alert)await sendAlert(row,snapshot??=store.snapshot(),now);
+        }finally{busy.delete(kind)}
+      }
+    }));
   }
   function start(){
     if(timer||stopped)return;
