@@ -1,0 +1,104 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestPlanSettingsQueue(t *testing.T) {
+	const one, two = "900000000000000001", "900000000000000002"
+	a := Account{ID: "ad:12345", Title: "测试", Merchant: "ad:测试"}
+	var task detailTask
+	if err := json.Unmarshal([]byte(`{"kind":"settings","start":"2025-01-02","end":"2025-01-05","token":"token","planIds":["900000000000000001","900000000000000002"]}`), &task); err != nil {
+		t.Fatal(err)
+	}
+	for _, ad := range []bool{true, false} {
+		if !task.validFor(ad, "2026-12-30") {
+			t.Fatal(task)
+		}
+	}
+	invalid := task
+	invalid.PlanIDs = []string{one, one}
+	if invalid.validFor(true, "2026-12-30") {
+		t.Fatal("duplicate")
+	}
+	invalid.PlanIDs = []string{"12345&account=12346"}
+	if invalid.validFor(false, "2026-12-30") {
+		t.Fatal("invalid plan")
+	}
+	calls := 0
+	raw, reason := collectSettings(context.Background(), a, task, func(_ context.Context, acct Account, primary bool, ids []string, period *reportRange) ([]configuration, bool) {
+		calls++
+		if acct != a || primary != (calls%2 == 1) {
+			t.Fatal("wrong campaign view")
+		}
+		if calls == 1 {
+			return []configuration{{one, map[string]string{"出价": "5 元"}}}, true
+		}
+		if len(ids) != 1 || ids[0] != two {
+			t.Fatal("repeated verified ID", ids)
+		}
+		if calls == 4 {
+			if period == nil || period.Start != task.Start || period.End != task.End {
+				t.Fatal(period)
+			}
+			return []configuration{{two, map[string]string{"优化目标": "转化"}}}, true
+		}
+		return nil, true
+	})
+	var report struct {
+		Account, Platform string
+		Rows              []configuration
+	}
+	if reason != "" || json.Unmarshal(raw, &report) != nil || len(report.Rows) != 2 || report.Account != "12345" || report.Platform != "ad" || calls != 4 {
+		t.Fatal(reason, report, calls)
+	}
+	if _, reason := collectSettings(context.Background(), a, task, func(context.Context, Account, bool, []string, *reportRange) ([]configuration, bool) {
+		return []configuration{{"12345678", map[string]string{"出价": "99"}}}, true
+	}); reason != "project" {
+		t.Fatal("out of scope", reason)
+	}
+}
+func TestViewScopeAndRecover(t *testing.T) {
+	workerFixtures(t)
+	id := strings.Repeat("d", 32)
+	p := Profile{ID: id, Name: "测试"}
+	a := Account{ID: "ad:12345", Profile: id, Title: "测试", Merchant: "ad:测试"}
+	b := Account{ID: "12345", Merchant: "45678", Active: true}
+	cfg := Config{Profiles: []Profile{{Name: "默认"}}, Catalog: []Account{b, a}}
+	for _, v := range []string{id, strings.Repeat("c", 31), "other"} {
+		if e := os.MkdirAll(filepath.Join(dir, "Profiles", v, "Default"), 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if got := cfg.recoverable(); len(got) != 1 || got[0].ID != id {
+		t.Fatal(got)
+	}
+	cfg.Profiles = append(cfg.Profiles, p)
+	if len(cfg.recoverable()) != 0 {
+		t.Fatal("already enrolled")
+	}
+	if _, err := cfg.viewTarget(p, b.key()); err == nil {
+		t.Fatal("cross login")
+	}
+	if _, err := cfg.viewTarget(p, "https://example.org"); err == nil {
+		t.Fatal("untrusted url")
+	}
+	target, e := cfg.viewTarget(p, a.key())
+	if e != nil || target != a || a.Active || !matchesProduct(dataPage(a), "ad", "12345") || !matchesProduct(dataPage(b), "local", "12345") {
+		t.Fatal("wrong account target")
+	}
+	if dataPage(Account{ID: "12345"}) != "" {
+		t.Fatal("unconfirmed")
+	}
+	if e := workEntry("12345", a.ID, false); e.kind != "ad" || e.id != "12345" {
+		t.Fatal("wrong product", e)
+	}
+	if e := workEntry("12345", "98765", true); e.kind != "local" || e.id != "98765" || !e.assigned {
+		t.Fatal("wrong assigned entry", e)
+	}
+}

@@ -37,8 +37,11 @@ func controller(work func(context.Context)error)error{
 }
 
 func discoverInBackground(ui context.Context,cfg *Config,choice Choice)(string,error){
- release,e:=acquire("job");if e!=nil{return "",e}
- defer release()
+ // A manual view holds only the selected login's browser lock.
+ if choice.Op!="view"&&choice.Op!="portal"{
+  release,e:=acquire("job");if e!=nil{return "",e}
+  defer release()
+ }
  parent,cancel:=context.WithCancel(context.Background())
  defer cancel()
  // Keep the worker context independent of the controller's browser allocator.

@@ -130,6 +130,9 @@ func TestRunner(t *testing.T){
   shared:=a;shared.Profile=second;shared.Active=false
   other:=shared;other.ID="9000000012345679"
   multi:=Config{Profiles:[]Profile{{Name:"登录一"},{ID:second,Name:"登录二"}}}
+  setup=strings.Replace(original,"</script>",`document.querySelectorAll('.view')[2].click();</script>`,1)
+  choice,err=choose(ctx,[]Account{a,shared,other},"",multi,false,true)
+  if err!=nil||choice.Op!="view"||choice.Profile!=second||choice.Source!=other.key()||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatal("view changed selection",choice,err)}
   setup=strings.Replace(original,"</script>",`if(boxes.length===3&&boxes[1].disabled){groups[1].all.click();q('#save').click()}else finish('cancel');</script>`,1)
   choice,err=choose(ctx,[]Account{a,shared,other},"",multi,false,true)
   if err!=nil||choice.Op!="save"||len(choice.IDs)!=2||choice.IDs[0]!=id||choice.IDs[1]!=other.key(){t.Fatalf("shared selection %v %v",choice,err)}

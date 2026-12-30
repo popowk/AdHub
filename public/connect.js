@@ -48,12 +48,13 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
   function detailProgress(t){
     const d=t.detailProgress;
     if(!d)return '';
-    const complete=d.total>0&&d.hours===d.total&&d.pairs===d.total;
+    const complete=d.total>0&&d.hours===d.total&&d.pairs===d.total&&!d.settingsDue;
     return `<div class="note detail-progress"><strong>明细补采</strong>
       ${d.days!=null?' · 巨量营销项目日报 '+d.days+' / 749 天':''}
       ${d.days!=null&&d.first?'<p>最早已知消耗 '+e(d.first)+'</p>':''}
       ${d.days?btn('manage-ocean-rescan','重新核对历史',null,'link','data-account="'+e(t.account)+'"'):''}
       <p>${d.total?'分时 '+d.hours+' / '+d.total+' · 素材关联 '+d.pairs+' / '+d.total+'　按计划和日期计数':'当前可查日期没有活动计划日报'}</p>
+      ${d.plans?`<p>投放设置 ${d.settings} / ${d.plans} 个计划${d.settingsDue?' · 待补或刷新 '+d.settingsDue+' 个，需助手 v0.6.21 或更高版本':''}</p>`:''}
       ${d.expired?`<p>另有 ${d.expired} 组早于本地推可查范围。</p>`:''}
       ${d.waiting?`<p class="rp-warning">待重试 ${d.waiting} 组${d.ready?' · 已到重试时间 '+d.ready+' 组':''}
         ${d.nextRetry?' · 最早 '+dateTime(d.nextRetry)+' 后可重试':''}</p>

@@ -94,6 +94,7 @@ var adReportScript string
 
 type detailTask struct {
 	Kind, Start, End, PlanID, Token string
+    PlanIDs []string
 }
 
 func (t detailTask) validFor(ad bool,today string) bool {
@@ -104,7 +105,9 @@ func (t detailTask) validRange(ad bool,today string) bool {
 	end,e2:=time.Parse(time.DateOnly,t.End)
 	when,e3:=time.Parse(time.DateOnly,today)
 	if e1!=nil || e2!=nil || e3!=nil || end.Before(start) || !end.Before(when) {return false}
-	if t.Kind=="days"{return ad && t.PlanID=="" && end.Sub(start)<=29*24*time.Hour}
+	if t.Kind=="settings"{return t.validPlans() && end.Sub(start)<=29*24*time.Hour}
+    if len(t.PlanIDs)!=0{return false}
+    if t.Kind=="days"{return ad && t.PlanID=="" && end.Sub(start)<=29*24*time.Hour}
 	if !ad && start.Before(when.AddDate(0,0,-749)) || end.Sub(start)>6*24*time.Hour{return false}
 	if t.Kind=="recheck"{return !ad && t.PlanID=="" && t.Start==t.End}
 	if t.Kind=="pairs" && !ad{return valid.MatchString(t.PlanID)}
@@ -126,6 +129,7 @@ func detailProblem(msg string) string {
 // left over from another report must never determine the next report.
 func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
     if !t.validFor(a.isAd(),today){return nil,"calendar"}
+    if t.Kind=="settings"{return collectSettings(ctx,a,t,querySettings)}
     return readRange(ctx,a,today,t)
 }
 func readRange(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
@@ -177,17 +181,22 @@ func syncDetails(parent context.Context,a Account,today,key string)(string,bool)
 		body["account"]=a.ID
 		return postReport(key,[]byte(quote(body)),"detail-sync")
 	}
-	count,repairs:=0,0
+	count,repairs,settingBatches:=0,0,0
 	for i:=0;i<16 && ctx.Err()==nil;i++{
 		if end,ok:=ctx.Deadline();ok && time.Until(end)<15*time.Second {break}
-		r,e:=send(map[string]any{"op":"next","recheck":repairs<3})
+		var settings any="status"
+        if settingBatches<2 {
+            if end,ok:=ctx.Deadline();ok&&time.Until(end)>45*time.Second{settings=true}
+        }
+        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true}
 		if r.Task==nil{return r.Status,r.Pending>0}
         t:=*r.Task
         if t.Kind=="recheck"{repairs++}
+        if t.Kind=="settings"{settingBatches++}
         data,reason:=readDetail(ctx,a,today,t)
         reread:=false
-        if until,ok:=ctx.Deadline();ok&&time.Until(until)>25*time.Second&&retryDetail(reason)&&waitRetry(ctx,1){
+        if until,ok:=ctx.Deadline();ok&&time.Until(until)>25*time.Second&&t.Kind!="settings"&&retryDetail(reason)&&waitRetry(ctx,1){
             logLine(fmt.Sprintf("重读 %s %s 至 %s · %s",t.Kind,t.Start,t.End,reason))
             data,reason=readDetail(ctx,a,today,t)
             reread=true

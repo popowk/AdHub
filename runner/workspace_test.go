@@ -65,6 +65,12 @@ func TestUpgradedWorkbench(t *testing.T){
           row([d,plan,...hour.checked?[d+' 08:00 - 08:59']:[],...metrics]);
       }
     </script>`)
+  case "/settings":
+   fmt.Fprint(w,`<button class="navigator-dropdown-button">广告 ID：`+id+`</button>
+   <div class="overview-type-tabs ovui-tabs__tab--active">搜索</div>
+   <div class="ovui-table__head-wrapper"><table class="ovui-table"><tr><th>项目名称</th><th>项目预算（元）</th><th>转化数</th><th>操作</th></tr></table></div>
+   <div class="ovui-table__body-wrapper"><table class="ovui-table"><tr><td>项目<br>ID：9000000000000000001</td><td>--</td><td>--</td><td><button onclick="document.title='bad'">编辑</button></td></tr></table></div>
+   <div class="oc-pagination"><button class="ovui-page-turner__item" onclick="document.querySelector('td').innerText='项目 ID：9000000000000000002';document.querySelectorAll('td')[1].innerText='88.50'">2</button></div>`)
   case "/slow-logo.png":
    select{case <-hold:case <-r.Context().Done():}
    return
@@ -122,6 +128,13 @@ func TestUpgradedWorkbench(t *testing.T){
    r:=out.Rows[0]
    if r.PlanID!="9000000000000000001"||r.Cents!=72||kind=="hours"&&r.Bucket!="08"||kind=="pairs"&&r.MaterialID!="9000000000000000002"{t.Fatal("advertiser, video or time scope",kind,r)}
   }
+  if e:=nav(ctx,srv.URL+"/settings?aadvid="+id);e!=nil{return e}
+  readScript:=strings.NewReplacer(adOrigin,srv.URL,"/promotion/promote-manage/project","/settings","'/search'","''").Replace(settingScript)
+  var cfg []configuration
+  code:="(async()=>{"+readScript+"\nreturn readSettings("+quote(id)+",['9000000000000000002'],false,true)})()"
+  if e:=evaluate(ctx,code,&cfg,10000000000);e!=nil||len(cfg)!=1||cfg[0].Fields["项目预算"]!="88.50"{t.Fatal("archived search plan",cfg,e)}
+  var edited bool
+  if e:=evaluate(ctx,"document.title==='bad'",&edited,2000000000);e!=nil||edited{t.Fatal("edit action clicked")}
   for _,suffix:=range []string{"","/search"}{
    if e:=openAdReport(ctx,srv.URL,id,suffix);e!=nil{return e}
    var loading bool

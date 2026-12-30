@@ -16,6 +16,21 @@ async function workspace(mode,id){
  }
  if(url.origin!=='https://business.oceanengine.com'||!url.pathname.startsWith('/ebp/'))return null;
  const org=url.searchParams.get('ebpid');
+ const [expected,kind,account]=id.split(':');
+ const locating=['enter','locate','assigned'].includes(mode);
+ if(locating&&(org!==expected||!['local','ad'].includes(kind)||!/^\d{5,25}$/.test(account)))return mode==='enter'?false:null;
+ // Native pointer input allows the workbench to open its own SSO tab.
+ // Restrict it to the exact visible name, never to an operation column.
+ const position=label=>{
+   if(!label||!label.isConnected||location.href!==url.href||label.closest('input,form,[contenteditable=true]'))return null;
+   const title=text(label);
+   if(!title||/^(ID\s*[:：]|查看|操作|编辑|删除|充值|转账|启用|停用|解绑)/i.test(title))return null;
+   label.scrollIntoView({block:'center',inline:'center',behavior:'instant'});
+   const r=label.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+   const hit=document.elementFromPoint(x,y);
+   if(!hit||!label.contains(hit)||hit.closest('button,input,form,[role=button]'))return null;
+   return {x,y};
+ };
  if(url.searchParams.getAll('ebpid').length!==1||!/^[1-9]\d{4,24}$/.test(org||''))return null;
  if(mode==='identity'){
   const head=await wait(()=>list('.ebp-header-account-info .bp-tree-container-name,.ebp-header-account-info .bp-tree-container')[0],25);
@@ -51,7 +66,7 @@ async function workspace(mode,id){
   return {cells,count,busy,empty:list('.ovui-table__empty,.ovui-empty,.oc-empty,.ovui-table__body-wrapper').some(n=>/暂无(?:数据|账户|记录)|没有(?:可用)?账户/.test(text(n)))};
  };
  const entries=cells=>cells.map(n=>({id:(tableKind==='ad'?'ad:':'')+parse(n),name:text(n).split('\n')[0].slice(0,120)}));
- if(mode==='portal'||mode==='organizations'){
+ if(mode==='portal'||mode==='organizations'||mode==='assigned'){
   const orgs=new Set([org]),rows=new Map();
   const panel=()=>list('.org-select-panel')[0];
   // The organization popover mounts after the navigation bar. Hover and
@@ -85,13 +100,14 @@ async function workspace(mode,id){
     box.scrollTop=box.scrollHeight;await delay(400);
    }
    const extra=pill(/^非升级版组织分配/);
-   if(extra&&mode==='portal'){
+   if(extra&&mode!=='organizations'){
     extra.click();
     const tabs=()=>list('.org-select-panel__biz-tabs .ebp-main-tool-tabs__tab',root);
     if(!await wait(()=>tabs().length,40))partial=true;
     for(const label of ['巨量本地推','巨量营销','巨量广告']){
      const tab=tabs().find(n=>text(n)===label);if(!tab)continue;
      const prefix=label==='巨量本地推'?'':'ad:';
+     if(mode==='assigned'&&(prefix==='ad:'?'ad':'local')!==kind)continue;
      const active=()=>tab.classList.contains('ebp-main-tool-tabs__tab--active');
      const first=()=>list('.account-card__id',root).map(parse).join(',');
      if(!active()){
@@ -105,6 +121,10 @@ async function workspace(mode,id){
       if(!active()){partial=true;break}
       for(const n of list('.account-card',box)){
        const value=parse(n.querySelector('.account-card__id'));
+       if(mode==='assigned'&&value===account&&active()){
+        const title=n.querySelector('.account-card__title');
+        return position(title);
+       }
        if(value)rows.set(prefix+value,{id:prefix+value,name:text(n.querySelector('.account-card__title')).slice(0,120)});
       }
       if(text(box).includes('没有更多了')&&list('.account-card__id',box).some(parse))break;
@@ -114,6 +134,7 @@ async function workspace(mode,id){
     }
    }
   }
+  if(mode==='assigned')return null;
   if(tableKind&&mode==='portal'){
    const shown=table();
    if(shown&&!shown.busy)for(const row of entries(shown.cells))rows.set(row.id,row);
@@ -122,23 +143,7 @@ async function workspace(mode,id){
  }
  // Enter through the visible account name so the workbench can finish its
  // own cross-domain sign-in. Never construct or copy SSO links or tokens.
- if(mode==='enter'){
-  const [expected,kind,account]=id.split(':');
-  if(org!==expected||!tableKind||tableKind!==kind||!/^\d{5,25}$/.test(account))return false;
-  const cell=await wait(()=>{
-   const t=table();
-   return !t?.busy&&t?.cells.find(c=>parse(c)===account);
-  });
-  if(!cell||location.href!==url.href)return false;
-  const title=text(cell).split('\n')[0].trim();
-  if(!title||/^(ID\s*[:：]|查看|操作|编辑|删除|充值|转账|启用|停用)/i.test(title))return false;
-  const label=list('a,span,div,strong,p',cell).reverse().find(n=>
-   text(n)===title&&!n.closest('button,[role=button],input,form'));
-  if(!label)return false;
-  label.click();
-  return true;
- }
- if(org!==id||tableKind!==mode)return null;
+ if(locating?(!tableKind||tableKind!==kind):(org!==id||tableKind!==mode))return null;
  const rows=new Map();
  let count;
  for(let i=1;i<=150;i++){
@@ -163,7 +168,19 @@ async function workspace(mode,id){
   if(!current||count!==undefined&&count!==current.count)return null;
   count=current.count;
   for(const item of current.items)rows.set(item.id,item);
-  if(rows.size===count)return {rows:[...rows.values()]};
+  if(locating){
+   const matches=table()?.cells.filter(c=>parse(c)===account)||[];
+   if(matches.length>1)return null;
+   if(matches.length===1){
+    const cell=matches[0],title=text(cell).split(/\n|\s*ID\s*[:：]/i)[0].trim();
+    const label=list('a,span,div,strong,p',cell).reverse().find(n=>
+     text(n)===title&&!n.closest('button,[role=button],input,form'));
+    const pos=position(label);
+    if(mode==='enter'){if(!pos)return false;label.click();return true}
+    return pos;
+   }
+  }
+  if(rows.size===count)return locating?null:{rows:[...rows.values()]};
   const next=list('.oc-pagination .ovui-page-turner__item').find(n=>text(n)===String(i+1));
   if(!next)return null;
   next.click();

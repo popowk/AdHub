@@ -5,7 +5,10 @@ const note=(total,days)=>`<div class="note dl-coverage">已关联 ${total.days} 
 const missing=(title,how)=>`<div class="dl-empty"><strong>${title}</strong><div class="note">${how}</div></div>`;
 function settings(view){
   const s=view.delivery.settings;
-  if(!s)return missing('还没有投放设置快照',view.query.platform==='local'?'新版助手后台整理时会读取近期计划的可见设置，也可以在下方补录。':'助手会读取广告项目列表中的可见设置，也可以在下方补录。');
+  if(!s)return missing('还没有投放设置快照','助手会按计划 ID 分批读取历史计划的可见设置，进度见「数据来源」。平台已隐藏的设置可以在下方补录。');
+  const history=view.delivery.previousSettings||[];
+  const fieldList=entry=>Object.entries(entry.fields).map(([key,v])=>'<div><dt>'+e(key)+'</dt><dd>'+e(v)+'</dd></div>').join('');
+  const past=history.map(r=>`<details class="dl-import"><summary>${e(r.at.slice(0,4))}/${dateTime(r.at)} · ${r.source==='runner'?'助手采集':'网页补录'}</summary><div class="dl-settings"><section><dl>${fieldList(r)}</dl></section></div></details>`).join('');
   const fields=new Map(Object.entries(s.fields));
   const groups=[
     ['预算与出价','项目状态','状态','投放状态','预算类型','项目预算','预算','出价','项目出价','竞价策略','出价方式','付费方式','预算与出价','续投'],
@@ -22,7 +25,7 @@ function settings(view){
     }).join('')}</dl></section>`;
   };
   return `<div class="note">${s.source==='runner'?'助手采集':'网页补录'} · 最近保存于 ${e(s.at.slice(0,4))}/${dateTime(s.at)} · 仅代表保存时的可见设置，历史投放可能不同。</div>
-    <div class="dl-settings">${groups.map(section).join('')}${section(['其他设置',...fields.keys()])}</div>`;
+    <div class="dl-settings">${groups.map(section).join('')}${section(['其他设置',...fields.keys()])}</div>${past?'<h3>历史设置快照</h3>'+past:''}`;
 }
 function linked(view){
   const {related,linked}=view.delivery,plan=view.query.level==='plan',label=plan?'视频素材':'广告计划';
