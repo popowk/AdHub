@@ -737,9 +737,13 @@ document.addEventListener('change',ev=>{
   }
   else if(['platform','level','account'].includes(id)){
     if(id==='platform'||id==='level'&&!accounts().some(a=>a.level===value&&a.platform===state.platform&&a.account===state.account))state.account='';
-    const keepDate=state.route==='reports'&&id==='level';
+    // Keep an explicitly chosen historical period while refining the scope.
+    // Switching layers from an automatic date also pins the visible report.
+    const keepDate=state.route==='reports'&&(id==='level'||state.reportDate);
     state.reportDate=keepDate?(analysis?.query?.end||state.reportDate):'';
-    Object.assign(state,{rankSearch:'',rankPage:0,reportWeek:null});
+    const week=keepDate&&state.reportWeek;
+    state.reportWeek=week?{...week,rankPage:0,rankSearch:''}:null;
+    state.rankSearch='';state.rankPage=0;
     state.splitTarget='';state.lifeStage='';
     state[id]=value;
     if(id==='level')resetDates();

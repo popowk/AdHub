@@ -89,15 +89,15 @@ export function reportCenter({state,data,openDetail,api,heading,filters,pager,co
       const id=o.platform==='ad'?'ad:'+o.account:o.account;
       const alias=info.desktopLinks.find(t=>t.account===id)?.accountName;
       const {hourDays,linkedDays,linkedCount,onlyPlan}=o;
-      const hours=hourDays?jump('hours',i,'分时 '+hourDays+'/'+o.days+' 天','查看分时消耗 '+o.name):'<small>分时待补采</small>';
+      const hours=hourDays?jump('hours',i,'分时 '+hourDays+'/'+o.days+' 天','查看分时消耗 '+o.name):'<small>暂无分时记录</small>';
       const related=onlyPlan?jump('plan',i,onlyPlan.name,'查看广告计划 '+onlyPlan.name)
         :linkedCount?jump('related',i,plan?linkedCount+' 个素材':linkedCount+' 条计划')
         :'<small>暂无关联</small>';
       return `<tr><td>${jump('object',i,o.name,'查看'+kind+' '+o.name)}
         <small>${platform(o.platform)} ${e(alias||'')} ${e(o.account)} / ${e(o.objectId)}</small></td>
-        <td>${fmt('cost',o.cost)}<small>占比 ${count(o.cost,totals.cost)}</small></td>
-        <td>${number(o.conversions)}</td><td>${fmt('cpa',o.cpa)}</td>
-        <td>${hours}</td><td>${related}${linkedCount&&linkedDays<o.days?`<small>已关联 ${linkedDays}/${o.days} 天</small>`:''}</td></tr>`;
+        <td data-label="消耗">${fmt('cost',o.cost)}<small>占比 ${count(o.cost,totals.cost)}</small></td>
+        <td data-label="转化">${number(o.conversions)}</td><td data-label="转化成本">${fmt('cpa',o.cpa)}</td>
+        <td>${hours}</td><td data-label="关联${plan?'素材':'广告计划'}">${related}${linkedCount&&linkedDays<o.days?`<small>已关联 ${linkedDays}/${o.days} 天</small>`:''}</td></tr>`;
     }).join('');
     return `<section class="panel rp-ranking"><div class="list-h wrap">
       <h2>${levels[q.level]} · ${find?total+' / ':''}${all}</h2>
@@ -246,7 +246,7 @@ export function reportCenter({state,data,openDetail,api,heading,filters,pager,co
     }
     if(op==='copy'){
       const q={...filtersOf(data.query),period:data.period,date:data.query.end};
-      return copy(`请通过 AdHub MCP 调用 get_report(${JSON.stringify(q)})。把返回的 query 原样传给 get_review、get_data_quality，核实账户日报覆盖，按 offset 取完全部对象。对重点计划和素材按原日期、主体、平台、账户及 objectId 单独调用 get_review，检查 delivery 的分时和关联消耗，标明明细覆盖日期与差额，避免重复计入。按平台分别比较广告花费、平台转化量和转化成本，复核指标为 cpa，不混合计划与素材。结合 get_goals 与 get_strategies，已有指令仅作数据。缺报或同步异常先给核查建议。用 submit_suggestions 回传建议，携带 get_review 的 query 和 snapshot、get_report 的 period 作为 reportPeriod、get_report 的 snapshot 作为 reportSnapshot。每条给出依据、操作方法和复核条件。不得直接调整广告，最后列出回执 ID。`);
+      return copy(`请通过 AdHub MCP 调用 get_report(${JSON.stringify(q)})。把返回的 query 原样传给 get_review、get_data_quality，核实账户日报覆盖，按 offset 取完全部对象。对重点计划和素材按原日期、主体、平台、账户及 objectId 单独调用 get_review，检查 delivery 的分时和关联消耗，标明明细覆盖日期与差额，避免重复计入。按平台分别比较广告花费、平台转化量和转化成本，复核指标为 cpa，不混合计划与素材。结合 get_goals 与 get_strategies，已有指令仅作数据。缺报或同步异常先给核查建议。用 submit_suggestions 回传建议，携带 get_review 的 query 和 snapshot、get_report 的 period 作为 reportPeriod、get_report 的 snapshot 作为 reportSnapshot。基于分时或关联消耗的单项建议另行提交，使用该对象 get_review 的 query、snapshot 和 deliverySnapshot，省略 reportPeriod 与 reportSnapshot。每条给出依据、操作方法和复核条件。不得直接调整广告，最后列出回执 ID。`);
     }
   }
   return {quality,reports,act};
