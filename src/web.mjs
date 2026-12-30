@@ -8,6 +8,7 @@ import { failure, rpc, protocolOf, supported, modern } from './protocol.mjs';
 import { webPassword } from './password.mjs';
 import { createAuth } from './auth.mjs';
 import { automation } from './automation.mjs';
+import {createWebhooks} from './webhooks.mjs';
 
 const localHost=h=>['localhost','127.0.0.1','::1','[::1]'].includes(h);
 export function validateAccess({host,origin},env=process.env){
@@ -26,7 +27,7 @@ export function createWeb(shared,updates){
   let {local,password,token}=validateAccess(shared,env);
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','delivery.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','delivery.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','webhooks.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   // Keep every icon available synchronously, even with no-store responses.
@@ -42,7 +43,7 @@ export function createWeb(shared,updates){
     return 'adhub='+t+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(origin.startsWith('https:')?'; Secure':'');
   }
   const store=openStore(dbPath);
-  let auth,jobs,credentials,checkingPassword=false;
+  let auth,jobs,hooks,credentials,checkingPassword=false;
   function updateStatus(){
     const status=updates.status();
     // Old versions only understand the initial .env password.
@@ -53,6 +54,7 @@ export function createWeb(shared,updates){
   function connect(){
     auth=createAuth(store,{address,states,dbPath});
     jobs=automation(store,auth);
+    hooks=createWebhooks(store.webhooks,{dbPath});
   }
   try{
     credentials=webPassword(store,password,token);
@@ -142,7 +144,7 @@ export function createWeb(shared,updates){
         if(path==='/api/info')return ok({version,today:dayNow(),live:store.catalog('live'),subjects:store.subjects(),
           runtime:{node:process.versions.node,port,local},
           hasPassword:credentials.enabled,remoteMcp:!!token,apiEnabled:{ad:auth.canUse('ad'),local:auth.canUse('local')},
-          desktopLinks:store.desktop.list(),oauth:auth.status(),oceanMcp:auth.source(),updates:updateStatus(),
+          desktopLinks:store.desktop.list(),webhooks:hooks.status(),oauth:auth.status(),oceanMcp:auth.source(),updates:updateStatus(),
           localSetup:local?{node:process.execPath,path:mcpPath,db:env.ADHUB_DB||env.ADHUB_DATA_DIR?dbPath:null}:null});
         if(path==='/api/accounts')return ok(store.accounts.list());
         if(path==='/api/allocation')return ok(store.allocate(q));
@@ -221,7 +223,7 @@ export function createWeb(shared,updates){
           origin=address=site;
           Object.assign(shared,{origin,address,bindOrigin:null});
           local=validateAccess(shared,env).local;
-          jobs.close();connect();jobs.start();
+          jobs.close();hooks.close();connect();jobs.start();hooks.start();
         }
         for(const [k,v] of sessions)if(v<=ts)sessions.delete(k);
         const s=randomBytes(32).toString('hex');
@@ -229,6 +231,11 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',cookie(s,43200));return ok({ok:true});
       }
       if(path==='/api/logout'){sessions.delete(keyOf(req));res.setHeader('Set-Cookie',cookie('',0));return ok({ok:true})}
+      if(path==='/api/webhooks'){
+        check(credentials.enabled&&site&&allowed.includes(site)&&auth.status().secure,'请从已登录的 HTTPS 工作台管理报错通知');
+        const result=await hooks.action(body);
+        return ok({...result,channels:hooks.status()});
+      }
       if(path==='/api/desktop/login-note')return ok(store.desktop.saveLogin(body));
       if(path==='/api/desktop/statistics')return ok(store.desktop.statistics(body));
       if(path==='/api/desktop/link'){
@@ -284,5 +291,6 @@ export function createWeb(shared,updates){
       send(500,{error:'服务暂不可用，请检查数据库或服务配置'});
     }
   }
-  return {version,handle,start(){if(!bindOrigin)jobs.start()},busy:()=>checkingPassword||jobs.busy()||auth.busy(),close(){jobs.close();store.close()}};
+  return {version,handle,start(){if(!bindOrigin){jobs.start();if(credentials.enabled&&auth.status().secure)hooks.start()}},
+    busy:()=>checkingPassword||jobs.busy()||auth.busy()||hooks.busy(),close(){hooks.close();jobs.close();store.close()}};
 }

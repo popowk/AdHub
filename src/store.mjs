@@ -3,6 +3,7 @@ import { creativeReviewService } from './creative-review.mjs';
 import { cpaService } from './cpa.mjs';
 import { salesReview } from './sales.mjs';
 import { desktopStore } from './desktop.mjs';
+import {webhookStore} from './webhook-store.mjs';
 import { dailyImportStore } from './daily-import.mjs';
 import { comparisonStatus,pendingIdeas } from './overview.mjs';
 import { evidenceService } from './evidence.mjs';
@@ -352,7 +353,7 @@ export function openStore(filename=defaultDB) {
     catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
-    desktop,delivery,detailSync,scoped,subjects,
+    desktop,delivery,detailSync,scoped,subjects,webhooks:webhookStore(db),
     readWebPassword:()=>db.prepare("SELECT v FROM meta WHERE k='web-password'").get()?.v,
     replaceWebPassword:(expected,value)=>{
       if(expected===undefined)return db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES('web-password',?)").run(value).changes===1;

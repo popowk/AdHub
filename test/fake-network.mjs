@@ -4,6 +4,10 @@ const github=fixture();
 let failFirstHourlyPage=true;
 globalThis.fetch=async(url,options)=>{
   const u=new URL(url);
+  if(u.href==='https://open.feishu.cn/open-apis/bot/v2/hook/browser-test-only'){
+    const body=JSON.parse(options.body);
+    return Response.json({code:body.sign&&body.content?.text.includes('测试')&&options.redirect==='error'?0:1234});
+  }
   if(u.href==='https://open.oceanengine.com/fixture/mcp'){
     const {id,method}=JSON.parse(options.body);
     if(options.headers.authorization!=='Bearer private-upstream')return new Response(null,{status:403});

@@ -752,3 +752,11 @@ dialog.delivery-drawer{width:min(755px,100vw)}
 .dl-panel [data-dl-error]{color:var(--warn)}
 .dl-panel [data-dl-error]:empty{display:none}
 @media(max-width:540px){.dl-chart button:nth-child(even) small{display:none}.dl-settings dl{grid-template-columns:1fr}.dl-link{max-width:155px}.dl-panel .seg button{padding-inline:6px}}
+
+.hook-panel,.hook-form .between{gap:10px}
+.hook-panel .note,.hook-form section .note{margin-top:5px}
+.hook-panel>div,.hook-form>*,.hook-form select,.hook-form input{min-width:0;max-width:100%}
+.hook-form .link{white-space:normal}
+.hook-form .tools{gap:14px}
+.hook-form .setting-line.stack{gap:10px}
+.hook-form label.flex{font-size:13px;color:var(--label)}
