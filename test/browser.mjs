@@ -293,6 +293,9 @@ try{
   await checkStudio({page,origin,tool,click,byAction,heading,width});
   await checkAllocation({page,click,byAction,heading,width});
   await checkPlanning({page,tool,click,byAction,heading,width});
+  const links=new DatabaseSync(join(dir,'test.sqlite'));
+  links.exec("INSERT INTO plan_media SELECT platform,account,'10'||substr(objectId,3,1),day,objectId,cents,impressions,clicks,conversions,'runner' FROM facts WHERE level='material' AND objectId GLOB '80[0-5][01]'");
+  links.close();
   await checkReports({page,click,byAction,heading,width,tool});
   await checkAnalysis({page,click,byAction,heading,width,tool});
   await click('.side a[href="#home"]');await heading('投放总览');
@@ -304,9 +307,6 @@ try{
   await byAction('menu').click();await click('.side a[href="#material"]');
   await heading('素材复盘');await width();
   await click('[data-act=columns][data-value=diagnosis]');await width();
-  const links=new DatabaseSync(join(dir,'test.sqlite'));
-  links.exec("INSERT INTO plan_media SELECT platform,account,'10'||substr(objectId,3,1),day,objectId,cents,impressions,clicks,conversions,'runner' FROM facts WHERE level='material' AND objectId GLOB '80[0-5][01]'");
-  links.close();
   await click('[data-act=detail]');await page.waitForSelector('dialog #detail-plot svg');
   const originalTitle=await page.locator('#dialog-title').textContent();
   await click('dialog [data-related]');
