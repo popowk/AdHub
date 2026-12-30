@@ -65,17 +65,17 @@ async function deliver(connection,text,now,request){
 function changes(snapshot,row,now){
   const {open,tracked}=incidents(snapshot,row,now);
   const before=row.delivery.sent||{},sent={},warnings=[],resolved=[];
-  for(const [key,{title,problem,advice,ready}] of open){
+  for(const [key,{source,title,problem,advice,ready}] of open){
     const prior=before[key];
     if(!ready){if(prior)sent[key]=prior;continue}
-    sent[key]={title,problem};
+    sent[key]={source,title,problem};
     if(prior?.problem!==problem)warnings.push(title+' · '+problem+(advice?'（'+advice+'）':''));
   }
   for(const [key,old] of Object.entries(before)){
     if(open.has(key))continue;
     // Exclude removed pairings and disabled tasks. An official report
     // recovers when all of its open issues have been reconciled.
-    if(row.recovery&&(tracked.has(key)||old.title.endsWith(' · 平台接口')))resolved.push(old.title+' · 已恢复');
+    if(row.recovery&&(tracked.has(key)||old.source==='api'))resolved.push(old.title+' · 已恢复');
   }
   const total=warnings.length+resolved.length;
   if(!total)return {sent};
@@ -130,6 +130,7 @@ export function createWebhooks(store,{dbPath=':memory:',clock=Date.now,request=f
         delete delivery.next;delete delivery.tries;
       }
       if(!enabled||!row?.enabled)delete delivery.sent;
+      if(!idle&&delivery.sent)for(const [key,state] of Object.entries(delivery.sent))if(state.source==='idle')delete delivery.sent[key];
       store.save(kind,randomUUID(),{encrypted,signed:!!conn.secret,enabled,recovery,idle,
         since:enabled&&row?.enabled&&!fresh?row.since:now},delivery);
       return {ok:true};

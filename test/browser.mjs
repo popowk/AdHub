@@ -40,6 +40,7 @@ async function tool(name,args){
 try{
   await Promise.race([once(srv.stdout,'data'),once(srv,'exit').then(()=>{throw Error('server exited')})]);
   assert.equal((await fetch(origin+'/api/info')).status,401);
+  assert.equal((await fetch(origin+'/api/webhooks',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:'{}'})).status,401);
   assert.equal((await fetch(origin+'/mcp')).status,401);
   assert.equal((await fetch(origin+'/api/info',{headers:{Origin:'http://other.invalid'}})).status,403);
   browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome'});

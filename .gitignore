@@ -2,6 +2,8 @@ data/
 node_modules/
 *.sqlite*
 *.db*
+*.webhook-key
+*.ocean-key
 .env
 .env.*
 !.env.example

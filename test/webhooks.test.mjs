@@ -165,3 +165,28 @@ test('a missing local key or revoked endpoint never falls back to an unconfigure
   await hooks.action({kind:'wecom',op:'remove',rev:last.rev});
   await hooks.tick();assert.equal(calls.length,0);
 });
+
+test('an existing error cannot conceal a later silent runner or trigger a false report recovery',async t=>{
+  const {hooks,desktop,calls,advance}=setup(t);
+  await hooks.action(config('wecom',{idle:2}));
+  desktop('同步失败 · 请重新登录本地推');
+  await hooks.tick();assert.equal(calls.length,1);
+  advance(7200001);await hooks.tick();await hooks.tick();
+  assert.equal(calls.length,2);assert.match(calls[1].text,/超过 2 小时未上报/);
+  desktop('同步失败 · 请重新登录本地推');
+  await hooks.tick();assert.equal(calls.length,3);
+  assert.match(calls[2].text,/助手上报 · 已恢复/);
+  assert.doesNotMatch(calls[2].text,/助手 · 已恢复/);
+  desktop('日报已核对');await hooks.tick();
+  assert.match(calls[3].text,/助手 · 已恢复/);
+});
+
+test('a recovered undelivered failure is dropped before retry and is not reported as a recovery',async t=>{
+  const {hooks,desktop,calls,api,advance}=setup(t);
+  await hooks.action(config('feishu'));
+  desktop('同步失败');
+  api.response=()=>new Response(null,{status:429});
+  await hooks.tick();assert.match(hooks.status()[0].last.problem,/HTTP 429/);
+  desktop('已核对');advance(61000);await hooks.tick();
+  assert.equal(calls.length,1);assert.equal(hooks.status()[0].next,null);
+});

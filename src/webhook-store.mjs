@@ -66,16 +66,19 @@ export function incidents({accounts,details,issues,jobs},config,now){
   function add(source,scope,title,problem,advice='',ready=true){
     const key=digest([source,scope]);
     tracked.add(key);
-    if(problem)open.set(key,{title,problem,advice,ready});
+    if(problem)open.set(key,{source,title,problem,advice,ready});
   }
   for(const l of accounts){
     const id=l.account,title=desktopLabel(id),expired=l.expires<=now;
     if(!expired)enabled.add(id);
     const recent=Date.parse(l.last)||Math.max(config.since,l.expires-90*86400000);
-    const late=config.idle&&now-recent>=config.idle*3600000;
     const reason=expired?'助手配对已过期，请重新配对':
-      l.status?.startsWith('同步失败')?description(l.status):late?'超过 '+config.idle+' 小时未收到日报，请检查助手和定时任务':'';
+      l.status?.startsWith('同步失败')?description(l.status):'';
     add('daily',id,title+' · 助手',reason);
+    // A failed receipt is still a heartbeat. If the computer subsequently
+    // stops reporting, flag that separately from the unresolved report.
+    if(!expired&&config.idle)add('idle',id,title+' · 助手上报',
+      now-recent>=config.idle*3600000?'超过 '+config.idle+' 小时未上报，请检查助手和定时任务':'');
     if(!expired)add('detail',id,title+' · 明细','');
   }
   for(const d of details)if(enabled.has(d.owner)){
