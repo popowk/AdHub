@@ -227,4 +227,5 @@ test('ad-only reviews and exports stay free of unrelated follow-up gaps, even in
   assert.equal(read(db,'get_data_quality',{...q,level:'plan'}).summary.counts.feedback,1);
   const mixed=read(db,'get_data_quality',{...q,account:undefined,kind:'feedback'});
   assert.deepEqual(mixed.items.map(r=>r.account),['456']);
+  assert.deepEqual(db.quality.exportRows({...q,account:undefined,mode:'feedback'}).map(r=>r.account),['456']);
 });

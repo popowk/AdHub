@@ -429,7 +429,23 @@ try{
   await page.goto(origin+'/#library');await heading('素材复盘');
   assert.equal(new URL(page.url()).hash,'#material');
   assert.equal(await page.locator('[data-act=columns][data-value=crm]').count(),0);
-  console.log('Passed: lean navigation, secondary routes, ad-only data quality and saved links');
+  await click('[data-act=import]');
+  await page.setInputFiles('#file',{name:'ads-only.csv',mimeType:'text/csv',buffer:Buffer.from(
+    '日期,账户ID,素材ID,名称,消耗(元),展示,点击,转化数\n2026-10-02,123,9007199254740993,纯投放素材,200,1100,58,3\n')});
+  await page.click('#commit');
+  await page.getByText('纯投放素材',{exact:true}).first().waitFor();
+  assert.doesNotMatch(await page.locator('.content').innerText(),/回访|成交|标签对比/);
+  await byAction('detail').click();await page.waitForSelector('dialog .dl-panel');
+  assert.doesNotMatch(await page.locator('dialog').innerText(),/销售回访|创建投放目标|建档/);
+  await byAction('close').click();
+  await click('.side a[href="#reports"]');await heading('日报与周报');
+  await page.waitForSelector('.rp-kpis');
+  assert.doesNotMatch(await page.locator('.content').innerText(),/回访|有效项目|成交/);
+  await click('.subnav a[href="#quality"]');await heading('数据质量');
+  assert.match(await page.locator('.content').innerText(),/流量异常/);
+  assert.doesNotMatch(await page.locator('.content').innerText(),/回访|线索|未回填/);
+  await click('.side a[href="#material"]');await heading('素材复盘');
+  console.log('Passed: lean navigation, secondary routes, ad-only reviews and saved links');
   await click('[data-act=import]');
   await page.setInputFiles('#file',{name:'plan.csv',mimeType:'text/csv',buffer:Buffer.from(
     '日期,账户ID,素材ID,名称,消耗(元),展示,点击,转化数,去重留资,有效项目,待核实,已报价,已成交\n2026-10-02,123,9007199254740993,回传测试素材,200,1100,58,3,3,2,1,1,0\n')});

@@ -24,6 +24,10 @@ export async function reportRequest(state,api){
   if(state.route==='quality'){
     const q={...base,start:state.start,end:state.end,limit,offset:state.page*limit,kind:state.qualityKind};
     const data=await api('quality?'+args(q));
+    if(['feedback','pending'].includes(q.kind)&&!data.summary.crmRows&&!data.summary.counts.feedback&&!data.summary.counts.pending&&
+        state.route==='quality'&&state.qualityKind===q.kind){
+      state.qualityKind='all';state.page=0;return reportRequest(state,api);
+    }
     if(q.offset&&q.offset>=data.total&&state.route==='quality'&&q.offset===state.page*limit&&state.space===q.space){
       state.page=0;return reportRequest(state,api);
     }
@@ -55,7 +59,7 @@ export function reportText(r){
   return lines.join('\n')+'\n';
 }
 
-export function reportCenter({state,data,openDetail,api,heading,filters,pager,copy,refresh,toast,info,field,modal,dialog}){
+export function reportCenter({state,feedbackTools,data,openDetail,api,heading,filters,pager,copy,refresh,toast,info,field,modal,dialog}){
   const action=(k,name,symbol,css='btn',more='')=>btn('rp-'+k,name,symbol,css,more);
   const jump=(op,i,title,label=title)=>action(op,e(title)+icon('ChevronRight'),null,'rp-name',
     `data-value="${i}" title="${e(label)}" aria-label="${e(label)}"`);
@@ -199,7 +203,7 @@ export function reportCenter({state,data,openDetail,api,heading,filters,pager,co
       Object.assign(state,state.reportWeek,{reportWeek:null});
       return refresh();
     }
-    if(op==='fill'&&state.space==='live')return (await import('./feedback.js')).quickFeedback(data.items[Number(v)],{api,dialog,modal,field,refresh,toast});
+    if(op==='fill'&&state.space==='live')return feedbackTools.quickFeedback(data.items[Number(v)],{api,dialog,modal,field,refresh,toast});
     if(op==='excel'){
       const res=await fetch('/api/quality/followup.xlsx?'+args(data.query));
       if(!res.ok)throw Error((await res.json()).error||'下载失败，请重新登录后再试');

@@ -86,7 +86,7 @@ export function exploration(ctx){
       ${data.issueCount?`<details class="an-problems"><summary>核对 ${data.issueCount} 项明细（最多列出 10 项）</summary>${data.issues.map(r=>
         `<p>${r.day} · ${e(r.name)} · ${e(r.key)} · ${r.status==='missing'?'缺明细':r.status==='crm'?'回访未对齐':'消耗、展示、点击或转化存在差额'} · 日报 ${fmt('cost',r.baseCost)} / 拆分 ${fmt('cost',r.cost)}</p>`).join('')}</details>`:''}</div>
       ${chart(items,axis)}
-      <section class="panel"><div class="list-h"><h2>${tabs[axis]}明细</h2><small>每项至少 ${data.policy.minSpend} 元、${data.policy.minConversions} 次转化或 ${data.policy.minProjects} 个项目</small></div>
+      <section class="panel"><div class="list-h"><h2>${tabs[axis]}明细</h2><small>每项至少 ${data.policy.minSpend} 元、${data.policy.minConversions} 次转化${crm?'或 '+data.policy.minProjects+' 个项目':''}</small></div>
       <div class="scroll"><table><thead><tr><th>${tabs[axis]}</th><th>天数</th><th>消耗占比</th>${cols}<th>可比较指标</th></tr></thead>
       <tbody>${list.map(r=>`<tr><td>${e(label(axis,r.bucket))}</td><td>${r.days||'—'}</td><td>${r.share==null?'—':r.share+'%'}</td>
         ${keys.map(k=>`<td>${fmt(k,r[k])}${k==='qualified'&&r[k]!=null&&r.provisional?' *':''}</td>`).join('')}

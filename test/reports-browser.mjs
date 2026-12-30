@@ -181,7 +181,7 @@ export async function checkFeedback({page,click,byAction,heading,tool}){
   assert.equal(sheet.getCell('G2').dataValidation.type,'whole');
   const upload=async buffer=>{
     await byAction('crm').click();
-    await page.setInputFiles('#file',{name:'followup.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer});
+    await page.setInputFiles('dialog[open] #file',{name:'followup.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer});
   };
   await upload(bytes);
   await page.locator('#preview .chip').filter({hasText:'无变化 1'}).waitFor();

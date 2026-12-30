@@ -86,8 +86,9 @@ export function qualityStore(db,{catalog,records,journal}){
     const kind=pick(q.kind??'all',['all','sync',...kinds],'检查项');
     const mode=pick(q.mode,['feedback','issues'],'导出内容');
     if(mode==='issues')return result.items.filter(r=>kind==='all'||kind===r.kind);
-    const today=dayNow();
-    return rows.filter(r=>r.day<=today&&(r.leads==null||r.pending)).map(r=>{
+    // Export only the rows actually flagged by this quality check.
+    const pending=new Set(result.items.filter(r=>r.kind==='feedback'||r.kind==='pending').map(r=>r.day+'/'+r.key));
+    return rows.filter(r=>pending.has(r.day+'/'+targetKey(r))).map(r=>{
       const {day,platform,account,level,objectId,name,leads,qualified,pending,quoted,won}=r;
       return {day,platform,account,level,objectId,name,leads,qualified,pending,quoted,won};
     });

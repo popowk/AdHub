@@ -48,7 +48,7 @@ export function insights({v,state,api,heading,filters,field,dialog,modal,render,
     const first=alerts.find(a=>!a.resolvedAt);
     return `<div class="ix-brief between wrap"><a href="#alerts" class="flex">${icon('Bell')}${badge(first?.priority||'good',open+' 条待处理预警')}
       ${coverage?badge('medium','日报同步缺口'):''}${first?`<span>${e(first.name)} · ${e(first.title)}</span>`:''}${icon('ChevronRight')}</a>
-      <div class="tools">${btn('cpa','成本拆解','ChartColumnBig','link')}<a class="link" href="#compare">平台对比 ${icon('ArrowRight')}</a></div></div>`;
+      <div class="tools">${btn('cpa','成本拆解','ChartColumnBig','link')}${btn('ask','复制分析指令','Sparkles','link')}</div></div>`;
   }
   const driverMap=new Map(v.insights.drivers.map(d=>[d.alertId,d]));
   function contributions(r,expand=false){

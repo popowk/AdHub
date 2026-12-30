@@ -1,14 +1,12 @@
 import {cpaDialog,costInstruction} from './cpa.js';
 import {bindDelivery} from './delivery.js';
 import {creativeInstruction} from './creative-review.js';
-
 import { accountCenter,filterAccounts } from './accounts.js';
 import { budgetDialog } from './allocation.js';
 import { analysisReset,analysisRequest,exploration,dimensions } from './analysis.js';
 import { adjustmentReset,adjustmentRequest,adjustmentCenter,executionFields,executionChange,executed } from './adjustments.js';
-
 import { reviewReset,reportRequest,reportCenter } from './reports.js';
-let planTools,studioTools,savedPages=new Set();
+let planTools,studioTools,feedbackTools,savedPages=new Set();
 const planReset={},studioReset={};
 const retired={goals:'plan',strategies:'ideas',library:'material',experiments:'material'};
 function currentPage(){
@@ -155,7 +153,7 @@ async function start(){
 const ac=()=>accountCenter({data:customers,info,state,api,dialog,modal,heading,field,selectField,dateFields,selectedDates,refresh,toast});
 const an=()=>exploration({state,v,info,data:insightData,api,heading,filters,field,selectField,pager,pageSize,sorted,dialog,modal,toast,refresh,copy,render,switchSubject});
 const adj=()=>adjustmentCenter({state,data:ledger,info,api,dialog,modal,field,selectField,heading,toast,refresh,pager,copy,dateFields,selectedDates});
-const rp=()=>reportCenter({state,data:analysis,openDetail,api,heading,filters,pager,copy,refresh,toast,info,field,modal,dialog});
+const rp=()=>reportCenter({state,feedbackTools,data:analysis,openDetail,api,heading,filters,pager,copy,refresh,toast,info,field,modal,dialog});
 const ix=()=>insights({v,state,api,heading,filters,field,dialog,modal,render,refresh,toast,pager,pageSize,sorted,showObject});
 const pl=()=>planTools.planning({state,book,info,api,heading,field,selectField,dateFields,selectedDates,copy,toast,refresh,pager,dialog,modal});
 const st=()=>studioTools.studio({info,state,work,v,api,heading,dialog,modal,field,selectField,dateFields,selectedDates,copy,toast,refresh,pager,error});
@@ -180,10 +178,11 @@ async function refresh(loadInfo=false) {
     route==='jobs'?api('jobs'):null,
     studioTools?.studioRequest(state,api),planTools?.planRequest(state,api),reportRequest(state,api),
     analysisRequest(state,api,activeQuery()),adjustmentRequest(state,api),
-    route==='accounts'?api('accounts'):null
+    route==='accounts'?api('accounts'):null,
+    info.hasCRM&&['data','quality','material','plan'].includes(route)?import('./feedback.js'):null
   ]);
   if(seq!==generation)return;
-  [v,ideas,batches,jobs,work,book,analysis,insightData,ledger,customers]=results;
+  [v,ideas,batches,jobs,work,book,analysis,insightData,ledger,customers,feedbackTools]=results;
   render();
 }
 const mainNav=[['home','LayoutGrid'],['plan','ChartNoAxesColumn'],['material','Clapperboard'],['reports','FileText'],['audience','ChartColumnBig'],['compare','ChartPie'],['alerts','Bell'],['ideas','Sparkles']];
@@ -262,11 +261,10 @@ function heading(sub,tools=''){
   return `<div class="heading"><div><h1>${names[state.route]}</h1>${sub?`<p>${sub}</p>`:''}</div>${tools}</div>`;
 }
 function smallIdeas(){
-  const items=v.pendingIdeas||[];
+  const items=v.pendingIdeas;
   return `<section class="panel advice"><div class="between"><h2 class="flex">${icon('Sparkles')}AI 建议</h2>
     <a href="#ideas" class="link">全部建议 ${icon('ChevronRight')}</a></div>
-    ${items.map(it=>`<button class="ideaRow" data-act="idea" data-id="${it.id}"><span class="flex">${badge(it.priority,tags[it.priority])}${it.stale?badge('medium','依据已变化'):''}${e(it.targetName||channels[it.query.platform])}</span><h3>${e(it.title)}</h3><small>${e([channels[it.target?.split('/')[0]||it.query.platform],it.target?.split('/')[1]||it.query.account,short(it.query.start)+' – '+short(it.query.end)].filter(Boolean).join(' · '))}</small></button>`).join('')||
-      empty('Bot','当前范围暂无待处理建议','连接外部 AI，读取当前复盘后回传分析。',btn('ask','复制分析指令','Copy'))}</section>`;
+    ${items.map(it=>`<button class="ideaRow" data-act="idea" data-id="${it.id}"><span class="flex">${badge(it.priority,tags[it.priority])}${it.stale?badge('medium','依据已变化'):''}${e(it.targetName||channels[it.query.platform])}</span><h3>${e(it.title)}</h3><small>${e([channels[it.target?.split('/')[0]||it.query.platform],it.target?.split('/')[1]||it.query.account,short(it.query.start)+' – '+short(it.query.end)].filter(Boolean).join(' · '))}</small></button>`).join('')}</section>`;
 }
 const adColumns=['cost','impressions','clicks','ctr','cpc','cpm','conversions','cvr','cpa'];
 const adMetrics=Object.fromEntries(adColumns.map(k=>[k,metrics[k]]));
@@ -459,7 +457,7 @@ async function afterImport(s,result,feedback=false){
   toast(feedback?'已回填 '+result.records+' 行，跳过 '+(result.counts.blocked+result.counts.unchanged)+' 行':'已新增 '+result.created+' 行，更新 '+result.updated+' 行'+(result.preservedCRM?'，保留 '+result.preservedCRM+' 行原回访':''));
 }
 function openSource(mode,initial,initialFile){
-  if(mode==='crm')return import('./feedback.js').then(({openFeedback})=>openFeedback({state,dialog,modal,field,selectField,api,afterImport})).catch(error);
+  if(mode==='crm')return feedbackTools?.openFeedback({state,dialog,modal,field,selectField,api,afterImport});
   const sync=mode==='sync';
   const pl=initial|| (state.platform==='all'?'local':state.platform);
   const account=!initialFile?state.account:'';

@@ -102,7 +102,7 @@ export function management({info,state,jobs,api,heading,field,selectField,dialog
           ${j.lastAt?'上次运行 '+dateTime(j.lastAt)+' · '+e(j.message):'尚未运行'}${j.enabled&&j.status==='error'&&j.attempts<3?' · 15 分钟后重试':''}</div></div>`;
       }).join('')||empty('CalendarDays','还没有每日任务','可先用已导入的报表试运行，或授权后自动同步。')}
       </section>
-      <section class="panel pad stack"><div class="between wrap"><h2>待 AI 复盘 · ${pending.total}</h2><a class="link" href="#mcp">MCP 连接 ${icon('ChevronRight')}</a></div>
+      <section class="panel pad stack"><div class="between wrap"><h2>待 AI 复盘 · ${pending.total}</h2></div>
       <p class="note">任务就绪后，由已连接的外部 AI 调用 list_review_tasks 获取任务。要自动分析，请在外部客户端设置轮询。AdHub 不会自行启动模型。未完成同步的任务会暂时隐藏，可在<a class="link" href="#accounts">账户管理</a>核对补跑。</p>
       ${pending.items.map(j=>item(j)).join('')||'<p class="note">暂无待处理任务</p>'}
       ${pending.total>pending.items.length?'<p class="note">仅展示最近 100 条，MCP 可翻页获取全部任务。</p>':''}
