@@ -65,8 +65,8 @@ test('seeded rows join only after exact match, preserve missing items and limit 
   assert.match(first.details[0],/其他来源.*消耗/);
   assert.equal(send(data).skipped,2);
   assert.equal(send(revised).updated,1);
-  for(let i=0;i<13;i++)send(revised);
-  assert.equal(store.desktop.list()[0].logs.length,12);
+  for(let i=0;i<26;i++)send(revised);
+  assert.equal(store.desktop.list()[0].logs.length,24);
   assert.equal(store.batches('live').length,3);
 });
 test('merchant grouping uses verified string IDs and separates account credentials',t=>{

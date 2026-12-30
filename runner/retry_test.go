@@ -4,6 +4,8 @@ import (
     "context"
     "encoding/json"
     "errors"
+    "io"
+    "net/http"
     "strings"
     "testing"
 )
@@ -50,5 +52,28 @@ func TestRecheckTaskAndAlternateAdDaily(t *testing.T) {
     if e!=nil||strings.Contains(string(got),"preview")||!strings.Contains(string(got),`"objectId":"900000001"`){t.Fatal(string(got),e)}
     for _,pair:=range [][2]string{{"123456","123457"},{"true","false"},{"转化数","点击数"},{"10-08","10-07"},{`"conversions":0`,`"conversions":null`}}{
         if _,e:=alternateDaily([]byte(strings.ReplaceAll(data,pair[0],pair[1])),a,today,day);e==nil{t.Fatal(pair)}
+    }
+}
+
+type receiptTransport func(*http.Request)(*http.Response,error)
+func (f receiptTransport) RoundTrip(r *http.Request)(*http.Response,error){return f(r)}
+
+func TestBusyReceiptRetriesOnlyBeforeWrites(t *testing.T){
+    old:=client
+    defer func(){client=old}()
+    for _,mode:=range []string{"busy","lost","bad"}{
+        calls:=0
+        client=&http.Client{Transport:receiptTransport(func(req *http.Request)(*http.Response,error){
+            calls++
+            if mode=="lost"{return nil,errors.New("offline")}
+            status,body:=400,`{"error":"工作台正在同步，请稍后重试"}`
+            if mode=="bad"{body=`{"error":"请核对账户"}`}
+            if calls>1{status,body=200,`{"ok":true,"status":"已同步"}`}
+            return &http.Response{StatusCode:status,Body:io.NopCloser(strings.NewReader(body))},nil
+        })}
+        _,err:=post("test",[]byte("{}"))
+        if mode=="busy"{
+            if err!=nil||calls!=2{t.Fatal(mode,calls,err)}
+        }else if err==nil||calls!=1{t.Fatal(mode,calls,err)}
     }
 }

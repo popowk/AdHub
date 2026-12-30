@@ -189,7 +189,7 @@ export function createWeb(shared,updates){
           check(!jobs.busy(),'工作台正在同步，请稍后重试');
           return ok(store.desktop.receive(req.headers.authorization,body));
         }catch(err){
-          if(err instanceof BadInput)store.desktop.failure(req.headers.authorization,err.message);
+          if(err instanceof BadInput&&body.recheck===undefined)store.desktop.failure(req.headers.authorization,err.message);
           throw err;
         }
       }

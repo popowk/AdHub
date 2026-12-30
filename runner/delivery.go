@@ -97,10 +97,13 @@ type detailTask struct {
 }
 
 func (t detailTask) validFor(ad bool,today string) bool {
+    return t.Token!="" && t.validRange(ad,today)
+}
+func (t detailTask) validRange(ad bool,today string) bool {
 	start,e1:=time.Parse(time.DateOnly,t.Start)
 	end,e2:=time.Parse(time.DateOnly,t.End)
 	when,e3:=time.Parse(time.DateOnly,today)
-	if e1!=nil || e2!=nil || e3!=nil || end.Before(start) || !end.Before(when) || t.Token=="" {return false}
+	if e1!=nil || e2!=nil || e3!=nil || end.Before(start) || !end.Before(when) {return false}
 	if t.Kind=="days"{return ad && t.PlanID=="" && end.Sub(start)<=29*24*time.Hour}
 	if !ad && start.Before(when.AddDate(0,0,-749)) || end.Sub(start)>6*24*time.Hour{return false}
 	if t.Kind=="recheck"{return !ad && t.PlanID=="" && t.Start==t.End}
@@ -122,8 +125,12 @@ func detailProblem(msg string) string {
 // Always start a fresh read-only document. A plan filter, dimension or page
 // left over from another report must never determine the next report.
 func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
-	id:=strings.TrimPrefix(a.ID,"ad:")
-	if !t.validFor(a.isAd(),today)||!valid.MatchString(id){return nil,"calendar"}
+    if !t.validFor(a.isAd(),today){return nil,"calendar"}
+    return readRange(ctx,a,today,t)
+}
+func readRange(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
+    id:=strings.TrimPrefix(a.ID,"ad:")
+    if !t.validRange(a.isAd(),today)||!valid.MatchString(id){return nil,"calendar"}
     if t.Kind=="recheck"{
         data,e:=collectLocal(context.WithValue(ctx,freshHistory{},true),a,today,false,&reportRange{Start:t.Start,End:t.End})
         if e!=nil{return nil,detailProblem(e.Error())}

@@ -60,7 +60,10 @@ export function desktopStore(db,{write,ingest,detailSync}){
     return r?{at:r.at,...JSON.parse(r.data)}:null;
   }
   const recent=db.prepare('SELECT at,status,details FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 24');
-  const good=db.prepare("SELECT at FROM desktop_logs WHERE account=? AND status GLOB '20??-??-?? 至 *' ORDER BY id DESC LIMIT 1");
+  // Long backfills can rotate out all 24 receipts in a single run.
+  db.exec("CREATE TABLE IF NOT EXISTS desktop_success(account TEXT PRIMARY KEY,at TEXT NOT NULL) STRICT");
+  db.exec("INSERT OR IGNORE INTO desktop_success SELECT account,max(at) FROM desktop_logs WHERE status GLOB '20??-??-?? 至 *' GROUP BY account");
+  const good=db.prepare('SELECT at FROM desktop_success WHERE account=?');
   const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName,loginId,loginRemark FROM desktop_links LEFT JOIN desktop_merchants USING(account) LEFT JOIN desktop_logins USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,lastDaily:good.get(t.account)?.at,history:history(t.account),detailProgress:detailSync.status(t.account),preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
   // Login notes belong to an explicitly selected set of paired advertisers.
   // Never infer login membership from a merchant name or a numeric ID alone.
@@ -102,8 +105,9 @@ export function desktopStore(db,{write,ingest,detailSync}){
     }
     return {ok:true,status:'已同步登录账号备注'};
   }
-  function log(account,status,details=[]){
+  function log(account,status,details=[],daily=false){
     const at=new Date().toISOString();
+    if(daily)db.prepare('INSERT OR REPLACE INTO desktop_success VALUES(?,?)').run(account,at);
     db.prepare('INSERT INTO desktop_logs(account,at,status,details) VALUES(?,?,?,?)').run(account,at,status,JSON.stringify(details));
     db.prepare('DELETE FROM desktop_logs WHERE account=? AND id NOT IN (SELECT id FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 24)').run(account,account);
     db.prepare('UPDATE desktop_links SET last=?,status=? WHERE account=?').run(at,status,account);
@@ -135,6 +139,7 @@ export function desktopStore(db,{write,ingest,detailSync}){
       detailSync.reset(account,true);
       db.prepare('DELETE FROM desktop_coverage WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_logs WHERE account=?').run(account);
+      db.prepare('DELETE FROM desktop_success WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_preview WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_merchants WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_logins WHERE account=?').run(account);
@@ -178,7 +183,7 @@ export function desktopStore(db,{write,ingest,detailSync}){
     const recheck=data.recheck!==undefined;
     if(recheck){
       check(tracked&&backfill&&start===end&&data.preview===undefined&&data.empty===false&&Array.isArray(data.project)&&data.project.length>0,'复核只接受已核对的单日项目报表');
-      detailSync.checkRecheck(account,data.recheck,start);
+      check(data.project.length<=30000,'复核项目过多');
     }else if(backfill){
       const next=history(account,today).next;
       check(next&&start===next.start&&end===next.end&&data.preview===undefined,'历史进度已变化，请重新整理');
@@ -231,10 +236,11 @@ export function desktopStore(db,{write,ingest,detailSync}){
       }
     }
     return write(()=>{
+      if(recheck)detailSync.checkRecheck(account,data.recheck,start,project);
       // Pairings created by pre-0.6.3 workbenches lack merchant labels.
       if(tracked&&data.merchant!==undefined)db.prepare('INSERT OR IGNORE INTO desktop_merchants VALUES(?,?,?,?)').run(account,data.merchant,data.merchantName,data.accountName);
       let skipped=0,conflicts=0;
-      const details=diagnostic(data.diagnostic);
+      const details=diagnostic(data.diagnostic),changes=[];
       const diagnostics=details.length;
       function preserve(old,why){
         conflicts++;
@@ -254,6 +260,8 @@ export function desktopStore(db,{write,ingest,detailSync}){
             const diff=Object.entries({name:'名称',cents:'消耗',impressions:'展示',clicks:'点击',conversions:'转化'}).filter(([key])=>old[key]!==n[key]).map(([,label])=>label);
             preserve(old,(old.stamp?'人工更正':'其他来源')+'，保留原'+diff.join('、'));
             block.delete(key);
+          }else if(recheck&&level==='plan'&&changes.length<2&&old.conversions!==entry.row.conversions){
+            changes.push('计划 '+old.objectId+' 转化 '+old.conversions+' → '+entry.row.conversions);
           }
         }
         for(const {row,stamp} of block.values()){
@@ -276,10 +284,10 @@ export function desktopStore(db,{write,ingest,detailSync}){
         '新增 '+created+'，更新 '+updated+'，相同 '+skipped+'，保留 '+conflicts+' · '+data.metric+live;
       // A repair has its own receipt. Keep the most recent scheduled daily
       // result (including a failure) visible until a new recent run succeeds.
-      if(recheck)return {...detailSync.finishRecheck(account,data.recheck,start,result),written:rows.length,created,updated,skipped,conflicts,details};
+      if(recheck)return {...detailSync.finishRecheck(account,data.recheck,start,[result,...changes].join(' · ')),written:rows.length,created,updated,skipped,conflicts,details};
       const status=(backfill?'历史补采 · ':'')+start+' 至 '+end+' · '+result;
       if(conflicts>details.length-diagnostics)details.push('另有 '+(conflicts-details.length+diagnostics)+' 条保留记录');
-      return {ok:true,...(tracked?{history:history(account,today)}:{}),written:rows.length,created,updated,skipped,conflicts,...log(account,status,details)};
+      return {ok:true,...(tracked?{history:history(account,today)}:{}),written:rows.length,created,updated,skipped,conflicts,...log(account,status,details,!backfill)};
     });
   }
   function statistics({accounts,level,days}){

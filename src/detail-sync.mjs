@@ -75,10 +75,13 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         else status.ready++;
         if(!ad&&needsReview(prev.reason)){
           const prior=map.get('recheck/'+r.day+'/');
-          if(!prior||prior.due<=now)reviews.set(r.day,{day:r.day,plan:'',attempt:prior?.attempt||0});
+          if(!prior||prior.due<=now){
+            if(!reviews.has(r.day))reviews.set(r.day,{day:r.day,plan:'',attempt:prior?.attempt||0,targets:new Map()});
+            reviews.get(r.day).targets.set(r.plan,signature(r));
+          }
         }
       }
-      if(!prev||prev.due<=now)pending[kind].push({...r,attempt:prev?.attempt||0});
+      if(!prev||prev.due<=now)pending[kind].push({...r,attempt:prev?.attempt||0,priority:!!prev?.attempt&&prev.due===0});
     }
     for(const r of facts){
       if(r.day<from&&!ad){status.expired++;continue}
@@ -104,24 +107,28 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     // Only an upgraded runner can collect a dated daily report independent
     // of the regular history cursor. The account and date remain ticket-bound.
     if(recheck&&!ad&&reviews.size){
-      const r=reviews.values().next().value;
-      return reserve(owner,{kind:'recheck',start:r.day,end:r.day,planId:'',token:randomUUID()},[r]);
+      const {targets,...r}=reviews.values().next().value;
+      return reserve(owner,{kind:'recheck',start:r.day,end:r.day,planId:'',token:randomUUID()},[{...r,targets:[...targets]}]);
     }
     // Retry a failed range one day at a time. Unread days and independent
     // dimensions keep moving while a particular date is in cooldown.
     const kinds=['hours','pairs','days'].filter(k=>pending[k].length);
+    // Immediately revisit the affected date after a recheck or an explicit
+    // retry. Keep the underlying lists in descending date order for batching.
+    const firstOf=k=>pending[k].find(r=>r.priority)??pending[k][0];
     kinds.sort((a,b)=>{
-      const x=pending[a][0],y=pending[b][0];
-      return x.attempt-y.attempt||y.day.localeCompare(x.day);
+      const x=firstOf(a),y=firstOf(b);
+      return Number(y.priority)-Number(x.priority)||x.attempt-y.attempt||y.day.localeCompare(x.day);
     });
     if(!kinds.length){
       const count=2*status.total-status.hours-status.pairs+(ad?749-status.days:0);
       return {ok:true,status:count?'明细待重试 '+count+' 组':'可查明细已核对',pending:count};
     }
-    const kind=kinds[0],candidates=pending[kind],first=candidates[0];
+    const kind=kinds[0],candidates=pending[kind],first=firstOf(kind);
     const size=first.attempt?1:kind==='days'?30:7,end=first.day;
     const selected=[];
     for(const item of candidates){
+      if(item.day>end)continue;
       if(item.day<shift(end,1-size))break;
       if(item.attempt&&!first.attempt)continue;
       if(kind==='pairs'&&!ad&&item.plan!==first.plan)continue;
@@ -143,11 +150,19 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       db.prepare('DELETE FROM detail_state WHERE owner=?').run(owner);
     }
   }
-  function checkRecheck(owner,token,day){
+  function checkRecheck(owner,token,day,projects){
     const t=ticket.get(owner);
     check(t&&typeof token==='string'&&t.token===token&&t.expires>Date.now(),'复核任务已失效，请重新领取');
     const spec=JSON.parse(t.spec);
     check(!owner.startsWith('ad:')&&spec.kind==='recheck'&&spec.start===day&&spec.end===day,'复核日期或账户不符');
+    if(projects){
+      const ids=new Set(projects.map(p=>p?.objectId)),targets=spec.items[0].targets;
+      check(targets?.length&&targets.every(([plan])=>ids.has(plan)),'复核缺少待核对的计划');
+      for(const [plan,stamp] of targets){
+        const prior=fact.get('local',owner,'plan',day,plan);
+        check(prior&&signature(prior)===stamp,'复核期间日报已变化，请重新领取');
+      }
+    }
   }
   function finishRecheck(owner,token,day,summary){
     checkRecheck(owner,token,day);

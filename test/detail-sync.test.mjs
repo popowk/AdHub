@@ -124,12 +124,15 @@ test('late attribution rechecks one confirmed daily before retrying hours and re
   assert.throws(()=>send({...body,recheck:'wrong'}),/复核/);
   assert.throws(()=>send({...body,start:shift(date,-1)}),/单日/);
   assert.throws(()=>send({...body,empty:true,project:[]}),/复核/);
-  assert.equal(send(body).updated,2);
+  assert.throws(()=>send({...body,project:[{...body.project[0],objectId:other}]}),/待核对的计划/);
+  const repair=send(body);
+  assert.equal(repair.updated,2);
+  assert.match(repair.status,/转化 1 → 2/);
   assert.throws(()=>send(body),/复核任务/);
   assert.deepEqual(s.desktop.list()[0].history,history);
   assert.equal(read(planId,'plan',date).totals.conversions,2);
   const a=task(),b=()=>task();
-  // The two independent gaps may be returned in either order.
+  assert.equal(a.kind,'hours'); // Retry the repaired day before the ordinary queue.
   const finish=q=>commit(q,q.kind==='hours'?hours:[{...row,day:date,materialId,conversions:2}]);
   finish(a);finish(b());
   assert.equal(status().waiting,0);assert.equal(status().hours,1);assert.equal(status().pairs,1);
@@ -165,4 +168,19 @@ test('paired sync log allowlists diagnostic fields and keeps a separate successf
   assert.match(item.logs[1].details[0],/本地推视频.*已重试 1 次.*已恢复.*今日预览未刷新/);
   assert(!JSON.stringify(item.logs).includes('PRIVATE'));
   assert.equal(item.lastDaily,item.logs[1].at);
+  for(let i=0;i<26;i++)send({failure:'report',reason:'timeout'});
+  assert.equal(s.desktop.list()[0].lastDaily,item.lastDaily);
+});
+
+test('recheck rejects stale days and a failed recheck leaves other dates available',t=>{
+  const {s,send,report,date,run,commit,read}=paired(t);
+  send(report(1));
+  const task=()=>run({op:'next',recheck:true}).task;
+  commit(task(),[{...row,day:date,bucket:'12',conversions:2}]);
+  const check=task();
+  s.importRows([{...daily,day:date,name:'changed',conversions:4},{...daily,day}]);
+  assert.throws(()=>send(report(2,{backfill:true,end:date,recheck:check.token})),/已变化/);
+  run({op:'failed',token:check.token,reason:'loading'});
+  assert.equal(read(planId,'plan',date).totals.conversions,4);
+  assert.notEqual(task().kind,'recheck');
 });
