@@ -228,7 +228,7 @@ func choose(ctx context.Context,items []Account,warning string,cfg Config,quick,
 }
 func collectLocal(ctx context.Context,a Account,today string,preview bool,period *reportRange)(json.RawMessage,error){
  if !valid.MatchString(a.ID){return nil,errors.New("本地推账户无效")}
- if period==nil&&openReportDocument(ctx,ads+"data2/standard?advid="+a.ID+"&from=%2Flamp%2Fpc%2Fhome","本地推报表")!=nil{return nil,errors.New("报表页面未打开")}
+ if (period==nil||ctx.Value(freshHistory{})==true)&&openReportDocument(ctx,ads+"data2/standard?advid="+a.ID+"&from=%2Flamp%2Fpc%2Fhome","本地推报表")!=nil{return nil,errors.New("报表页面未打开")}
  var data json.RawMessage
  code:="(async()=>{"+collector+"\nreturn collect("+quote(a.ID)+","+quote(today)+","+quote(preview)+","+quote(period)+")})()"
  if evaluate(ctx,code,&data,180*time.Second)!=nil{return nil,errors.New("报表读取中断或超时")}

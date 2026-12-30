@@ -239,7 +239,10 @@ func collectAdvertising(ctx context.Context,a Account,today string,preview bool)
   code:="(async()=>{"+advertisingScript+"\nreturn advertising("+strings.Join(args,",")+")})()"
   var part struct{Rows,Live []projectRow;Error string}
   if evaluate(ctx,code,&part,180*time.Second)!=nil{return nil,errors.New("广告报表读取中断")}
-  if part.Error!=""{return nil,errors.New(part.Error)}
+  if part.Error!=""{
+   label:="通投报表";if suffix!=""{label="搜索报表"}
+   return nil,errors.New(label+" · "+part.Error)
+  }
   if part.Rows==nil||part.Live==nil{return nil,errors.New("广告项目数据不完整")}
   for _,r:=range append(part.Rows,part.Live...){
    key:=r.Day+"/"+r.ObjectID

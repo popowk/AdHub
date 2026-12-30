@@ -105,12 +105,26 @@ async function readCheckedRange(range,load,depth=0){
   }
 }
 
+// Header cells and values can arrive after the IDs and dates. Do not infer a
+// generic conversion column just because a lead header has not arrived yet.
+function localColumns(labels,dateLabel){
+  const normalized=labels.map(s=>s.replace(/[\s\u200b-\u200d\ufeff]/g,'').replace(/（/g,'(').replace(/）/g,')'));
+  const one=label=>normalized.indexOf(label)>=0&&normalized.indexOf(label)===normalized.lastIndexOf(label);
+  const lead='线索留资数(计费时间)';
+  const metric=normalized.includes(lead)?lead:'转化数';
+  if(!one(metric))return {error:normalized.includes(metric)?'转化列重复':'转化列未加载'};
+  const required=[dateLabel,'消耗(元)','展示次数','点击次数',metric];
+  if(!required.every(one))return {error:'报表基础指标列未就绪'};
+  const [dateCol,...cols]=required.map(k=>normalized.indexOf(k));
+  return {dateCol,cols,metric};
+}
+
 // Runs in a separate Chromium world. Only read the visible standard report.
 // Only report tabs, the date picker, video dimension and pagination are used.
 async function collect(account,today,preview=false,history=null,detail=null){
   const visible=n=>n&&n.getClientRects().length>0&&getComputedStyle(n).visibility!=='hidden';
   const all=s=>Array.from(document.querySelectorAll(s)).filter(visible);
-  const text=n=>n.innerText.trim();
+  const text=n=>n?.innerText?.trim()||'';
   const clean=n=>text(n).replace(/\s/g,'').replace(/（/g,'(').replace(/）/g,')');
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
   const requireValue=(ok,m)=>{if(!ok)throw Error(m)};
@@ -143,7 +157,12 @@ async function collect(account,today,preview=false,history=null,detail=null){
       start===target.start&&end===target.end,'分日报表与指定日期不符');
     return {start,end};
   };
-  const table=()=>all('.data-wrap-new table.ovui-table').find(t=>t.rows.length>=3&&t.rows[1].classList.contains('ovui-t-summary'));
+  const table=name=>{
+    const matches=all('.data-wrap-new table.ovui-table').filter(t=>t.rows.length>=3&&t.rows[1].classList.contains('ovui-t-summary')&&
+      (!name||clean(t.rows[0].cells[0])===name));
+    return matches.length===1?matches[0]:null;
+  };
+  const numeric=(value,money)=>(money?/^\d+(\.\d{1,2})?$/:/^\d+$/).test(value.replace(/[,，￥¥\s]/g,''));
   const number=(value,money=false)=>{
     const v=value.replace(/[,，￥¥\s]/g,'');
     requireValue((money?/^\d+(\.\d{1,2})?$/:/^\d+$/).test(v),'报表金额或次数缺失');
@@ -223,7 +242,7 @@ async function collect(account,today,preview=false,history=null,detail=null){
         requireValue(next&&!next.classList.contains('ovui-page-turner__item--disabled'),'报表翻页不完整');
         next.click();
       }
-      let snapshot='',emptySince=0;
+      let snapshot='',emptySince=0,issue='',invalidSince=0,settledAt=0;
       const t=await wait(()=>{
         if(!active(name)||busy()){emptySince=0;snapshot='';return}
         if(page===1&&confirmedEmpty(all,clean)){
@@ -233,9 +252,19 @@ async function collect(account,today,preview=false,history=null,detail=null){
           return;
         }
         emptySince=0;
-        const n=table(),idx=activePage();
+        const n=table(name),idx=activePage();
         if(!n||clean(n.rows[0].cells[0])!==name||(idx&&text(idx)!==String(page))){snapshot='';return}
-        const col=Array.from(n.rows[0].cells,clean).indexOf(dateLabel);
+        const schema=localColumns(Array.from(n.rows[0].cells,clean),dateLabel);
+        const problem=schema.error||(Array.from(n.rows).slice(1).some(r=>
+          schema.cols.some((i,k)=>!numeric(text(r.cells[i]),k===0)))?'报表指标值未加载':'');
+        if(problem){
+          if(issue!==problem){issue=problem;invalidSince=Date.now()}
+          snapshot='';
+          if(Date.now()-invalidSince>=5500)throw Error(name+'报表 · '+issue);
+          return;
+        }
+        issue='';invalidSince=0;
+        const col=schema.dateCol;
         if(col>=0&&Array.from(n.rows).slice(2).some(r=>{const d=text(r.cells[col]).slice(0,10);return d<target.start||d>target.end})){snapshot='';return}
         // A new page number can be rendered while the old, asynchronously
         // enriched rows are still visible. Use IDs and dates to detect a turn.
@@ -244,8 +273,9 @@ async function collect(account,today,preview=false,history=null,detail=null){
         if(hourly&&Array.from(n.rows).slice(2).some(r=>!/^\d{4}-\d\d-\d\d\s+\d\d:00$/.test(text(r.cells[col])))){snapshot='';return}
         const key=JSON.stringify(ids.map((id,i)=>[id,text(n.rows[i+2].cells[col])]));
         if(key===last)return;
-        const current=key+n.innerText;
-        if(current!==snapshot){snapshot=current;return}
+        const current=key+JSON.stringify(schema)+n.innerText;
+        if(current!==snapshot){snapshot=current;settledAt=Date.now();return}
+        if(page===1&&Date.now()-settledAt<650)return;
         last=key;
         return n;
       },name+'报表未就绪、空表未确认或翻页未完成');
@@ -257,16 +287,9 @@ async function collect(account,today,preview=false,history=null,detail=null){
       range??=current;
       requireValue(current.start===range.start&&current.end===range.end,'同步期间日期已变化');
       const [head,sum,...lines]=Array.from(t.rows);
-      const labels=Array.from(head.cells,clean);
-      const get=label=>{
-        const i=labels.indexOf(label);
-        requireValue(i>=0&&i===labels.lastIndexOf(label),'报表缺少唯一的'+label+'列');
-        return i;
-      };
-      const dateCol=get(dateLabel);
-      const conversion=labels.includes('线索留资数(计费时间)')?'线索留资数(计费时间)':'转化数';
+      const {dateCol,cols,metric:conversion,error}=localColumns(Array.from(head.cells,clean),dateLabel);
+      requireValue(!error,name+'报表 · '+error);
       metric??=conversion;
-      const cols=['消耗(元)','展示次数','点击次数',conversion].map(get);
       const values=r=>cols.map((i,k)=>number(text(r.cells[i]),k===0));
       const count=Number(clean(sum.cells[0]).match(/^共([\d,]+)条数据$/)?.[1]?.replaceAll(',',''));
       const sizeField=()=>all(pagination+'.ovui-select__input input');
@@ -369,7 +392,11 @@ async function collect(account,today,preview=false,history=null,detail=null){
     const load=async period=>{
       target=period;
       await selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause});
-      const project=await read('项目'),video=await read('素材');
+      const readLevel=async level=>{
+        try{return await read(level)}
+        catch(e){if(!e.message.startsWith(level+'报表'))e.level=level;throw e}
+      };
+      const project=await readLevel('项目'),video=await readLevel('素材');
       requireValue(project.start===video.start&&project.end===video.end&&
         (!project.metric||!video.metric||project.metric===video.metric),'两份报表的日期或转化口径不一致');
       const empty=!!project.empty&&!!video.empty;
@@ -378,6 +405,6 @@ async function collect(account,today,preview=false,history=null,detail=null){
         ...(preview&&!empty?{preview:{project:project.totals,video:video.totals}}:{})};
     };
     return await (history?readCheckedRange(target,load):load(target));
-  }catch(e){return {error:e.message.slice(0,90)}}
+  }catch(e){return {error:((e.level?e.level+'报表 · ':'')+e.message).slice(0,90)}}
 }
-module.exports={accountFrom,reportURL,collect,confirmedEmpty,selectReportDates,readCheckedRange};
+module.exports={localColumns,accountFrom,reportURL,collect,confirmedEmpty,selectReportDates,readCheckedRange};

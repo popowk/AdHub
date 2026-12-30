@@ -103,11 +103,14 @@ func (t detailTask) validFor(ad bool,today string) bool {
 	if e1!=nil || e2!=nil || e3!=nil || end.Before(start) || !end.Before(when) || t.Token=="" {return false}
 	if t.Kind=="days"{return ad && t.PlanID=="" && end.Sub(start)<=29*24*time.Hour}
 	if !ad && start.Before(when.AddDate(0,0,-749)) || end.Sub(start)>6*24*time.Hour{return false}
+	if t.Kind=="recheck"{return !ad && t.PlanID=="" && t.Start==t.End}
 	if t.Kind=="pairs" && !ad{return valid.MatchString(t.PlanID)}
 	return (t.Kind=="hours" || t.Kind=="pairs") && t.PlanID==""
 }
 
 func detailProblem(msg string) string {
+    if strings.Contains(msg,"未匹配唯一项目"){return "project"}
+    if strings.Contains(msg,"登录")||strings.Contains(msg,"账户")||strings.Contains(msg,"权限"){return "identity"}
 	if strings.Contains(msg,"筛选") || strings.Contains(msg,"选中") {return "filter"}
 	if strings.Contains(msg,"没有对应明细"){return "empty"}
 	if strings.Contains(msg,"维度"){return "columns"}
@@ -121,6 +124,16 @@ func detailProblem(msg string) string {
 func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
 	id:=strings.TrimPrefix(a.ID,"ad:")
 	if !t.validFor(a.isAd(),today)||!valid.MatchString(id){return nil,"calendar"}
+    if t.Kind=="recheck"{
+        data,e:=collectLocal(context.WithValue(ctx,freshHistory{},true),a,today,false,&reportRange{Start:t.Start,End:t.End})
+        if e!=nil{return nil,detailProblem(e.Error())}
+        var payload map[string]json.RawMessage
+        if json.Unmarshal(data,&payload)!=nil||payload==nil{return nil,"report"}
+        if string(payload["empty"])!="false"||string(payload["project"])=="[]"{return nil,"empty"}
+        payload["recheck"]=json.RawMessage(quote(t.Token))
+        raw,e:=json.Marshal(payload);if e!=nil{return nil,"report"}
+        return raw,""
+    }
 	dest:=ads+"data2/standard?advid="+id+"&from=%2Flamp%2Fpc%2Fhome"
 	label:="本地推报表"
 	query:=map[string]any{"mode":t.Kind,"start":t.Start,"end":t.End,"planId":t.PlanID,"includeVideos":true,"asBatch":true}
@@ -141,6 +154,13 @@ func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.Ra
 	return data,""
 }
 
+func retryDetail(reason string)bool{
+    switch reason{
+    case "loading","timeout","columns","values","conversion","ambiguous","pages","filter","totals":return true
+    }
+    return false
+}
+
 // The server chooses gaps independently of the daily cursor. Bound work per
 // account so an old archive cannot consume the next account's whole run.
 func syncDetails(parent context.Context,a Account,today,key string)(string,bool){
@@ -150,22 +170,37 @@ func syncDetails(parent context.Context,a Account,today,key string)(string,bool)
 		body["account"]=a.ID
 		return postReport(key,[]byte(quote(body)),"detail-sync")
 	}
-	count:=0
+	count,repairs:=0,0
 	for i:=0;i<16 && ctx.Err()==nil;i++{
 		if end,ok:=ctx.Deadline();ok && time.Until(end)<15*time.Second {break}
-		r,e:=send(map[string]any{"op":"next"})
+		r,e:=send(map[string]any{"op":"next","recheck":repairs<3})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true}
 		if r.Task==nil{return r.Status,r.Pending>0}
-		t:=*r.Task
-		data,reason:=readDetail(ctx,a,today,t)
-		if ctx.Err()!=nil{break}
-		if reason==""{
-			result,err:=send(map[string]any{"op":"commit","token":t.Token,"report":data})
-			if err==nil{logLine(result.Status);count++;continue}
-			reason="network"
-			if strings.Contains(err.Error(),"HTTP 400"){reason="report"}
-		}
-		result,err:=send(map[string]any{"op":"failed","token":t.Token,"reason":reason})
+        t:=*r.Task
+        if t.Kind=="recheck"{repairs++}
+        data,reason:=readDetail(ctx,a,today,t)
+        reread:=false
+        if until,ok:=ctx.Deadline();ok&&time.Until(until)>25*time.Second&&retryDetail(reason)&&waitRetry(ctx,1){
+            logLine(fmt.Sprintf("重读 %s %s 至 %s · %s",t.Kind,t.Start,t.End,reason))
+            data,reason=readDetail(ctx,a,today,t)
+            reread=true
+        }
+        if ctx.Err()!=nil{break}
+        if reason==""{
+            var result dailyResult
+            var err error
+            if t.Kind=="recheck"{
+                attempts:=1
+                if reread{attempts++}
+                result,err=post(key,withTrace(data,readTrace{Version:version,Attempts:attempts,From:t.Start,Through:t.End}))
+            }else{
+                result,err=send(map[string]any{"op":"commit","token":t.Token,"report":data,"reread":reread})
+            }
+            if err==nil{logLine(result.Status);count++;continue}
+            reason="network"
+            if strings.Contains(err.Error(),"HTTP 400"){reason="rejected"}
+        }
+        result,err:=send(map[string]any{"op":"failed","token":t.Token,"reason":reason,"reread":reread})
 		if err!=nil{return "工作台未确认明细，下次核对",true}
 		logLine(result.Status)
 		if reason=="identity"||reason=="network"{return result.Status,true}
@@ -174,7 +209,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(string,bool)
 }
 
 func finishReports(ctx context.Context,a Account,today,key,status string,err error)(string,error){
-	if ctx.Err()!=nil{return status,err}
+	if ctx.Err()!=nil||reportCode(err)=="identity"{return status,err}
 	note,partial:=syncDetails(ctx,a,today,key)
 	if err!=nil{
 		logLine(note)

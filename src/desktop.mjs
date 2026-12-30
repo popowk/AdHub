@@ -7,6 +7,28 @@ const historyDays=749,chunkDays=30;
 const validAccount=id=>typeof id==='string'&&/^[1-9]\d{4,24}$/.test(id);
 const hash=key=>createHash('sha256').update(key).digest('hex');
 const validLink=id=>validAccount(id)||typeof id==='string'&&/^ad:[1-9]\d{4,24}$/.test(id);
+const causes={identity:'登录、账户或报表权限未通过核对',general:'巨量广告通投项目页未就绪',search:'巨量广告搜索项目页未就绪',
+  calendar:'报表日期或可选区间未通过核对',pages:'报表翻页未完成或明细重复',totals:'报表明细与平台合计不符',
+  columns:'平台报表列或转化口径未通过核对',conversion:'未读取到计费时间留资数或转化数列',ambiguous:'转化指标列重复，无法唯一确认',
+  values:'关键指标尚未返回数值',timeout:'报表加载超时或中断',loading:'报表尚未完整加载'};
+const stages={project:'本地推项目',video:'本地推视频',general:'巨量广告通投',search:'巨量广告搜索'};
+const safeLabel=(map,k)=>typeof k==='string'&&Object.hasOwn(map,k)?map[k]:'';
+// Render only known enum values. Never persist raw browser exceptions, URLs or page contents.
+function diagnostic(d,failed=false){
+  if(!d||typeof d.version!=='string'||!/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(d.version)||
+    !Number.isInteger(d.attempts)||d.attempts<1||d.attempts>3)return [];
+  const parts=['助手 v'+d.version];
+  if(safeLabel(stages,d.stage))parts.push('首次读取 '+stages[d.stage]);
+  if([d.from,d.through].every(v=>typeof v==='string'&&/^20\d\d-\d\d-\d\d$/.test(v)))parts.push(d.from+' 至 '+d.through);
+  if(d.attempts>1){
+    const cause=safeLabel(causes,d.first);
+    if(cause)parts.push('首次异常 '+cause);
+    parts.push('已重试 '+(d.attempts-1)+' 次'+(failed?'，本轮未通过':d.alternate?'':'，已恢复'));
+  }
+  if(d.alternate===true&&!failed)parts.push('已用数据中心核对昨日项目');
+  if(d.skipped===true)parts.push('今日预览未刷新');
+  return [parts.join(' · ')];
+}
 export function desktopStore(db,{write,ingest,detailSync}){
   db.exec('CREATE TABLE IF NOT EXISTS desktop_links(account TEXT PRIMARY KEY, fingerprint TEXT UNIQUE, expires INTEGER, last TEXT, status TEXT) STRICT');
   db.exec('CREATE TABLE IF NOT EXISTS desktop_rows(account TEXT,level TEXT,day TEXT,objectId TEXT,stamp TEXT,PRIMARY KEY(account,level,day,objectId)) STRICT');
@@ -37,8 +59,9 @@ export function desktopStore(db,{write,ingest,detailSync}){
     const r=preview.get(account,dayNow());
     return r?{at:r.at,...JSON.parse(r.data)}:null;
   }
-  const recent=db.prepare('SELECT at,status,details FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 12');
-  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName,loginId,loginRemark FROM desktop_links LEFT JOIN desktop_merchants USING(account) LEFT JOIN desktop_logins USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,history:history(t.account),detailProgress:detailSync.status(t.account),preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
+  const recent=db.prepare('SELECT at,status,details FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 24');
+  const good=db.prepare("SELECT at FROM desktop_logs WHERE account=? AND status GLOB '20??-??-?? 至 *' ORDER BY id DESC LIMIT 1");
+  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName,loginId,loginRemark FROM desktop_links LEFT JOIN desktop_merchants USING(account) LEFT JOIN desktop_logins USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,lastDaily:good.get(t.account)?.at,history:history(t.account),detailProgress:detailSync.status(t.account),preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
   // Login notes belong to an explicitly selected set of paired advertisers.
   // Never infer login membership from a merchant name or a numeric ID alone.
   function saveLogin({id,remark,accounts,previous,priorRemark}){
@@ -82,13 +105,13 @@ export function desktopStore(db,{write,ingest,detailSync}){
   function log(account,status,details=[]){
     const at=new Date().toISOString();
     db.prepare('INSERT INTO desktop_logs(account,at,status,details) VALUES(?,?,?,?)').run(account,at,status,JSON.stringify(details));
-    db.prepare('DELETE FROM desktop_logs WHERE account=? AND id NOT IN (SELECT id FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 12)').run(account,account);
+    db.prepare('DELETE FROM desktop_logs WHERE account=? AND id NOT IN (SELECT id FROM desktop_logs WHERE account=? ORDER BY id DESC LIMIT 24)').run(account,account);
     db.prepare('UPDATE desktop_links SET last=?,status=? WHERE account=?').run(at,status,account);
     return {at,status,details};
   }
-  function failure(auth,message){
+  function failure(auth,message,details=[]){
     const account=owner(auth);
-    if(account)return log(account,'同步失败 · '+message.slice(0,160));
+    if(account)return log(account,'同步失败 · '+message.slice(0,160),details);
   }
   function link({account,fingerprint,op,merchant,merchantName,accountName}){
     check(validLink(account),'投放账户 ID 无效');
@@ -143,19 +166,20 @@ export function desktopStore(db,{write,ingest,detailSync}){
     if(data.failure){
       const reasons={login:ad?'请重新登录巨量广告':'请重新登录本地推',report:'报表读取或汇总核对失败，请查看本机日志',history:'历史补采中断，已保留进度，下次继续',network:'上次连接工作台失败'};
       check(Object.hasOwn(reasons,data.failure)&&typeof data.failure==='string','未知日志类型');
-      const detail={identity:'登录、账户或报表权限未通过核对',general:'巨量广告通投项目页未就绪',search:'巨量广告搜索项目页未就绪',
-        calendar:'报表日期或可选区间未通过核对',pages:'报表翻页未完成或明细重复',totals:'报表明细与平台合计不符',
-        columns:'平台报表列或转化口径未通过核对',timeout:'报表加载超时或中断',loading:'报表尚未完整加载'};
-      const cause=typeof data.reason==='string'&&Object.hasOwn(detail,data.reason)?detail[data.reason]:'';
+      const cause=safeLabel(causes,data.reason);
       const message=cause&&data.failure==='report'?cause:reasons[data.failure]+(cause&&data.failure==='history'?' · '+cause:'');
-      return {ok:true,...failure(auth,message)};
+      return {ok:true,...failure(auth,message,diagnostic(data.diagnostic,true))};
     }
     const tracked=data.historyVersion===1,backfill=data.backfill===true;
     check(data.historyVersion===undefined||tracked&&!ad,'此账户不支持历史补采');
     check(data.backfill===undefined||tracked&&backfill,'历史补采标记无效');
     const start=date(data.start),end=backfill?date(data.end):yesterday;
     check(data.today===today&&start<=end&&end<=yesterday,'请重新读取报表日期');
-    if(backfill){
+    const recheck=data.recheck!==undefined;
+    if(recheck){
+      check(tracked&&backfill&&start===end&&data.preview===undefined&&data.empty===false&&Array.isArray(data.project)&&data.project.length>0,'复核只接受已核对的单日项目报表');
+      detailSync.checkRecheck(account,data.recheck,start);
+    }else if(backfill){
       const next=history(account,today).next;
       check(next&&start===next.start&&end===next.end&&data.preview===undefined,'历史进度已变化，请重新整理');
     }else{
@@ -210,7 +234,8 @@ export function desktopStore(db,{write,ingest,detailSync}){
       // Pairings created by pre-0.6.3 workbenches lack merchant labels.
       if(tracked&&data.merchant!==undefined)db.prepare('INSERT OR IGNORE INTO desktop_merchants VALUES(?,?,?,?)').run(account,data.merchant,data.merchantName,data.accountName);
       let skipped=0,conflicts=0;
-      const details=[];
+      const details=diagnostic(data.diagnostic);
+      const diagnostics=details.length;
       function preserve(old,why){
         conflicts++;
         if(details.length<20)details.push(old.day+' · '+(old.level==='plan'?'项目':'视频')+' '+old.name.slice(0,60)+' ('+old.objectId+') · '+why);
@@ -221,7 +246,7 @@ export function desktopStore(db,{write,ingest,detailSync}){
           if(!entry){preserve(old,'本次报表未返回，保留原记录');continue}
           const current=stamp(old);
           if(current===entry.stamp){
-            if(old.stamp===null)own.run(account,level,old.day,old.objectId,current);
+            if(!recheck&&old.stamp===null)own.run(account,level,old.day,old.objectId,current);
             skipped++;block.delete(key);continue;
           }
           if(current!==old.stamp){
@@ -246,11 +271,14 @@ export function desktopStore(db,{write,ingest,detailSync}){
           live=' · 报表暂无今日数据';
         }
       }
-      if(tracked)for(let d=start;d<=end;d=shift(d,1))mark.run(account,d);
+      if(tracked&&!recheck)for(let d=start;d<=end;d=shift(d,1))mark.run(account,d);
       const result=empty?'暂无投放数据'+(conflicts?'，保留 '+conflicts+' 条旧记录':''):
         '新增 '+created+'，更新 '+updated+'，相同 '+skipped+'，保留 '+conflicts+' · '+data.metric+live;
+      // A repair has its own receipt. Keep the most recent scheduled daily
+      // result (including a failure) visible until a new recent run succeeds.
+      if(recheck)return {...detailSync.finishRecheck(account,data.recheck,start,result),written:rows.length,created,updated,skipped,conflicts,details};
       const status=(backfill?'历史补采 · ':'')+start+' 至 '+end+' · '+result;
-      if(conflicts>details.length)details.push('另有 '+(conflicts-details.length)+' 条保留记录');
+      if(conflicts>details.length-diagnostics)details.push('另有 '+(conflicts-details.length+diagnostics)+' 条保留记录');
       return {ok:true,...(tracked?{history:history(account,today)}:{}),written:rows.length,created,updated,skipped,conflicts,...log(account,status,details)};
     });
   }

@@ -99,18 +99,27 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
   if recent!=nil&&ctx.Err()==nil{syncSettings(ctx,a,today,key,recent)}
   return finishReports(ctx,a,today,key,status,err)
  }
- data,err:=collectAdvertising(ctx,a,today,preview)
- if preview&&err!=nil&&ctx.Err()==nil&&retrySettled(err){
-  // Re-read both placements for yesterday. Never submit partial ad data.
-  data,err=collectAdvertising(ctx,a,today,false)
+ data,tr,err:=readVerified(ctx,preview,nil,func(parent context.Context,includeToday bool)(json.RawMessage,error){
+  return collectAdvertising(parent,a,today,includeToday)
+ },waitRetry)
+ if err!=nil&&ctx.Err()==nil&&retrySettled(err){
+  now,_:=time.Parse(time.DateOnly,today)
+  day:=now.AddDate(0,0,-1).Format(time.DateOnly)
+  task:=detailTask{Kind:"days",Start:day,End:day,Token:"verify-yesterday"}
+  raw,reason:=readDetail(ctx,a,today,task)
+  if reason==""{
+   if daily,e:=alternateDaily(raw,a,today,day);e==nil{
+    data=daily;tr.Alternate=true;err=nil
+   }
+  }
  }
  if err!=nil{
-  _,_=post(key,reportProblem(a.ID,"report",err))
+  _,_=post(key,withTrace(reportProblem(a.ID,"report",err),tr))
   return finishReports(ctx,a,today,key,"",err)
  }
- result,err:=post(key,data)
+ result,err:=post(key,withTrace(data,tr))
  if err==nil{syncSettings(ctx,a,today,key,data)}
- return finishReports(ctx,a,today,key,result.Status,err)
+ return finishReports(ctx,a,today,key,result.Status+readNote(tr),err)
 }
 func selected(items []Account,ids []string)[]Account{
  wanted:=map[string]bool{}

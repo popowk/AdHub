@@ -78,7 +78,7 @@ func TestUpgradedWorkbench(t *testing.T){
    <div class="ovui-table__head-wrapper"><table class="ovui-table"><tr><th>项目名称</th><th>消耗(元)</th><th>展示数</th><th>点击数</th><th>转化数</th></tr>`)
    if tab=="搜索"{fmt.Fprint(w,`<tr class="ovui-t-summary"><td>总计 0 项</td></tr></table></div>暂无项目，点击上方按钮添加`);return}
    fmt.Fprint(w,`<tr class="ovui-t-summary"><td>总计 1 项</td><td>5.31</td><td>100</td><td>12</td><td>3</td></tr></table></div>
-   <div class="ovui-table__body-wrapper"><table class="ovui-table"><tr><td>广告项目<br>ID: 9999999999999999991</td><td>5.31</td><td>100</td><td>12</td><td>3</td></tr></table></div>`)
+   <div class="ovui-table__body-wrapper"><table class="ovui-table"><tr><td>广告项目<br>ID: 9999999999999999991</td><td>5.31</td><td>100</td><td>12</td><td id="late">--</td></tr></table></div><script>setTimeout(()=>document.getElementById("late").innerText="3",1000)</script>`)
   }
  }));defer srv.Close();defer close(hold)
  old:=workspaceScript
