@@ -54,6 +54,13 @@ async function adReport(account,today,request){
     entry.click();
     await wait(()=>identity()&&atReport()&&header()&&readDate('开始时间')&&readDate('结束时间')&&!busy(),'巨量广告报表未就绪',24000);
     checkAccount();
+    // Data Center opens on 30 days. Activating hourly first triggers a
+    // platform error (7-day limit) and can leave the old daily table visible.
+    const setRange=()=>selectReportDates({start,end},{all,click,wait,checkAccount,readDate,fieldName,busy,pause,maxDays:hours?7:30});
+    if(hours&&!current()){
+      await setRange();
+      await wait(()=>current()&&header()&&!busy(),'分时查询日期未就绪');
+    }
     const required=pairs?['素材ID','素材类型','项目ID','时间-天']:['项目ID','时间-天',...hours?['时间-小时']:[]];
     if(required.some(k=>!labels().includes(k))||!hours&&labels().includes('时间-小时')){
       if(buttons('展开自定义').length===1)click(buttons('展开自定义')[0]);
@@ -72,7 +79,7 @@ async function adReport(account,today,request){
       if(!hours)await toggle('时间-小时',false);
       for(const k of required)await toggle(k,true);
     }
-    await selectReportDates({start,end},{all,click,wait,checkAccount,readDate,fieldName,busy,pause});
+    await setRange();
     await pause(850);
     const fields=['消耗(元)','展示数','点击数','转化数'];
     const pager='.oc-pagination .ovui-page-turner__item';

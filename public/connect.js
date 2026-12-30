@@ -41,6 +41,8 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
     const complete=d.total>0&&d.hours===d.total&&d.pairs===d.total;
     return `<div class="note detail-progress"><strong>明细补采</strong>
       ${d.days!=null?' · 巨量营销项目日报 '+d.days+' / 749 天':''}
+      ${d.days!=null&&d.first?'<p>最早已知消耗 '+e(d.first)+'</p>':''}
+      ${d.days?btn('manage-ocean-rescan','重新核对历史',null,'link','data-account="'+e(t.account)+'"'):''}
       <p>${d.total?'分时 '+d.hours+' / '+d.total+' · 素材关联 '+d.pairs+' / '+d.total+'　按计划和日期计数':'当前可查日期没有活动计划日报'}</p>
       ${d.expired?`<p>另有 ${d.expired} 组早于本地推可查范围。</p>`:''}
       ${d.waiting?`<p>待重试 ${d.waiting} 组 · ${e(d.issue)} ${btn('manage-ocean-retry-details','下次整理重试',null,'link','data-account="'+e(t.account)+'"')}</p>`:''}
@@ -238,10 +240,10 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       await api('desktop/link',{op:'retry-details',account:b.dataset.account});
       await refresh(true);return toast('下次整理会重试缺失明细，已有日报保持不变');
     }
-    if(op==='rescan')return dialog('重新核对历史',`<p>下次整理将重新读取本地推账户 ${e(raw(b.dataset.account))} 最近 749 个已结束日的标准投放。已有日报与人工更正会保留。</p>
+    if(op==='rescan')return dialog('重新核对历史',`<p>下次整理将重新核对${product(b.dataset.account)}账户 ${e(raw(b.dataset.account))} 最近 749 个已结束日的项目日报，并检查缺失的分时和素材关联。已有日报与人工更正会保留。</p>
       <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-confirm-rescan','重新核对',null,'btn primary','data-account="'+e(b.dataset.account)+'"')}</div>`);
     if(op==='confirm-rescan'){
-      await api('desktop/link',{op:'rescan',account:b.dataset.account});
+      await api('desktop/link',{op:b.dataset.account.startsWith('ad:')?'rescan-ad':'rescan',account:b.dataset.account});
       modal.close();await refresh(true);return toast('下次整理时重新核对历史');
     }
     if(op==='revoke')return dialog('撤销配对',`<p>停止账户 ${product(b.dataset.account)+' '+e(raw(b.dataset.account))} 的桌面日报上传，已有数据仍会保留。</p>

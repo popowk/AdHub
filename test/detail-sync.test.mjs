@@ -80,3 +80,17 @@ test('manual hours are protected even when a late automatic response arrives',t=
   commit(a,[{...row,bucket:'12'}]);
   assert.equal(read().delivery.hours[0].bucket,'11');
 });
+
+test('a verified ad recheck can discover earlier dates without deleting linked records',t=>{
+  const {s,owner,next,commit,status,read}=open(t,'ad');
+  s.desktop.link({op:'pair',account:owner,fingerprint:'a'.repeat(64),merchant:'ad:品牌',merchantName:'品牌',accountName:'分店'});
+  const d=next(),r={...row,day:d.start};
+  commit(d,[r]);
+  commit(next(),[{...r,bucket:'01'}]);
+  commit(next(),[{...r,materialId}]);
+  assert.equal(status().first,d.start);
+  s.desktop.link({op:'rescan-ad',account:owner});
+  assert.equal(status().days,0);
+  assert.equal(read(planId,'plan',d.start).delivery.related.length,1);
+  assert.equal(next().kind,'days');
+});

@@ -105,3 +105,12 @@ test('overlapping pages are re-read as disjoint halves and acknowledged as one w
   await assert.rejects(readCheckedRange(range,()=>{attempts++;throw Error('登录失败')}),/登录失败/);
   assert.equal(attempts,4);
 });
+
+test('historical hour lookups never request 30 days even while bridging old calendar ranges',async()=>{
+  const p=picker('2026-12-23','2026-12-29',true);
+  const target={start:'2024-12-10',end:'2024-12-16'};
+  await selectReportDates(target,{...p.ui,maxDays:7});
+  assert.deepEqual(p.values,[target.start,target.end]);
+  assert(p.visited.length>1);
+  for(const [start,end] of p.visited)assert(Date.parse(end)-Date.parse(start)<=6*86400000);
+});

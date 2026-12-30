@@ -68,6 +68,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     }
     if(ad){
       status.days=0;
+      status.first=facts.findLast(r=>r.cents>0)?.day||'';
       for(let day=through;day>=from;day=shift(day,-1))consider('days',{day,plan:''});
     }
     return {status,pending,ad,facts};
@@ -192,10 +193,15 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         else{
           const delta=sum(list,'cents')-baseRow.cents;
           if(kind==='hours'?(Math.abs(delta)>Math.ceil(list.length/2)||metrics.slice(1).some(k=>sum(list,k)!==baseRow[k])):
-            delta>Math.ceil(list.length/2))reason='totals';
+            delta>Math.ceil(list.length/2)||metrics.slice(1).some(k=>sum(list,k)>baseRow[k]))reason='totals';
           if(kind==='pairs'&&!reason)for(const r of list){
             const key=r.day+'/'+r.materialId;
-            if(byMaterial.has(key))continue;
+            if(byMaterial.has(key)){
+              // The filtered spend is an edge, never the full account total.
+              const basis=byMaterial.get(key);
+              if(!ad&&metrics.some(k=>r[k]>basis[0][k]+(k==='cents'?1:0))){reason='totals';break}
+              continue;
+            }
             if(!fact.get(...ids,'material',r.day,r.materialId)){reason='daily';break}
           }
         }

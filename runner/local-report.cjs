@@ -17,7 +17,7 @@ function reportURL(account){
 // after every selection. Long jumps use overlapping ranges because the picker
 // limits each endpoint relative to the other one.
 async function selectReportDates(target,ui){
-  const {all,click,wait,checkAccount,readDate,busy,pause,fieldName=k=>k}=ui;
+  const {all,click,wait,checkAccount,readDate,busy,pause,fieldName=k=>k,maxDays=30}=ui;
   const shift=(d,n)=>new Date(Date.parse(d)+n*86400000).toISOString().slice(0,10);
   const cells=()=>all('td.ovui-date__cell--inview[title]').filter(n=>/^\d{4}-\d\d-\d\d$/.test(n.title));
   const month=d=>Number(d.slice(0,4))*12+Number(d.slice(5,7));
@@ -54,8 +54,8 @@ async function selectReportDates(target,ui){
     // Select the older side first when going backwards, and vice versa.
     const forward=target.end>end;
     let a=target.start,b=target.end;
-    if(a<shift(end,-365)){b=shift(end,-315);a=shift(b,-29)}
-    if(b>shift(start,365)){a=shift(start,315);b=shift(a,29)}
+    if(a<shift(end,-365)){b=shift(end,-315);a=shift(b,1-maxDays)}
+    if(b>shift(start,365)){a=shift(start,315);b=shift(a,maxDays-1)}
     const field=forward?'结束时间':'开始时间';
     const inputs=all('input[placeholder="'+fieldName(field)+'"]');
     if(inputs.length!==1)throw Error('日期选择框不明确');
@@ -333,7 +333,11 @@ async function collect(account,today,preview=false,history=null,detail=null){
         target.start>=day(-749)&&target.start<=target.end&&target.end<today&&Date.parse(target.end)-Date.parse(target.start)<=6*86400000,'明细日期不符');
       if(!active('项目'))tab('项目').click();
       await wait(()=>active('项目')&&!busy(),'项目报表未就绪');
+      // Set historical dates in the daily view first. Some versions limit
+      // the picker to a week as soon as the hour dimension is active.
+      const setRange=()=>selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause,maxDays:7});
       if(hourly&&!all('input.ovui-input').some(n=>n.value==='分时')){
+        await setRange();
         const selector=all('.ovui-select input.ovui-input').filter(n=>n.value==='分日');
         requireValue(selector.length===1,'未找到分时选项');
         selector[0].click();
@@ -342,7 +346,7 @@ async function collect(account,today,preview=false,history=null,detail=null){
         await wait(()=>all('input.ovui-input').some(n=>n.value==='分时')&&!busy(),'分时未就绪');
         await pause(600);
       }
-      await selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause});
+      await setRange();
       let basis=null;
       if(filtered&&detail.includeVideos){
         // Only the separately verified unfiltered report can fill missing

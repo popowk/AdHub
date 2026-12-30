@@ -97,8 +97,14 @@ export function desktopStore(db,{write,ingest,detailSync}){
       detailSync.reset(account,false,true);
       return {ok:true};
     }
+    if(op==='rescan-ad'){
+      check(account.startsWith('ad:')&&db.prepare('SELECT 1 FROM desktop_links WHERE account=?').get(account),'请先配对巨量营销账户');
+      detailSync.reset(account);
+      return {ok:true};
+    }
     if(op==='rescan'){
       check(validAccount(account)&&db.prepare('SELECT 1 FROM desktop_links WHERE account=?').get(account),'请先配对本地推账户');
+      detailSync.reset(account);
       db.prepare('DELETE FROM desktop_coverage WHERE account=?').run(account);
       return {ok:true};
     }
