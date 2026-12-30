@@ -111,6 +111,39 @@ try{
   assert.equal(await page.locator('dialog a[href$=".exe"]').count(),1);
   assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   await byAction('close').click();
+  const hook=k=>byAction('manage-ocean-hook-'+k);
+  await hook('list').click();
+  const hookItem=kind=>page.locator('dialog [data-act="manage-ocean-hook-edit"][data-kind="'+kind+'"]');
+  for(const kind of ['wecom','dingtalk','feishu']){
+    await hookItem(kind).click();
+    assert.equal(await page.locator('#hook-secret').count(),kind==='wecom'?0:1);
+    assert(!(await page.isChecked('#hook-on')));
+    assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    if(kind!=='feishu')await page.locator('dialog [data-act=manage-ocean-hook-list]').click();
+  }
+  await page.fill('#hook-url','https://example.invalid/robot');
+  await hook('save').click();
+  await page.locator('dialog .error').filter({hasText:'Webhook'}).waitFor({timeout:7000});
+  await page.fill('#hook-url','https://open.feishu.cn/open-apis/bot/v2/hook/browser-test-only');
+  await page.fill('#hook-secret','WEBHOOK_TEST_SECRET');
+  await page.selectOption('#hook-idle','2');
+  await hook('save').click();
+  await hook('test').waitFor({timeout:9000});
+  assert(!(await page.content()).includes('WEBHOOK_TEST_SECRET'));
+  const hookInfo=await page.evaluate(async()=>JSON.stringify((await (await fetch('/api/info')).json()).webhooks));
+  assert(!/WEBHOOK_TEST_SECRET|browser-test-only/.test(hookInfo));
+  await hook('test').click();
+  await page.locator('dialog').getByText(/上次测试.*发送成功/).waitFor({timeout:9000});
+  await hookItem('feishu').click();
+  assert.equal(await page.inputValue('#hook-idle'),'2');
+  assert.equal(await page.inputValue('#hook-secret'),'');
+  assert.equal(await page.inputValue('#hook-url'),'');
+  await hook('remove').click();await hook('delete').click();
+  await hookItem('feishu').waitFor({timeout:9000});
+  assert.equal(await page.locator('[data-act=manage-ocean-hook-test]').count(),0);
+  await page.locator('dialog').getByRole('button',{name:'完成'}).click();
+  await width();
+  console.log('Passed: mobile notification settings, masked credentials, mock signed webhook and channel removal');
   const db=new DatabaseSync(join(dir,'test.sqlite'));
   const ids=['987654301','987654302','987654303'];
   for(const [i,id] of ids.entries()){

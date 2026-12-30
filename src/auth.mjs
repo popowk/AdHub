@@ -1,7 +1,7 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
+import { hkdfSync, randomBytes } from 'node:crypto';
 import { check, pick, BadInput, platforms } from './domain.mjs';
 import { parseAPI } from './ocean.mjs';
-import { readFileSync, writeFileSync } from 'node:fs';
+import {pack,unpack,keyFile} from './vault.mjs';
 import { oceanClient,parseConnection } from './ocean-mcp.mjs';
 
 const tokenURL='https://api.oceanengine.com/open_api/oauth2/';
@@ -9,17 +9,6 @@ const maxAge=600000;
 const secretText=v=>typeof v==='string'&&v.length<=8192&&/^\S+$/.test(v);
 const message=e=>e instanceof BadInput?e.message:'巨量授权连接失败，请稍后重试';
 const random=()=>randomBytes(32).toString('hex');
-function pack(key,record){
-  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key,iv);
-  const bytes=Buffer.concat([cipher.update(JSON.stringify(record),'utf8'),cipher.final()]);
-  return Buffer.concat([iv,cipher.getAuthTag(),bytes]).toString('base64');
-}
-function unpack(key,text){
-  const b=Buffer.from(text,'base64');
-  const cipher=createDecipheriv('aes-256-gcm',key,b.subarray(0,12));
-  cipher.setAuthTag(b.subarray(12,28));
-  return JSON.parse(Buffer.concat([cipher.update(b.subarray(28)),cipher.final()]).toString('utf8'));
-}
 export function createAuth(store,{address,dbPath=':memory:',states=new Map(),env=process.env,request=fetch,clock=Date.now}){
   const app=env.ADHUB_OCEAN_APP_ID||'',secret=env.ADHUB_OCEAN_SECRET||'';
   const fixed={ad:env.ADHUB_AD_TOKEN,local:env.ADHUB_LOCAL_TOKEN};
@@ -35,17 +24,9 @@ export function createAuth(store,{address,dbPath=':memory:',states=new Map(),env
   }
   // Use a separate per-installation key. Password changes and app-secret rotation
   // must not turn a valid official connection into a new authorization prompt.
-  let record=null,connecting=false,mcpProblem='',memoryKey;
+  let record=null,connecting=false,mcpProblem='';
   const upstream=store.readOceanMcp?.();
-  function vault(create){
-    if(dbPath===':memory:')return memoryKey??=randomBytes(32);
-    const path=dbPath+'.ocean-key';
-    if(create)try{writeFileSync(path,randomBytes(32),{flag:'wx',mode:0o600})}
-    catch(e){if(e.code!=='EEXIST')throw e}
-    const bytes=readFileSync(path);
-    check(bytes.length===32,'巨量 MCP 密钥文件异常');
-    return bytes;
-  }
+  const vault=keyFile(dbPath,'.ocean-key');
   if(upstream)try{
     const saved=unpack(vault(false),upstream);
     record={...saved,config:parseConnection(JSON.stringify(saved.config))};

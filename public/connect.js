@@ -1,10 +1,11 @@
+import {hookPanel} from './webhooks.js';
 import {$,e,btn,badge,icon,channels,dateTime,fmt} from './view.js';
 
 const raw=id=>id?.startsWith('ad:')?id.slice(3):id;
 const product=id=>id?.startsWith('ad:')?'巨量广告':'本地推';
 const subject=id=>id?.startsWith('ad:')?'巨量广告':id?'本地推 · '+id:'未标注主体';
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
-const download='https://github.com/popowk/AdHub/releases/download/v0.6.16/AdHub-Runner-0.6.16-';
+const download='https://github.com/popowk/AdHub/releases/download/v0.6.17/AdHub-Runner-0.6.17-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
 
 export function loginCards(info){
@@ -28,6 +29,7 @@ export function loginCards(info){
 }
 
 export function connections({info,dialog,modal,api,refresh,copy,toast}){
+  const hooks=hookPanel({info,dialog,modal,api,refresh,toast});
   const source=info.oceanMcp;
   const active=source.platforms.map(k=>channels[k]).join('、');
   function preview(p){
@@ -137,7 +139,7 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
         <div class="tools wrap">${link(download+'darwin-arm64.zip','Mac 轻量版','btn')}${link(download+'win32-x64.exe','Windows EXE','btn')}</div>`:'<p class="note">助手仅连接 ad.tmd.pet。自建工作台可选择官方接口或文件导入。</p>'}
         <div class="tools wrap">${link('https://business.oceanengine.com/login?appKey=10168','打开本地推','btn')}${btn('manage-ocean-desktop','下载助手','Download')}</div>
       </section>
-    </div>${loginCards(info)}${info.desktopLinks?.length?`<section class="panel pad stack"><div class="between wrap"><h2>投放自动整理</h2>${btn('manage-ocean-stats','按主体统计',null,'btn primary')}</div>
+    </div>${hooks.card()}${loginCards(info)}${info.desktopLinks?.length?`<section class="panel pad stack"><div class="between wrap"><h2>投放自动整理</h2>${btn('manage-ocean-stats','按主体统计',null,'btn primary')}</div>
       ${[...groups].map(([id,items])=>`<h3>${id?e(items[0].merchantName)+' · '+e(subject(id)):'未标注主体'} · ${items.length} 个广告账户</h3>${items.map(t=>`<div class="between wrap setting-line"><div><b>${e(t.accountName||'账户')} · ${e(raw(t.account))}</b>
         ${t.loginRemark?`<p class="note">登录账号 · ${e(t.loginRemark)}</p>`:''}
         <p class="note">${e(t.status||'已配对，等待首次同步')}</p>
@@ -247,6 +249,7 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
   }
   async function act(b){
     const op=b.dataset.act.slice('manage-ocean-'.length);
+    if(op.startsWith('hook-'))return hooks.act(b,op.slice(5));
     if(op==='login')return loginDialog(b.dataset.login||'');
     if(op==='save-login'||op==='remove-login')return saveLogin(b,op==='remove-login');
     if(op==='clear-login')return dialog('移除登录账号备注',`<p>移除此备注和它的登录关联。广告账户、授权、报表和定时整理均保留。助手若仍开启备注同步，下次可能再次显示。</p>
