@@ -148,7 +148,8 @@ try{
   await page.click('#digest-preview');
   await page.locator('#digest-text').filter({hasText:'消耗最高的计划'}).waitFor();
   assert(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-  await page.uncheck('[name=digest-account] >> nth=0');
+  assert(await page.locator('#hook-digest input[type=checkbox]').evaluateAll(list=>list.every(n=>n.offsetWidth===15&&n.offsetHeight===15)));
+  await page.locator('[name=digest-account]').first().uncheck();
   assert(await page.locator('#digest-all').evaluate(el=>el.indeterminate));
   await page.fill('#digest-time','08:45');await page.check('#digest-on');
   await hook('daily').click();

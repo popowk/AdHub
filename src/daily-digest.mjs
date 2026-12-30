@@ -21,7 +21,7 @@ export function dailyTiming(config,receipt,now){
 }
 
 const money=x=>x==null?'—':'¥'+x.toFixed(2);
-const metrics=r=>'消耗 '+money(r.cost)+' · 转化 '+r.conversions+' 次 · 成本 '+money(r.cpa);
+const metrics=r=>'消耗 '+money(r.cost)+' · 转化 '+r.conversions+' 次 · 单次转化成本 '+money(r.cpa);
 const delta=n=>(n>0?'+':'')+n;
 const tail=id=>/^\d{5,}$/.test(id)?'尾号 '+id.slice(-4):'账户';
 const label=r=>platform[r.platform]+' '+tail(r.account);
@@ -55,13 +55,13 @@ function render(day,rows,waiting,prior,top,names){
       lines.push('账户明细');
       for(const r of ranked.slice(0,6)){
         const name=names&&r.subject!=='unassigned'?short(r.subjectName):'';
-        lines.push((name?name+' · ':'')+label(r)+' · '+money(r.cents/100)+' · '+r.conversions+' 次');
+        lines.push((name?name+' · ':'')+label(r)+' · '+money(r.cents/100)+' · 转化 '+r.conversions+' 次');
       }
       if(ranked.length>6)lines.push('另有 '+(ranked.length-6)+' 户已计入汇总');
     }
     if(top.length){
       lines.push('消耗最高的计划');
-      for(const r of top)lines.push((short(r.name)||'计划')+' · '+label(r)+' · '+money(r.cents/100)+' · '+r.conversions+' 次');
+      for(const r of top)lines.push((short(r.name)||'计划')+' · '+label(r)+' · '+money(r.cents/100)+' · 转化 '+r.conversions+' 次');
     }
   }
   // Keep a single, bounded text message even with many long advertiser names.

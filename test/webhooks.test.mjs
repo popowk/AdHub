@@ -208,7 +208,7 @@ test('closed Beijing day, independent preview and delivery across all providers,
   const {preview}=await daily(hooks,'wecom',draft,'preview');
   assert.equal(preview.day,yesterday);
   assert.match(preview.text,/已汇总 2\/2 户/);
-  assert.match(preview.text,/消耗 ¥80.10 · 转化 6 次 · 成本 ¥13.35/);
+  assert.match(preview.text,/消耗 ¥80.10 · 转化 6 次 · 单次转化成本 ¥13.35/);
   assert.match(preview.text,/展示 2400 · 点击 120 · 点击率 5.00%/);
   assert.match(preview.text,/较前日 · 消耗 \+40.10 元/);
   assert.match(preview.text,/本地推/);assert.match(preview.text,/巨量营销/);
