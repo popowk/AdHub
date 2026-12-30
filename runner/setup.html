@@ -162,6 +162,20 @@ for(const [index,p] of profiles.entries()){
   const portal=document.createElement('button');portal.className='portal';portal.textContent='进入工作台';
   portal.onclick=()=>finish('portal',p.ID);
   head.append(identity,edit,identify,portal,login,scan);q('#list').append(head);
+  const pending=data.pendingLocal?.[p.ID]||[];
+  if(pending.length){
+    const section=document.createElement('details'),summary=document.createElement('summary'),resume=document.createElement('button');
+    section.className='source recovery pending';section.open=true;
+    summary.textContent='本地推 · '+pending.length+' 户待核对商家';
+    resume.textContent='进入本地推并续扫';resume.onclick=()=>finish('localResume',p.ID);
+    section.append(summary,resume);
+    for(const a of pending){
+      const info=document.createElement('small');
+      info.style.display='block';info.textContent=(a.name||'本地推账户')+' · '+a.id;
+      section.append(info);
+    }
+    q('#list').append(section);
+  }
   const alternate=document.createElement('details');
   alternate.className='source';alternate.open=!hasRows&&!!data.warning;
   const caption=document.createElement('summary'),line=document.createElement('div'),source=document.createElement('input'),read=document.createElement('button');
@@ -250,11 +264,15 @@ function finish(op,profile="",source=""){
   if(['run','save'].includes(op)&&+rate.value>=0&&!clock.validity.valid){clock.reportValidity();return}
   if(['run','save'].includes(op)&&!ids.length&&!data.saved){q('#warning').textContent='请至少选择一个广告账户。';return}
   window.result={op,ids,profile,source,notes:Array.from(notes,([key,value])=>({key,value})),name:q('#name').value.trim(),repair:q('#repair').checked,shareLogins:q('#shareLogins').checked,auto:+rate.value>=0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
-  window.scanning=['scan','source','login','add','identify','recover','view','portal'].includes(op);
+  window.scanning=['scan','localResume','source','login','add','identify','recover','view','portal'].includes(op);
   q('header').hidden=q('#controls').hidden=q('#updateState').hidden=true;q('#scanBox').hidden=false;
   const login=['add','login'].includes(op);
   q('#stage').textContent=window.scanning?(login?'等待登录并后台扫描':'正在后台核对账户'):(op==='run'?'正在准备后台整理':'正在处理');
   q('#detail').textContent=window.scanning?'可以最小化此页。需要登录时会打开专用窗口，完成后自动返回账户列表。':op==='run'?'配对完成后助手窗口自动关闭。查看结果请打开工作台「数据来源」，或稍后重新打开助手。':'完成后将关闭助手窗口。';
+  if(op==='localResume'){
+    q('#stage').textContent='等待首次进入本地推';
+    q('#detail').textContent='在专用工作台窗口点一个待核对的本地推账户名称。识别到账户后会自动关闭窗口并重新扫描，勾选和保存由你确认。';
+  }
   const viewing=['view','portal'].includes(op);
   if(viewing){
     q('#stage').textContent=op==='view'?'正在打开账户报表':'正在打开巨量引擎工作台';

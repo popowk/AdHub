@@ -53,23 +53,43 @@ func workEntry(org,id string,assigned bool)entrance{
  if strings.HasPrefix(id,"ad:"){path,kind=adAccountsPath,"ad"}
  return entrance{portalOrigin+path+org,org,kind,strings.TrimPrefix(id,"ad:"),assigned}
 }
-func (entry entrance)open(ctx context.Context)bool{
- if entry.id==""||nav(ctx,entry.path)!=nil{return false}
- previous,e:=chromedp.Targets(ctx);if e!=nil{return false}
- known:=map[target.ID]bool{}
- for _,t:=range previous{known[t.TargetID]=true}
- var pos *struct{X,Y float64}
+type entrancePoint struct{
+ X float64 `json:"x"`
+ Y float64 `json:"y"`
+ Title string `json:"title"`
+ Assigned bool `json:"assigned"`
+}
+func (entry entrance)click(ctx context.Context)string{
  mode:="locate"
  if entry.assigned{mode="assigned"}
- if readWorkbench(ctx,mode,entry.org+":"+entry.kind+":"+entry.id,&pos)!=nil||pos==nil||pos.X<=0||pos.Y<=0{return false}
- // Recheck hit target directly before dispatching a trusted click.
+ key:=entry.org+":"+entry.kind+":"+entry.id
+ var pos *entrancePoint
+ if readWorkbench(ctx,mode,key,&pos)!=nil{return "账户目录读取中断"}
+ if pos==nil||pos.X<=0||pos.Y<=0||pos.Title==""||pos.Assigned!=entry.assigned{return "未定位到可点击的账户名称"}
+ // Check the visible text, product, organization, ID and hit target once
+ // more. A portal rerender must never turn a name click into a row action.
  var allowed bool
- check:="(()=>{const n=document.elementFromPoint("+quote(pos.X)+","+quote(pos.Y)+");if(!n||n.closest('button,input,form,[role=button]'))return false;const row=n.closest('td,.account-card');return location.origin==="+quote(portalOrigin)+"&&new URL(location.href).searchParams.get('ebpid')==="+quote(entry.org)+"&&row?.innerText.match(/ID\\s*[:：]\\s*([1-9]\\d{4,24})(?!\\d)/i)?.[1]==="+quote(entry.id)+"})()"
- if evaluate(ctx,check,&allowed,2*time.Second)!=nil||!allowed{return false}
- if chromedp.Run(ctx,chromedp.MouseClickXY(pos.X,pos.Y))!=nil{return false}
+ check:="(async()=>{"+workspaceScript+"\nreturn workspace('check',"+quote(key)+","+quote(pos)+")})()"
+ if evaluate(ctx,check,&allowed,2*time.Second)!=nil||!allowed{return "账户入口已变化，取消点击"}
+ if chromedp.Run(ctx,chromedp.MouseClickXY(pos.X,pos.Y))!=nil{return "账户名称点击未完成"}
+ return ""
+}
+func (entry entrance)open(ctx context.Context)bool{
+ if !valid.MatchString(entry.id)||!valid.MatchString(entry.org){return false}
+ label:="本地推";if entry.kind=="ad"{label="巨量广告"}
+ route:="账户表";if entry.assigned{route="分配列表"}
+ result:=func(stage string,ok bool)bool{
+  logLine(fmt.Sprintf("工作台账户跳转 · %s · 尾号 %s · %s · %s",label,entry.id[len(entry.id)-4:],route,stage))
+  return ok
+ }
+ if nav(ctx,entry.path)!=nil{return result("目录未打开",false)}
+ previous,e:=chromedp.Targets(ctx);if e!=nil{return result("无法核对工作台窗口",false)}
+ known:=map[target.ID]bool{}
+ for _,t:=range previous{known[t.TargetID]=true}
+ if reason:=entry.click(ctx);reason!=""{return result(reason,false)}
  current:=chromedp.FromContext(ctx).Target.TargetID
  for i:=0;i<60&&ctx.Err()==nil;i++{
-  targets,e:=chromedp.Targets(ctx);if e!=nil{return false}
+  targets,e:=chromedp.Targets(ctx);if e!=nil{return result("跳转中断",false)}
   for _,t:=range targets{
    if t.Type!="page"||!matchesProduct(t.URL,entry.kind,entry.id){continue}
    if t.TargetID!=current&&known[t.TargetID]{continue}
@@ -79,12 +99,31 @@ func (entry entrance)open(ctx context.Context)bool{
     tab,closeTab=chromedp.NewContext(ctx,chromedp.WithTargetID(t.TargetID))
     defer closeTab()
    }
-   check,stop:=context.WithTimeout(tab,12*time.Second);defer stop()
-   if chromedp.Run(check,chromedp.WaitReady("body",chromedp.ByQuery))!=nil{return false}
-   time.Sleep(600*time.Millisecond)
-   return true
+   if entry.kind=="local"{
+    if !localReady(tab,entry.id){return result("已跳转，未确认本地推页头账户",false)}
+   }else{
+    check,stop:=context.WithTimeout(tab,12*time.Second);defer stop()
+    if chromedp.Run(check,chromedp.WaitReady("body",chromedp.ByQuery))!=nil{return result("广告平台未就绪",false)}
+    time.Sleep(600*time.Millisecond)
+   }
+   return result("已进入投放平台",true)
   }
   time.Sleep(250*time.Millisecond)
+ }
+ return result("未等到匹配账户的投放页",false)
+}
+
+// A new tab can get its final-looking URL before the cross-site login is
+// finished. Keep that tab open until the actual advertiser header is ready.
+// A navigation during a probe destroys its isolated world. Retry on the
+// new document without ever accepting a different account.
+func localReady(parent context.Context,id string)bool{
+ if !valid.MatchString(id){return false}
+ ctx,stop:=context.WithTimeout(parent,16*time.Second);defer stop()
+ for ctx.Err()==nil{
+  var ok bool
+  if inspect(ctx,"landing",id,&ok)==nil&&ok{return true}
+  select{case <-ctx.Done():return false;case <-time.After(250*time.Millisecond):}
  }
  return false
 }
@@ -113,6 +152,7 @@ func reenterProduct(ctx context.Context,a Account)Account{
    }
   }
  }
+ if !a.isAd()&&window.Err()==nil{return localProjectLookup(window,a.ID)}
  return Account{}
 }
 func verifyForSync(ctx context.Context,a,current Account,reenter func(context.Context,Account)Account)error{
@@ -121,7 +161,7 @@ func verifyForSync(ctx context.Context,a,current Account,reenter func(context.Co
  if current.Merchant!=a.Merchant{return errors.New("账户主体与保存时不一致，已跳过，请重新扫描后核对主体")}
  return nil
 }
-func workbench(ctx context.Context,saved []Account)([]Account,string){
+func workbench(ctx context.Context,saved []Account,unresolved *[]Account)([]Account,string){
  var d directoryResult
  if readWorkbench(ctx,"portal","",&d)!=nil||len(d.Orgs)==0{return nil,"升级版组织目录未加载"}
  logLine(fmt.Sprintf("组织扫描 · %d 个组织 · %d 个初始账户 · 分配列表完整 %t",len(d.Orgs),len(d.Rows),!d.Partial))
@@ -181,10 +221,17 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
   if a.ID==""{
    for _,entry:=range entries[r.ID]{
     if ctx.Err()!=nil{break}
-    ok:=entry.open(ctx)
-    logLine(fmt.Sprintf("工作台账户跳转 · %s · 尾号 %s · 已进入投放平台 %t",entry.kind,entry.id[len(entry.id)-4:],ok))
-    if ok{a=lookup(ctx,r.ID);if a.ID!=""{break}}
+    if entry.open(ctx){
+     a=lookup(ctx,r.ID)
+     if a.ID!=""{break}
+     logLine(fmt.Sprintf("已进入投放平台 · 尾号 %s · 商家信息未返回",entry.id[len(entry.id)-4:]))
+    }
    }
+  }
+  // Some workbenches route first-time account access via the standard
+  // project page. Use only our fixed official path and a directory ID.
+  if a.ID==""&&!r.isAd()&&len(entries[r.ID])>0&&ctx.Err()==nil{
+   a=localProjectLookup(ctx,r.ID)
   }
   if !a.confirmed(){missing=append(missing,r);continue}
   accept(r,a)
@@ -200,12 +247,14 @@ func workbench(ctx context.Context,saved []Account)([]Account,string){
  for _,r:=range missing{
   if ctx.Err()!=nil{break}
   if a:=lookup(ctx,r.ID);a.confirmed(){accept(r,a);continue}
-  label:="本地推";if r.isAd(){label="巨量营销"}
+  label:="本地推";if r.isAd(){label="巨量营销"}else{*unresolved=append(*unresolved,Account{ID:r.ID,Name:r.Name})}
   failed=append(failed,label+" "+r.ID[len(r.ID)-4:])
  }
  logLine(fmt.Sprintf("主体核对 · 发现 %d 户 · 通过 %d 户",len(seen),len(rows)))
  if len(failed)>0{
-  notices=append(notices,fmt.Sprintf("%d 个账户未能确认主体（尾号 %s）。可点「进入工作台」核对权限后重新扫描。",len(failed),strings.Join(failed,"、")))
+  logLine("待核对账户尾号 · "+strings.Join(failed,"、"))
+  if len(*unresolved)>0{notices=append(notices,fmt.Sprintf("本地推有 %d 户待核对。点击「进入本地推并续扫」，在工作台打开一个待核对账户，助手将自动继续。",len(*unresolved)))}
+  if count:=len(failed)-len(*unresolved);count>0{notices=append(notices,fmt.Sprintf("巨量营销有 %d 户待核对，请检查工作台权限后重新扫描。",count))}
  }
  if len(rows)==0{notices=append(notices,"没有读到可核对主体的账户。请重试，或使用投放后台的账户链接继续识别。")}
  return rows,strings.Join(notices," · ")

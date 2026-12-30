@@ -22,6 +22,7 @@ import (
 const service="AdHub Runner · ad.tmd.pet"
 type Config struct{Timing; Items,Catalog []Account; Profiles []Profile; Auto,ShareLogins bool; Path string
  // Transient controller state is never persisted in accounts.json.
+ pendingLocal map[string][]Account
  noteDirty,repairDraft bool
  notice string
 }
@@ -178,7 +179,7 @@ func run(daily bool)error{
     draft.notice=""
     if choice.Op!="update"&&choice.Op!="rollback"&&choice.Op!="cancel"{draft.ShareLogins=choice.ShareLogins}
     if e:=draft.editNotes(choice.Notes);e!=nil{warning=e.Error();quick=false;continue}
-    if choice.Op=="scan"||choice.Op=="add"||choice.Op=="source"||choice.Op=="login"||choice.Op=="identify"||choice.Op=="view"||choice.Op=="portal"||choice.Op=="recover"{
+    if choice.Op=="scan"||choice.Op=="localResume"||choice.Op=="add"||choice.Op=="source"||choice.Op=="login"||choice.Op=="identify"||choice.Op=="view"||choice.Op=="portal"||choice.Op=="recover"{
      if e:=draft.mark(choice.IDs);e!=nil{return e}
      draft.Auto=choice.Auto;draft.Timing=choice.Timing
      quick=false
@@ -187,7 +188,7 @@ func run(daily bool)error{
      warning,err=discoverInBackground(ctx,&draft,choice)
      if err!=nil{warning=err.Error()}else if choice.Op=="identify"{draft.notice="已识别登录账号，保留原有备注和勾选。"}
      if err==nil&&(choice.Op=="view"||choice.Op=="portal"){draft.notice="已返回助手，保留勾选和定时设置。"}
-     if err==nil&&(choice.Op=="add"||choice.Op=="recover"||choice.Op=="scan"){
+     if err==nil&&(choice.Op=="add"||choice.Op=="recover"||choice.Op=="scan"||choice.Op=="localResume"){
       draft.notice="扫描完成。请勾选要同步的账户，点击「保存设置并开始整理」。未保存的选择不会加入定时任务。"
      }
      if warning!=""{logLine(warning)}
