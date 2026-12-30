@@ -33,6 +33,9 @@ dialog{width:min(380px,92%);border:1px solid #dedfe6;border-radius:12px;padding:
 dialog::backdrop{background:#15162455}dialog input[type=text]{width:100%;padding:9px}dialog p{overflow-wrap:anywhere;margin:7px 0 12px}
 dialog h2{font-size:17px;margin:0}dialog small{display:block;margin-top:8px}#clearNote{margin-right:auto}
 @media(max-width:540px){.login .identity{flex-basis:100%}.account label{padding-left:19px}#controls footer button{padding:7px 9px;font-size:13px}}
+.account .view,.portal,.recovery button{font-size:13px;color:#494db2;padding:4px 9px;white-space:nowrap}
+.recovery{margin:14px 0}.recovery button{margin:6px 8px 0 0}
+@media(max-width:620px){.account{flex-wrap:wrap;padding:0 12px 10px 0;justify-content:flex-end}.account label{flex-basis:100%;padding-bottom:3px}}
 </style><header><i>A</i> AdHub <small id="version"></small><button id="update">检查并更新</button><button id="rollback" hidden>回退</button></header>
 <div id="updateState" role="status" aria-live="polite"></div>
 <div id="controls"><h1></h1><p id="last" role="status" hidden></p><p id="note"></p><div class="login"><input id="name" type="text" maxlength="40" aria-label="新增登录账号的备注" placeholder="仅添加新登录时填写（选填）"><button id="add">＋ 添加登录账号</button></div>
@@ -47,7 +50,7 @@ dialog h2{font-size:17px;margin:0}dialog small{display:block;margin-top:8px}#cle
 <label id="anchor"><span></span><input id="clock" type="time" required></label></div>
 <label><input type="checkbox" id="preview">附带今日预览（暂估，巨量广告上传项目汇总，本地推另含视频汇总）</label></section>
 <p id="timing"></p>
-<p>仅同步勾选账户。本地推和巨量营销分批核对最近 749 个已结束日，独立补采项目分时及视频关联。中断后下次继续。在工作台「数据来源」查看进度和最早消耗日。首次配对将替换该广告账户已有的助手授权。取消勾选会停止本机整理，若需撤销授权请在工作台操作。</p>
+<p>仅同步勾选账户。本地推和巨量营销分批核对最近 749 个已结束日，独立补采计划设置、分时及视频关联。中断后下次继续。在工作台「数据来源」查看进度和最早消耗日。首次配对将替换该广告账户已有的助手授权。取消勾选会停止本机整理，若需撤销授权请在工作台操作。</p>
 <footer><button id="cancel">退出</button><button id="save">仅保存设置</button><button id="run">保存设置并开始整理</button></footer></div>
 <section id="scanBox" hidden><strong>AdHub · 投放助手</strong><h1 id="stage"></h1><p id="detail"></p><small id="elapsed" role="status"></small><div><button id="stop" hidden>停止扫描</button></div></section>
 <dialog id="noteDialog" aria-labelledby="noteTitle">
@@ -156,7 +159,9 @@ for(const [index,p] of profiles.entries()){
   scan.className='scan';scan.textContent=hasRows?'重新扫描':data.warning?'重新扫描':'登录并扫描';
   scan.onclick=()=>finish('scan',p.ID);
   const login=document.createElement('button');login.textContent='重新登录';login.onclick=()=>finish('login',p.ID);
-  head.append(identity,edit,identify,login,scan);q('#list').append(head);
+  const portal=document.createElement('button');portal.className='portal';portal.textContent='进入工作台';
+  portal.onclick=()=>finish('portal',p.ID);
+  head.append(identity,edit,identify,portal,login,scan);q('#list').append(head);
   const alternate=document.createElement('details');
   alternate.className='source';alternate.open=!hasRows&&!!data.warning;
   const caption=document.createElement('summary'),line=document.createElement('div'),source=document.createElement('input'),read=document.createElement('button');
@@ -189,11 +194,26 @@ for(const [index,p] of profiles.entries()){
           const sub=document.createElement('small');sub.className='original';sub.textContent=original;b.caption.append(sub);
         }
       }));
+      const view=document.createElement('button');view.className='view';view.textContent='进入账户';
+      view.setAttribute('aria-label','进入账户查看数据 · '+original+' · '+a.id.replace(/^ad:/,''));
+      view.onclick=()=>finish('view',p.ID,b.value);
+      item.append(view);
       b.account=a.id;b.merchant=id;b.onchange=refresh;boxes.push(b);return b;
     });
     groups.push({all,children});
     all.onchange=()=>{for(const b of children)if(!b.disabled)b.checked=all.checked;refresh()};
   }
+}
+if(data.recoverable?.length){
+  const group=document.createElement('details'),summary=document.createElement('summary');
+  group.className='source recovery';summary.textContent='恢复未保存登录（'+data.recoverable.length+'）';
+  const hint=document.createElement('p');hint.textContent='按本机登录目录最近更新时间排列。点击后重新核对主体，勾选并保存后才会同步。';
+  group.append(summary,hint);
+  for(const item of data.recoverable){
+    const resume=document.createElement('button');resume.textContent='恢复并扫描 · '+item.Label;
+    resume.onclick=()=>finish('recover',item.ID);group.append(resume);
+  }
+  q('#list').prepend(group);
 }
 refresh();
 let timer,remaining=7,dirty=!!data.noteDirty;
@@ -230,11 +250,17 @@ function finish(op,profile="",source=""){
   if(['run','save'].includes(op)&&+rate.value>=0&&!clock.validity.valid){clock.reportValidity();return}
   if(['run','save'].includes(op)&&!ids.length&&!data.saved){q('#warning').textContent='请至少选择一个广告账户。';return}
   window.result={op,ids,profile,source,notes:Array.from(notes,([key,value])=>({key,value})),name:q('#name').value.trim(),repair:q('#repair').checked,shareLogins:q('#shareLogins').checked,auto:+rate.value>=0,clock:clock.value||'08:00',minutes:Math.max(0,+rate.value),preview:q('#preview').checked};
-  window.scanning=['scan','source','login','add','identify'].includes(op);
+  window.scanning=['scan','source','login','add','identify','recover','view','portal'].includes(op);
   q('header').hidden=q('#controls').hidden=q('#updateState').hidden=true;q('#scanBox').hidden=false;
   const login=['add','login'].includes(op);
   q('#stage').textContent=window.scanning?(login?'等待登录并后台扫描':'正在后台核对账户'):(op==='run'?'正在准备后台整理':'正在处理');
   q('#detail').textContent=window.scanning?'可以最小化此页。需要登录时会打开专用窗口，完成后自动返回账户列表。':op==='run'?'配对完成后助手窗口自动关闭。查看结果请打开工作台「数据来源」，或稍后重新打开助手。':'完成后将关闭助手窗口。';
+  const viewing=['view','portal'].includes(op);
+  if(viewing){
+    q('#stage').textContent=op==='view'?'正在打开账户报表':'正在打开巨量引擎工作台';
+    q('#detail').textContent='请在专用 Chrome 窗口查看。关闭窗口或点击下方按钮返回，不会提交报表或更改勾选。查看期间该登录的定时整理会跳过，其他登录不受影响。';
+    q('#stop').textContent='关闭查看窗口并返回';
+  }
   if(op==='identify'){
     q('#stage').textContent='正在识别登录账号';
     q('#detail').textContent='正在核对当前登录的昵称和脱敏信息。不会改变备注和勾选，也不会启动整理。';
@@ -244,7 +270,7 @@ function finish(op,profile="",source=""){
   const tick=()=>q('#elapsed').textContent='已用时 '+Math.floor((Date.now()-started)/1000)+' 秒';
   tick();setInterval(tick,1000);
   q('#stop').hidden=!window.scanning;
-  q('#stop').onclick=()=>{window.scanning=false;q('#stop').disabled=true;q('#stage').textContent=op==='identify'?'正在停止识别…':'正在停止扫描…'};
+  q('#stop').onclick=()=>{window.scanning=false;q('#stop').disabled=true;q('#stage').textContent=viewing?'正在返回助手…':op==='identify'?'正在停止识别…':'正在停止扫描…'};
 }
 for(const op of ['save','update','rollback'])q('#'+op).onclick=()=>finish(op);
 q('#add').onclick=()=>finish('add');q('#cancel').onclick=()=>finish('cancel');q('#run').onclick=()=>finish('run');

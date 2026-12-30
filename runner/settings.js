@@ -1,5 +1,5 @@
 // Only read visible settings. Do not follow campaign links or touch inputs.
-async function readSettings(account,ids,modern){
+async function readSettings(account,ids,modern,ad=false,period=null){
   const text=n=>n?.innerText?.trim()||'';
   const visible=n=>n?.getClientRects().length&&getComputedStyle(n).visibility!=='hidden';
   const all=(s,node=document)=>Array.from(node.querySelectorAll(s)).filter(visible);
@@ -9,48 +9,86 @@ async function readSettings(account,ids,modern){
     return null;
   };
   const verified=()=>{
-    const url=new URL(location.href),labels=all('button.ovui-dropdown-button,[role="button"].ovui-dropdown-button')
-      .map(n=>text(n).match(/ID[:：]\s*(\d+)/)?.[1]).filter(Boolean);
+    const url=new URL(location.href),labels=all(ad?'button.navigator-dropdown-button':'button.ovui-dropdown-button,[role="button"].ovui-dropdown-button')
+      .map(n=>text(n).match(/ID\s*[:：]\s*(\d+)/i)?.[1]).filter(Boolean);
+    if(url.username||url.password||labels.length!==1||labels[0]!==account)return false;
+    if(ad){
+      const tabs=all('.overview-type-tabs.ovui-tabs__tab--active');
+      return url.origin==='https://ad.oceanengine.com'&&url.pathname==='/promotion/promote-manage/project'+(modern?'':'/search')&&
+        url.searchParams.getAll('aadvid').length===1&&url.searchParams.get('aadvid')===account&&
+        tabs.length===1&&text(tabs[0])===(modern?'通投':'搜索');
+    }
     return url.origin==='https://localads.chengzijianzhan.cn'&&url.pathname==='/lamp/pc/cdp_promotion/promote-manage/project'&&
       url.searchParams.getAll('advid').length===1&&url.searchParams.get('advid')===account&&
-      (url.searchParams.get('isOC')==='1')===modern&&labels.length===1&&labels[0]===account;
+      (url.searchParams.get('isOC')==='1')===modern&&url.searchParams.getAll('isOC').length<=1;
   };
   const head=()=>all('.ovui-table__head-wrapper table.ovui-table tr')
-    .map(r=>Array.from(r.cells,text)).find(h=>h.includes('项目名称')&&h.includes('项目状态'));
+    .map(r=>Array.from(r.cells,n=>text(n).replace(/[\s\u200b]/g,'').replace(/[（(]元[）)]$/,'')))
+    .find(h=>h.includes('项目名称')&&h.indexOf('项目名称')===h.lastIndexOf('项目名称'));
   const lines=()=>all('.ovui-table__body-wrapper table.ovui-table tr').filter(r=>!r.closest('.info-drawer'));
   const wanted=new Set(ids),settings=[];
-  const allowed=new Set('营销场景 投放目的 项目类型 单元类型 投放类型 投放模式 优化目标 投放内容 投放门店 跳转页面 智能生成营销页 地域 年龄 性别 过滤高活跃用户 过滤高关注数用户 过滤已转化用户 过滤时间 智能定向拓展 竞价策略 投放时间 投放时段 项目预算 出价 续投'.split(' '));
-  if(!await wait(()=>verified()&&head()&&lines().length))return [];
+  const allowed=new Set('项目状态 状态 投放状态 深度优化目标 预算 项目出价 预算类型 出价方式 定向方式 付费方式 投放日期 转化目标 预算与出价 营销场景 投放目的 项目类型 单元类型 投放类型 投放模式 优化目标 投放内容 投放门店 跳转页面 智能生成营销页 地域 年龄 性别 过滤高活跃用户 过滤高关注数用户 过滤已转化用户 过滤时间 智能定向拓展 竞价策略 投放时间 投放时段 项目预算 出价 续投'.split(' '));
+  const useful=fields=>Object.keys(fields).some(k=>!['项目状态','状态','投放状态'].includes(k));
+  const valueOK=v=>v&&v.length<=800&&!/^[-—–]+$/.test(v);
+  const busy=()=>all('.ovui-loading__mask,.ovui-loading__spinner,.ovui-loading-mask,.ovui-spin__block,[aria-busy=true]').length;
+  const inputs=()=>all('.ovui-range-picker__input input');
+  const datesOK=()=>!period||inputs().length===2&&inputs()[0].value===period.start&&inputs()[1].value===period.end;
+  if(!await wait(()=>verified()&&head()&&!busy()))return [];
+  if(period){
+    // Use the same checked date picker as the daily collector. Never type
+    // into a campaign field or infer historical configuration from costs.
+    if(inputs().length!==2||typeof selectReportDates!=='function')return [];
+    try{
+      await selectReportDates(period,{
+        all:sel=>sel.startsWith('input[placeholder=')?[inputs()[sel.includes('开始时间')?0:1]].filter(Boolean):all(sel),
+        click:n=>n.click(),busy,pause,readDate:key=>inputs()[key==='开始时间'?0:1]?.value,
+        checkAccount:()=>{if(!verified())throw Error('账户已切换')},
+        wait:async(fn,msg,ms=9000)=>{const value=await wait(fn,Math.ceil(ms/250));if(!value)throw Error(msg);return value}
+      });
+    }catch{return []}
+  }
+  if(!await wait(()=>verified()&&datesOK()&&!busy()&&head()&&lines().length,16))return [];
   await pause(600);
-  for(let page=1;page<=12&&wanted.size;page++){
-    if(!verified())return [];
+  for(let page=1;page<=150&&wanted.size;page++){
+    if(!verified()||!datesOK()||busy())return [];
     const labels=head();
     if(!labels)break;
-    const cell=(r,k)=>r.cells[labels.indexOf(k)];
-    const idOf=r=>text(cell(r,'项目名称')).match(/\bID[:：]\s*(\d+)(?!\d)/)?.[1];
+    const cell=(r,k)=>labels.indexOf(k)===labels.lastIndexOf(k)?r.cells[labels.indexOf(k)]:null;
+    const idOf=r=>{
+      const matches=[...text(cell(r,'项目名称')).matchAll(/(?:^|\s|项目)ID\s*[:：]\s*([1-9]\d{4,24})(?!\d)/ig)];
+      return matches.length===1?matches[0][1]:null;
+    };
     const first=idOf(lines()[0]||{cells:[]});
     for(const row of lines()){
       const planId=idOf(row);
-      if(!wanted.has(planId)||!verified()||!row.isConnected)continue;
+      if(!wanted.has(planId)||!verified()||!datesOK()||!row.isConnected||lines().filter(r=>idOf(r)===planId).length!==1)continue;
       const fields={};
-      for(const label of ['项目状态','投放目的','优化目标','项目预算','项目出价','项目设置']){
+      for(const label of [...allowed,'项目设置']){
         const value=text(cell(row,label)).replace(/\n保$/,'');
-        if(value&&value!=='-'&&value.length<=800)fields[label==='项目设置'?'预算与出价':label]=value;
+        if(valueOK(value))fields[label==='项目设置'?'预算与出价':label]=value;
       }
       const action=cell(row,'操作');
-      const link=modern&&action&&all('*',action).find(n=>!n.childElementCount&&text(n)==='详情');
+      const links=action?all('*',action).filter(n=>!n.childElementCount&&/^(?:项目)?详情$/.test(text(n))&&
+        !n.closest('a[href],form,[contenteditable=true],input,[disabled]')):[];
+      const link=links.length===1&&links[0];
       if(link){
         if(all('.info-drawer').length)return settings;
         link.click();
-        const validDrawer=n=>text(n).match(/项目\s*ID\s*[:：]\s*(\d+)/)?.[1]===planId;
-        const drawer=await wait(()=>all('.info-drawer').find(n=>validDrawer(n)&&all('.oc-promotion-detail-card-body-item',n).length));
+        const validDrawer=n=>{
+          const ids=[...text(n).matchAll(/项目\s*ID\s*[:：]\s*(\d+)/ig)];
+          return ids.length>0&&ids.every(m=>m[1]===planId);
+        };
+        const drawer=await wait(()=>all('.info-drawer').find(n=>validDrawer(n)&&all('.oc-promotion-detail-card-body-item,.oc-detail-bar-config-item,.oc-key-value',n).length));
         if(!drawer||!verified())return settings;
         await pause(450);
-        if(!validDrawer(drawer))return settings;
+        if(!validDrawer(drawer)||!verified()||!datesOK())return settings;
         const add=(label,value)=>{
           const key=label.replace(/[:：]\s*$/,'').trim();
-          if(allowed.has(key)&&value&&value!=='-'&&value.length<=800)fields[key]=value;
+          if(allowed.has(key)&&valueOK(value))fields[key]=value;
         };
+        for(const n of all('.oc-key-value',drawer)){
+          if(n.children.length===2)add(text(n.firstElementChild),text(n.lastElementChild));
+        }
         for(const n of all('.oc-detail-bar-config-item',drawer)){
           const [key,...v]=text(n).split('\n');add(key,v.join('\n'));
         }
@@ -70,20 +108,21 @@ async function readSettings(account,ids,modern){
           fields.出价=bid[1];
           delete fields['预算与出价'];
         }
-        const close=all('.oc-drawer-close');
+        const close=all('.oc-drawer-close',drawer);
         if(close.length===1&&verified())close[0].click();
-        if(Object.keys(fields).length)settings.push({planId,fields});
+        if(useful(fields))settings.push({planId,fields});
         wanted.delete(planId);
         if(!await wait(()=>!visible(drawer),12))return settings;
-      }else if(Object.keys(fields).length){
+      }else if(useful(fields)){
         settings.push({planId,fields});wanted.delete(planId);
       }
     }
-    if(!wanted.size||!first||!verified())break;
+    if(!wanted.size||!first||!verified()||!datesOK())break;
     const next=all('.oc-pagination .ovui-page-turner__item').find(n=>text(n)===String(page+1));
     if(!next)break;
     next.click();
-    if(!await wait(()=>lines().length&&idOf(lines()[0])&&idOf(lines()[0])!==first))break;
+    if(!await wait(()=>!busy()&&lines().length&&idOf(lines()[0])&&idOf(lines()[0])!==first))break;
+    await pause(350);
   }
-  return verified()?settings:[];
+  return verified()&&datesOK()?settings:[];
 }

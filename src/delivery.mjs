@@ -4,6 +4,11 @@ import {visible} from './subjects.mjs';
 // A plan/video edge must come from a report filtered to that plan. Never join
 // on names, upload dates, matching totals or the mere presence of two facts.
 const allowed=new Set('项目状态 状态 投放状态 营销场景 投放目的 项目类型 单元类型 投放类型 投放模式 优化目标 深度优化目标 投放内容 投放门店 跳转页面 智能生成营销页 地域 年龄 性别 过滤高活跃用户 过滤高关注数用户 过滤已转化用户 过滤时间 智能定向拓展 竞价策略 投放时间 投放时段 项目预算 预算 预算类型 出价 项目出价 续投 预算与出价 出价方式 定向方式 付费方式 投放日期 转化目标'.split(' '));
+// A state badge alone is not evidence of how the campaign was configured.
+export function meaningfulSettings(fields){
+  return !!fields&&Object.entries(fields).some(([k,v])=>allowed.has(k)&&
+    !['状态','投放状态','项目状态'].includes(k)&&typeof v==='string'&&v.trim()&&!/^[-—–]+$/.test(v.trim()));
+}
 const fields=['cents','impressions','clicks','conversions'];
 const values=r=>fields.map(k=>r[k]);
 const sum=rows=>rows.reduce((v,r)=>v+r.cents,0);
@@ -16,6 +21,9 @@ export function deliveryStore(db,write){
   db.exec(`CREATE TABLE IF NOT EXISTS plan_settings(
     platform TEXT,account TEXT,planId TEXT,at TEXT,source TEXT,config TEXT,
     PRIMARY KEY(platform,account,planId)) STRICT;
+    CREATE TABLE IF NOT EXISTS plan_setting_versions(
+    id INTEGER PRIMARY KEY,platform TEXT,account TEXT,planId TEXT,at TEXT,source TEXT,config TEXT) STRICT;
+    CREATE INDEX IF NOT EXISTS setting_versions ON plan_setting_versions(platform,account,planId,id);
     CREATE TABLE IF NOT EXISTS plan_media(
     platform TEXT,account TEXT,planId TEXT,day TEXT,materialId TEXT,cents INTEGER,impressions INTEGER,
     clicks INTEGER,conversions INTEGER,source TEXT,PRIMARY KEY(platform,account,planId,day,materialId)) STRICT;
@@ -25,6 +33,8 @@ export function deliveryStore(db,write){
     CREATE INDEX IF NOT EXISTS delivery_names ON facts(space,platform,account,level,objectId,day);`);
   const getConfig=db.prepare('SELECT at,source,config FROM plan_settings WHERE platform=? AND account=? AND planId=?');
   const saveConfig=db.prepare('INSERT OR REPLACE INTO plan_settings VALUES(?,?,?,?,?,?)');
+  const archive=db.prepare('INSERT INTO plan_setting_versions(platform,account,planId,at,source,config) VALUES(?,?,?,?,?,?)');
+  const prior=db.prepare('SELECT at,source,config FROM plan_setting_versions WHERE platform=? AND account=? AND planId=? ORDER BY id DESC LIMIT 20');
   const fact=db.prepare("SELECT name,cents,impressions,clicks,conversions FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND objectId=? AND day=?");
   const last=db.prepare("SELECT name FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND objectId=? ORDER BY day DESC LIMIT 1");
   const nameAt=db.prepare("SELECT name FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND objectId=? AND day BETWEEN ? AND ? ORDER BY day DESC LIMIT 1");
@@ -63,8 +73,17 @@ export function deliveryStore(db,write){
       const old=getConfig.get(...key);
       state.push([key,old,config]);
       if(old?.config===config)continue;
+      // An old client can still submit snapshots through /delivery. Protect
+      // manual corrections and never downgrade a detail drawer to a list row.
+      if(auto&&(old?.source==='web'||!meaningfulSettings(item.fields)||
+        old&&Object.keys(JSON.parse(old.config)).some(k=>!Object.hasOwn(item.fields,k)))){
+        counts.kept++;continue;
+      }
       counts.settings++;
-      changes.push(()=>saveConfig.run(...key,new Date().toISOString(),source,config));
+      changes.push(()=>{
+        if(old)archive.run(...key,old.at,old.source,old.config);
+        saveConfig.run(...key,new Date().toISOString(),source,config);
+      });
     }
     for(const [type,list] of [['hours',hours],['pairs',pairs]]){
       for(const r of list){
@@ -163,7 +182,9 @@ export function deliveryStore(db,write){
       const dates=new Set(rows.map(r=>r.day)),base=daily.filter(r=>dates.has(r.day)),total=sum(rows);
       return {days:dates.size,cost:total/100,gap:(total-base.reduce((s,r)=>s+Math.round(r.cost*100),0))/100};
     };
-    return {settings:row?{at:row.at,source:row.source,fields:JSON.parse(row.config)}:null,
+    const snapshot=r=>({at:r.at,source:r.source,fields:JSON.parse(r.config)});
+    return {settings:row?snapshot(row):null,
+      ...(row&&{previousSettings:prior.all(...ids,objectId).map(snapshot)}),
       hours:hours.map(({cents,...r})=>({...r,cost:cents/100})),related,
       hourly:compare(hours),linked:compare(pairs),basis:'北京时间，差额为明细减同日对象日报。设置为最近采集快照，分时和关联消耗均不计入日报合计。'};
   }

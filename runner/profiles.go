@@ -89,6 +89,9 @@ var startProfile=launchBrowser
 func withProfile(parent context.Context,p Profile,hidden bool,fn func(context.Context)error)error{
  path,err:=profileDir(p.ID);if err!=nil{return err}
  if parent.Err()!=nil{return parent.Err()}
+ release,err:=acquire("profile-"+p.ID)
+ if err!=nil{return errors.New("当前登录正在查看或整理，请等该窗口关闭后重试")}
+ defer release()
  return startProfile(parent,path,hidden,fn)
 }
 var needLogin=errors.New("登录已过期，请点击「重新登录」")
@@ -110,7 +113,10 @@ func scanProfile(parent context.Context,p Profile,loginFirst bool,read func(cont
 }
 func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
  var p Profile
- if c.Op=="add"{
+ if c.Op=="recover"{
+  for _,item:=range cfg.recoverable(){if c.Profile==item.ID{p=Profile{ID:item.ID,Name:fallbackLogin(len(cfg.Profiles))}}}
+  if p.ID==""{return "",errors.New("该登录目录已恢复或不可用")}
+ }else if c.Op=="add"{
   note,err:=checkedNote(c.Name);if err!=nil{return "",err}
   label:=note
   if label==""{label=fallbackLogin(len(cfg.Profiles))}
@@ -121,6 +127,17 @@ func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
  }else{
   for _,old:=range cfg.Profiles{if old.ID==c.Profile{p=old}}
   if p.Name==""{return "",errors.New("未找到登录账号")}
+ }
+ if c.Op=="view"||c.Op=="portal"{
+  var target Account
+  if c.Op=="view"{
+   var err error
+   target,err=cfg.viewTarget(p,c.Source)
+   if err!=nil{return "",err}
+  }
+  err:=viewPage(ctx,p,target)
+  if ctx.Err()!=nil{return "",nil}
+  return "",err
  }
  if c.Op=="identify"{
   err:=withProfile(ctx,p,true,func(tab context.Context)error{return p.identify(tab,accounts(cfg.Catalog,p.ID,false))})
@@ -162,7 +179,7 @@ func (cfg *Config) discover(ctx context.Context,c Choice)(string,error){
  if err!=nil{return "",err}
  if len(rows)==0{
   if warning==""{warning="账户列表未加载，请重试。"}
-  if c.Op=="add"{cfg.Profiles=append(cfg.Profiles,p)}
+  if c.Op=="add"||c.Op=="recover"{cfg.Profiles=append(cfg.Profiles,p)}
   return warning,nil
  }
  cfg.replaceProfile(p,rows)

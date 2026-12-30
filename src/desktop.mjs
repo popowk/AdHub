@@ -287,7 +287,7 @@ export function desktopStore(db,{write,ingest,detailSync}){
       if(recheck)return {...detailSync.finishRecheck(account,data.recheck,start,[result,...changes].join(' · ')),written:rows.length,created,updated,skipped,conflicts,details};
       const status=(backfill?'历史补采 · ':'')+start+' 至 '+end+' · '+result;
       if(conflicts>details.length-diagnostics)details.push('另有 '+(conflicts-details.length+diagnostics)+' 条保留记录');
-      return {ok:true,...(tracked?{history:history(account,today)}:{}),written:rows.length,created,updated,skipped,conflicts,...log(account,status,details,!backfill)};
+      return {ok:true,settingsQueue:true,...(tracked?{history:history(account,today)}:{}),written:rows.length,created,updated,skipped,conflicts,...log(account,status,details,!backfill)};
     });
   }
   function statistics({accounts,level,days}){

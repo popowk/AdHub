@@ -184,3 +184,71 @@ test('recheck rejects stale days and a failed recheck leaves other dates availab
   assert.equal(read(planId,'plan',date).totals.conversions,4);
   assert.notEqual(task().kind,'recheck');
 });
+
+for(const platform of ['local','ad'])test(platform+' settings backfill uses distinct historical project IDs, not recent rows or hourly coverage',t=>{
+  const {s,owner,run,read,status}=open(t,platform);
+  const report={...daily,platform};
+  s.importRows([report,{...report,day:shift(day,-4)},{...report,objectId:other},{...report,account:'777777',objectId:materialId}]);
+  const claim=()=>run({op:'next',settings:true}).task;
+  const first=claim();
+  assert.equal(first.kind,'settings');
+  assert.deepEqual(first.planIds,[planId,other]);
+  const send=(task,rows,patch={})=>run({op:'commit',token:task.token,report:{
+    ...task,platform,account,verified:true,rows,...patch
+  }});
+  const found={planId,fields:{项目预算:'按日预算 50 元',优化目标:'转化',地域:'全国'}};
+  assert.throws(()=>send(first,[found],{account:'777777'}),/账户/);
+  assert.throws(()=>send(first,[found],{platform:platform==='ad'?'local':'ad'}),/账户/);
+  assert.throws(()=>send(first,[found,found]),/重复/);
+  assert.throws(()=>send(first,[found,{...found,planId:materialId}]),/计划/);
+  assert.throws(()=>send(first,[found,{planId:other,fields:{预算:'10',unknown:'not allowed'}}]),/未知/);
+  assert.equal(read().delivery.settings,null);
+  send(first,[found,{planId:other,fields:{状态:'已暂停'}}]);
+  assert.throws(()=>send(first,[found]),/失效/);
+  assert.deepEqual(read().delivery.settings.fields,found.fields);
+  assert.equal(read(other).delivery.settings,null);
+  assert.equal(status().settings,1);assert.equal(status().plans,2);assert.equal(status().waiting,1);
+  assert.notEqual(claim()?.kind,'settings');
+  s.detailSync.reset(owner,false,true);
+  const retry=claim();
+  assert.deepEqual(retry.planIds,[other]);
+  send(retry,[{...found,planId:other}]);
+  assert.equal(status().settings,2);assert.equal(status().settingsDue,0);assert.equal(status().waiting,0);
+  assert.equal(read().totals.cost,0.72);
+  assert.notEqual(claim()?.kind,'settings');
+});
+
+test('manual settings survive a queued response, prior verified snapshots survive poorer list results',t=>{
+  const {s,owner,read,run,status}=open(t);
+  s.importRows([daily]);
+  const task=run({op:'next',settings:true}).task;
+  const input=fields=>({platform:'local',account,settings:[{planId,fields}]});
+  const first=input({项目预算:'60 元',出价:'2 元'});
+  const second=input({项目预算:'70 元',出价:'3 元'});
+  s.delivery.apply(first,owner);
+  assert.equal(s.delivery.apply(input({项目预算:'80 元'}),owner).counts.kept,1);
+  s.delivery.apply(second,owner);
+  assert.equal(read().delivery.previousSettings[0].fields.项目预算,'60 元');
+  const web=input({地域:'浙江'});
+  s.delivery.apply({...web,...s.delivery.preview(web)});
+  run({op:'commit',token:task.token,report:{...task,platform:'local',account,verified:true,rows:first.settings}});
+  assert.equal(s.delivery.apply(first,owner).counts.kept,1);
+  assert.equal(read().delivery.settings.fields.地域,'浙江');
+  assert.equal(read().delivery.previousSettings.length,2);
+  assert.equal(status().settingsDue,0);
+});
+test('bounded batches include older and zero-spend projects, without issuing new tasks to legacy runners',t=>{
+  const {s,run,owner,status}=open(t);
+  s.importRows([...Array.from({length:10},(_,i)=>({...daily,objectId:String(30000+i)})),
+    {...daily,day:shift(dayNow(),-750),cost:0,impressions:0,clicks:0}]);
+  assert.equal(status().plans,11);
+  assert.equal(run({op:'next'}).task.kind,'hours');
+  const first=run({op:'next',settings:true}).task;
+  assert.equal(first.planIds.length,8);
+  run({op:'failed',token:first.token,reason:'settings'});
+  const second=run({op:'next',settings:true}).task;
+  assert.equal(second.planIds.length,2);
+  run({op:'failed',token:second.token,reason:'settings'});
+  assert.deepEqual(run({op:'next',settings:true}).task.planIds,[planId]);
+  assert.equal(s.detailSync.status(owner).waiting,10);
+});

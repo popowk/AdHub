@@ -61,7 +61,7 @@ func pair(ctx context.Context,a Account,interactive bool)error{
 }
 
 var client=&http.Client{Timeout:30*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
-type dailyResult struct{OK bool; Status,Error string; Details []string; History *historyProgress; Task *detailTask; Pending int}
+type dailyResult struct{OK,SettingsQueue bool; Status,Error string; Details []string; History *historyProgress; Task *detailTask; Pending int}
 func post(key string,data []byte)(dailyResult,error){
  return postReport(key,data,"daily")
 }
@@ -94,7 +94,7 @@ func submitReport(key string,data []byte,endpoint string,retries int)(dailyResul
 func syncOne(ctx context.Context,a Account,preview bool)(string,error){
  key,e:=keyring.Get(service,a.ID)
  if e!=nil||len(key)!=64{return "",errors.New("请重新配对当前账户")}
- if err:=verifyForSync(ctx,a,lookup(ctx,a.ID),reenterAd);err!=nil{
+ if err:=verifiedLookup(ctx,a);err!=nil{
   _,_=post(key,[]byte(quote(map[string]string{"account":a.ID,"failure":"login"})))
   return "",err
  }
@@ -103,7 +103,7 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
   var recent []byte
   status,err:=syncLocal(ctx,a,today,preview,func(data []byte)(dailyResult,error){
    receipt,e:=post(key,data)
-   if e==nil&&receipt.History!=nil&&recent==nil{recent=data}
+   if e==nil&&!receipt.SettingsQueue&&receipt.History!=nil&&recent==nil{recent=data}
    return receipt,e
   },collectLocal)
   if recent!=nil&&ctx.Err()==nil{syncSettings(ctx,a,today,key,recent)}
@@ -128,7 +128,7 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
   return finishReports(ctx,a,today,key,"",err)
  }
  result,err:=post(key,withTrace(data,tr))
- if err==nil{syncSettings(ctx,a,today,key,data)}
+ if err==nil&&!result.SettingsQueue{syncSettings(ctx,a,today,key,data)}
  return finishReports(ctx,a,today,key,result.Status+readNote(tr),err)
 }
 func selected(items []Account,ids []string)[]Account{
@@ -178,7 +178,7 @@ func run(daily bool)error{
     draft.notice=""
     if choice.Op!="update"&&choice.Op!="rollback"&&choice.Op!="cancel"{draft.ShareLogins=choice.ShareLogins}
     if e:=draft.editNotes(choice.Notes);e!=nil{warning=e.Error();quick=false;continue}
-    if choice.Op=="scan"||choice.Op=="add"||choice.Op=="source"||choice.Op=="login"||choice.Op=="identify"{
+    if choice.Op=="scan"||choice.Op=="add"||choice.Op=="source"||choice.Op=="login"||choice.Op=="identify"||choice.Op=="view"||choice.Op=="portal"||choice.Op=="recover"{
      if e:=draft.mark(choice.IDs);e!=nil{return e}
      draft.Auto=choice.Auto;draft.Timing=choice.Timing
      quick=false
@@ -186,6 +186,10 @@ func run(daily bool)error{
      draft.repairDraft=choice.Repair
      warning,err=discoverInBackground(ctx,&draft,choice)
      if err!=nil{warning=err.Error()}else if choice.Op=="identify"{draft.notice="已识别登录账号，保留原有备注和勾选。"}
+     if err==nil&&(choice.Op=="view"||choice.Op=="portal"){draft.notice="已返回助手，保留勾选和定时设置。"}
+     if err==nil&&(choice.Op=="add"||choice.Op=="recover"||choice.Op=="scan"){
+      draft.notice="扫描完成。请勾选要同步的账户，点击「保存设置并开始整理」。未保存的选择不会加入定时任务。"
+     }
      if warning!=""{logLine(warning)}
      if ctx.Err()!=nil{return errors.New("已取消扫描")}
      continue
