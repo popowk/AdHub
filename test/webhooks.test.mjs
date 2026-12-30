@@ -16,10 +16,10 @@ const links={
 };
 const account='12345678901234567',today=dayNow(),yesterday=shift(today,-1);
 const config=(kind,more={})=>({op:'save',kind,url:links[kind],enabled:true,recovery:true,idle:0,...more});
-function setup(t){
+function setup(t,initial=Date.now()){
   const dir=mkdtempSync(join(tmpdir(),'adhub-hook-test-')),dbPath=join(dir,'app.sqlite');
   const s=openStore(dbPath),db=new DatabaseSync(dbPath),calls=[];
-  let now=Date.now();
+  let now=initial;
   const api={dbPath,clock:()=>now,request:async (url,opts)=>{
     const payload=JSON.parse(opts.body);
     calls.push({url,opts,text:payload.content?.text??payload.text.content});
@@ -189,4 +189,147 @@ test('a recovered undelivered failure is dropped before retry and is not reporte
   await hooks.tick();assert.match(hooks.status()[0].last.problem,/HTTP 429/);
   desktop('已核对');advance(61000);await hooks.tick();
   assert.equal(calls.length,1);assert.equal(hooks.status()[0].next,null);
+});
+
+const at=clock=>Date.parse(today+'T'+clock+':00+08:00');
+const local={subject:'unassigned',account,platform:'local'},ad={...local,platform:'ad'};
+const plan=(a,day=yesterday,extra={})=>({day,platform:a.platform,account:a.account,level:'plan',
+  objectId:'456789',name:'夏季计划 1234567890',cost:40.05,impressions:1200,clicks:60,conversions:3,...extra});
+const digest=(accounts,extra={})=>({enabled:true,time:'09:00',names:false,accounts,...extra});
+const state=(hooks,kind)=>hooks.status().find(item=>item.kind===kind);
+const daily=(hooks,kind,settings,op='daily')=>hooks.action({kind,op,daily:settings,rev:state(hooks,kind).rev});
+
+test('closed Beijing day, independent preview and delivery across all providers, no duplicate after restart or edit',async t=>{
+  const {hooks,calls,s,advance,start}=setup(t,at('08:59'));
+  const prev=shift(yesterday,-1),other={...local,account:'78912345'};
+  s.importRows([plan(local),plan(local,prev,{cost:20}),plan(ad),plan(ad,prev,{cost:20}),
+    plan(local,yesterday,{level:'material',cost:9000}),plan(other,yesterday,{cost:9000})]);
+  const draft=digest([local,ad]);
+  const {preview}=await daily(hooks,'wecom',draft,'preview');
+  assert.equal(preview.day,yesterday);
+  assert.match(preview.text,/已汇总 2\/2 户/);
+  assert.match(preview.text,/消耗 ¥80.10 · 转化 6 次 · 单次转化成本 ¥13.35/);
+  assert.match(preview.text,/展示 2400 · 点击 120 · 点击率 5.00%/);
+  assert.match(preview.text,/较前日 · 消耗 \+40.10 元/);
+  assert.match(preview.text,/本地推/);assert.match(preview.text,/巨量营销/);
+  assert.doesNotMatch(preview.text,/9000|78912345|123456|夏季计划|成交|回访/);
+  assert.equal(calls.length,0);assert.equal(state(hooks,'wecom').configured,false);
+  for(const kind in links){
+    await hooks.action(config(kind,{enabled:false}));
+    assert(!state(hooks,kind).daily);
+    await daily(hooks,kind,draft);
+    assert.equal(state(hooks,kind).nextReport,at('09:00'));
+  }
+  await hooks.tick();assert.equal(calls.length,0);
+  advance(60000);
+  await Promise.all([hooks.tick(),hooks.tick()]);assert.equal(calls.length,3);
+  for(const c of calls)assert.equal(c.text,preview.text);
+  hooks.close();
+  const fresh=start();
+  await fresh.tick();await daily(fresh,'wecom',{...draft,time:'09:01'});
+  advance(60000);await fresh.tick();assert.equal(calls.length,3);
+  assert.equal(state(fresh,'wecom').nextReport,at('09:01')+86400000);
+  fresh.close();
+});
+
+test('missing desktop receipts wait, distinguish verified zero from unreported and send on arrival',async t=>{
+  const {hooks,calls,db,s,desktop,advance}=setup(t,at('08:59'));
+  desktop('历史补采');desktop('已整理','ad:'+account);
+  s.importRows([plan(local,yesterday,{cost:90})]);
+  db.prepare('INSERT INTO desktop_preview VALUES(?,?,?,?)').run(account,today,'now','{}');
+  const mark=db.prepare('INSERT OR REPLACE INTO desktop_success VALUES(?,?)');
+  mark.run(account,new Date(at('00:00')-1).toISOString());
+  mark.run('ad:'+account,new Date(at('08:30')).toISOString());
+  await hooks.action(config('wecom',{enabled:false}));
+  await daily(hooks,'wecom',digest([local,ad]));
+  advance(60000);await hooks.tick();
+  const r=state(hooks,'wecom').report;
+  assert.equal(calls.length,0);assert(r.waiting);assert.equal(r.missing,1);assert.equal(r.count,1);
+  mark.run(account,new Date(at('09:01')).toISOString());
+  advance(60000);await hooks.tick();
+  assert.equal(calls.length,1);assert.match(calls[0].text,/已汇总 2\/2 户/);
+  assert.match(calls[0].text,/消耗 ¥90.00/);assert.doesNotMatch(calls[0].text,/较前日/);
+  const {preview}=await daily(hooks,'wecom',digest([ad]),'preview');
+  assert.match(preview.text,/昨日无消耗/);assert.match(preview.text,/成本 —/);
+});
+
+test('an unresolved daily gap produces only a clearly labelled subtotal at the cutoff and never a fake zero',async t=>{
+  const {hooks,db,s,calls,advance}=setup(t,at('08:59'));
+  s.importRows([plan(local),plan(ad,yesterday,{cost:980}),plan(ad,shift(yesterday,-1))]);
+  const issue=db.prepare('INSERT INTO sync_issues VALUES(?,?,?,?,?,?,?)');
+  issue.run('local',account,'plan',yesterday,'hour',5,'PRIVATE');
+  issue.run('ad',account,'plan',yesterday,'daily',6,'PRIVATE');
+  await hooks.action(config('feishu',{enabled:false}));
+  await daily(hooks,'feishu',digest([local,ad]));
+  advance(30*60000);await hooks.tick();assert.equal(calls.length,0);
+  advance(60000);await hooks.tick();await hooks.tick();
+  assert.equal(calls.length,1);
+  assert.match(calls[0].text,/已汇总 1\/2 户 · 待核对 1 户/);
+  assert.match(calls[0].text,/已同步小计 · 消耗 ¥40.05/);
+  assert.doesNotMatch(calls[0].text,/PRIVATE|980|较前日/);
+  const {preview}=await daily(hooks,'feishu',digest([ad]),'preview');
+  assert.match(preview.text,/未同步账户不按零消耗/);
+  assert.doesNotMatch(preview.text,/¥0.00|昨日无消耗/);
+});
+
+test('digest retry cannot replay alarms and an alert retry cannot replay a digest',async t=>{
+  const {hooks,desktop,s,calls,advance,api}=setup(t,at('08:59'));
+  s.importRows([plan(local)]);
+  desktop('同步失败','55555555555');
+  for(const k of ['wecom','feishu']){
+    await hooks.action(config(k));await daily(hooks,k,digest([local]));
+  }
+  api.response=url=>{
+    const last=calls.at(-1);
+    if((url===links.wecom)===last.text.includes('投放日报'))return new Response(null,{status:503});
+    return Response.json({code:0,errcode:0});
+  };
+  advance(60000);await hooks.tick();await hooks.tick();
+  assert.equal(calls.length,4);
+  assert.match(state(hooks,'wecom').report.problem,/503/);assert(!state(hooks,'wecom').last.problem);
+  assert.match(state(hooks,'feishu').last.problem,/503/);assert(!state(hooks,'feishu').report.problem);
+  delete api.response;advance(60000);await hooks.tick();await hooks.tick();
+  assert.equal(calls.length,6);
+  assert.match(calls.slice(4).find(c=>c.url===links.wecom).text,/投放日报/);
+  assert.match(calls.slice(4).find(c=>c.url===links.feishu).text,/异常/);
+  assert(hooks.status().filter(r=>r.configured).every(r=>!r.report.problem&&!r.last.problem));
+});
+
+test('selection validates ownership, preserves schedules on alert edits and clears them when the destination changes',async t=>{
+  const {hooks,s,calls,desktop,db,advance}=setup(t,at('08:59'));
+  desktop('已同步');
+  s.importRows([plan(local)]);
+  db.prepare('INSERT INTO desktop_success VALUES(?,?)').run(account,new Date(at('08:00')).toISOString());
+  db.prepare('INSERT INTO desktop_merchants VALUES(?,?,?,?)').run(account,'987654','测试主体','PRIVATE');
+  const scoped={...local,subject:'987654'};
+  const kind='dingtalk';
+  await hooks.action(config(kind));
+  for(const d of [digest([]),digest([local]),digest([scoped,scoped]),digest([scoped],{time:'24:01'}),digest([scoped],{names:1})])
+    await assert.rejects(daily(hooks,kind,d));
+  const {preview}=await daily(hooks,kind,digest([scoped],{names:true}),'preview');
+  assert.match(preview.text,/测试主体/);assert.match(preview.text,/夏季计划/);
+  assert.doesNotMatch(preview.text,/PRIVATE|1234567|987654/);
+  await daily(hooks,kind,digest([scoped],{names:true}));
+  await hooks.action(config(kind,{url:'',enabled:false,rev:state(hooks,kind).rev}));
+  assert(state(hooks,kind).daily.enabled);
+  db.exec("UPDATE desktop_merchants SET merchant='789012',merchantName='OTHER'");
+  advance(31*60000);await hooks.tick();
+  assert.equal(calls.length,1);assert.match(calls[0].text,/账户归属已变/);assert.doesNotMatch(calls[0].text,/OTHER|40.05/);
+  await hooks.action(config(kind,{url:links[kind]+'-new',rev:state(hooks,kind).rev}));
+  assert(!state(hooks,kind).daily&&!state(hooks,kind).report);
+});
+
+test('late subscription starts next Beijing day, missing scopes roll over without stale replay',async t=>{
+  const {hooks,s,calls,advance}=setup(t,at('23:58'));
+  s.importRows([plan(local)]);
+  const kind='wecom';
+  await hooks.action(config(kind,{enabled:false}));
+  await daily(hooks,kind,digest([local],{time:'00:00'}));
+  await hooks.tick();assert.equal(calls.length,0);
+  advance(120000);await hooks.tick();
+  assert.equal(state(hooks,kind).report.day,today);
+  advance(30*60000);await hooks.tick();
+  assert.equal(calls.length,1);assert(calls[0].text.includes(today));assert(!calls[0].text.includes(yesterday));
+  await daily(hooks,kind,digest([],{enabled:false}));
+  advance(86400000);await hooks.tick();assert.equal(calls.length,1);
 });
