@@ -138,7 +138,7 @@ async function start(){
 const ac=()=>accountCenter({data:customers,info,state,api,dialog,modal,heading,field,selectField,dateFields,selectedDates,refresh,toast});
 const an=()=>exploration({state,v,data:insightData,api,heading,filters,field,selectField,pager,pageSize,sorted,dialog,modal,toast,refresh,copy,render,switchSubject});
 const adj=()=>adjustmentCenter({state,data:ledger,info,api,dialog,modal,field,selectField,heading,toast,refresh,pager,copy,dateFields,selectedDates});
-const rp=()=>reportCenter({state,data:analysis,api,heading,filters,pager,copy,refresh,toast,info,field,modal,dialog});
+const rp=()=>reportCenter({state,data:analysis,openDetail,api,heading,filters,pager,copy,refresh,toast,info,field,modal,dialog});
 const ix=()=>insights({v,state,api,heading,filters,field,dialog,modal,render,refresh,toast,pager,pageSize,sorted,showObject});
 const pl=()=>planning({state,book,info,api,heading,field,selectField,dateFields,selectedDates,copy,toast,refresh,pager,dialog,modal});
 const st=()=>studio({info,state,work,v,api,heading,dialog,modal,field,selectField,dateFields,selectedDates,copy,toast,refresh,pager,error});
@@ -532,23 +532,29 @@ function openSource(mode,initial,initialFile){
   };
 }
 let detailRequest=0;
-async function showObject(key,trail=[]){
-  const original=trail.length?null:v.objects.find(o=>o.key===key);
-  if(!original&&!trail.length)return;
-  const {platform:pl,account,objectId}=original||trail.at(-1).query;
-  const query=original?{...activeQuery(),platform:pl,account,objectId}:trail.at(-1).query;
-  const cursor=original?{query}:trail.at(-1);
-  const stack=original?[cursor]:trail,request=++detailRequest,generation=seq;
+function showObject(key){
+  const original=v.objects.find(o=>o.key===key);
+  if(!original)return;
+  const {platform,account,objectId}=original;
+  return showDetail([{query:{...activeQuery(),platform,account,objectId},original}],true);
+}
+function openDetail(query,origin,tab){
+  return showDetail([{query,origin,tab}],true);
+}
+async function showDetail(stack,initial=false){
+  const cursor=stack.at(-1),{query,original}=cursor,{platform:pl,account,objectId}=query;
+  const {origin}=stack[0],request=++detailRequest,generation=seq;
   const one=await api('review?focus=ads&'+new URLSearchParams(query));
-  if(generation!==seq||request!==detailRequest||!original&&!modal.open)return;
-  const item=original||one.objects[0];
+  if(generation!==seq||request!==detailRequest||(!initial&&!modal.open)||(initial&&origin&&modal.open))return;
+  const item=original||one.objects.find(o=>o.platform===pl&&o.account===account&&o.objectId===objectId);
   if(!item)throw Error('所选日期没有对应日报');
-  const top=stack.length===1;
+  const top=stack.length===1,fromList=top&&!origin,metric=origin?'cost':state.metric;
   dialog(item.name,`<div class="between wrap">${platform(pl)}<small>${e(account)} / ${e(objectId)}</small></div>
-    <small>${levels[query.level]} · ${query.start} – ${query.end}</small>${values(one.totals,['cost','impressions','clicks','conversions','cpa','ctr'])}
+    <div class="between wrap"><small>${levels[query.level]} · ${query.start} – ${query.end}</small>
+    ${origin?btn('rp-return','返回'+e(origin),'ChevronLeft','btn'):''}</div>${values(one.totals,['cost','impressions','clicks','conversions','cpa','ctr'])}
     <div class="dl-panel"></div>
-    ${top?`<div class="tools">${btn('pl-new-goal','创建投放目标','Target','btn','data-value="'+e(item.key)+'"')}${btn('adj-new','记录调整','History','btn','data-value="'+e(item.key)+'"')}${query.level==='material'?st().links(item):''}</div>`:''}
-    ${chart(one,state.metric,'detail-plot')}${top?ix().detail(item):''}
+    ${fromList?`<div class="tools">${btn('pl-new-goal','创建投放目标','Target','btn','data-value="'+e(item.key)+'"')}${btn('adj-new','记录调整','History','btn','data-value="'+e(item.key)+'"')}${query.level==='material'?st().links(item):''}</div>`:''}
+    ${origin&&query.start===query.end?'':chart(one,metric,'detail-plot')}${fromList?ix().detail(item):''}
     <details ${state.columns==='crm'?'open':''}><summary>销售回访</summary>${values(one.totals,['leads','qualified','pending','projectCost','quoted','won'])}
     <div class="note">${statusNote(one)}</div></details>${btn('ask-detail','复制此项的 AI 分析指令','Copy','btn primary')}
     <h2>按日明细</h2><div class="scroll"><table><thead><tr><th>日期</th><th>消耗</th><th>点击率</th><th>平台转化</th><th>转化成本</th></tr></thead>
@@ -559,13 +565,13 @@ async function showObject(key,trail=[]){
       cursor.scroll=modal.scrollTop;
       const next={query:{...query,objectId:r.objectId,level:r.level}};
       const index=stack.findIndex(c=>c.query.level===r.level&&c.query.objectId===r.objectId);
-      return showObject(key,index<0?[...stack,next]:stack.slice(0,index+1));
+      return showDetail(index<0?[...stack,next]:stack.slice(0,index+1));
     },
-    reload:()=>showObject(key,stack),
-    back:top?null:()=>showObject(key,stack.slice(0,-1))
+    reload:()=>showDetail(stack),
+    back:top?null:()=>showDetail(stack.slice(0,-1))
   });
   modal.scrollTop=cursor.scroll||0;
-  const plot=$('#detail-plot');draw(plot,one,state.metric);
+  const plot=$('#detail-plot');draw(plot,one,metric);
   modal.querySelector('[data-act=ask-detail]').onclick=()=>copy(promptText(query));
 }
 async function showIdea(id){
@@ -620,7 +626,7 @@ async function showIdea(id){
   if(report)$('#origin-report').onclick=()=>{
     modal.close();
     if(q.subject&&state.subject!==q.subject)switchSubject(q.subject);
-    Object.assign(state,q,{account:q.account||'',reportPeriod:report.period,reportDate:q.end});
+    Object.assign(state,reviewReset,q,{account:q.account||'',reportPeriod:report.period,reportDate:q.end});
     if(state.route==='reports'){window.scrollTo(0,0);refresh(true).catch(error)}
     else location.hash='#reports';
   };
@@ -731,7 +737,10 @@ document.addEventListener('change',ev=>{
   }
   else if(['platform','level','account'].includes(id)){
     if(id==='platform'||id==='level'&&!accounts().some(a=>a.level===value&&a.platform===state.platform&&a.account===state.account))state.account='';
-    state.reportDate='';state.splitTarget='';state.lifeStage='';
+    const keepDate=state.route==='reports'&&id==='level';
+    state.reportDate=keepDate?(analysis?.query?.end||state.reportDate):'';
+    Object.assign(state,{rankSearch:'',rankPage:0,reportWeek:null});
+    state.splitTarget='';state.lifeStage='';
     state[id]=value;
     if(id==='level')resetDates();
   }else return;
@@ -760,6 +769,7 @@ window.addEventListener('hashchange',()=>{
 modal.addEventListener('close',()=>{$('#tip').hidden=true;modal.querySelector('video')?.pause()});
 document.addEventListener('keydown',ev=>{
   if(ev.key==='Escape')document.documentElement.classList.remove('menu');
+  if(ev.key==='Enter'&&!ev.isComposing&&ev.target.id==='rp-search')$('[data-act=rp-search]').click();
   if(ev.key==='Enter'&&!ev.isComposing&&ev.target.id==='pl-search')$('[data-act=pl-search]').click();
   if(ev.key==='Enter'&&!ev.isComposing&&ev.target.id==='st-search')$('[data-act=st-search]').click();
 });
@@ -778,7 +788,8 @@ setInterval(async()=>{
   try{
     const result=await api('suggestions?space='+state.space+'&limit=0');
     if(active!==seq||modal.open)return;
-    const date=$('#rp-date');
+    const date=$('#rp-date'),search=$('#rp-search');
+    if(search&&search.value!==search.defaultValue)return;
     if(reporting&&(document.activeElement?.matches('input,select')||date&&date.value!==date.defaultValue))return;
     const changed=reporting&&(result.revision!==ideas.revision||result.batch!==ideas.batch||result.today!==ideas.today);
     if(changed||result.unread!==ideas.unread||!reporting&&result.last?.at!==ideas.last?.at)await refresh(reporting);

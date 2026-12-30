@@ -465,7 +465,18 @@ dialog.drawer{margin:0 0 0 auto;border-radius:0;max-height:100dvh;height:100dvh;
 .rp-bottom{display:grid;grid-template-columns:1.35fr 1fr;gap:14px}
 .rp-row{border-top:1px solid var(--rule);padding-top:13px;overflow-wrap:anywhere}
 .rp-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:12px}
-.rp-week>div{display:grid;gap:7px;text-align:center;overflow-wrap:anywhere}
+.rp-week-day{width:100%;display:grid;gap:7px;text-align:center;white-space:normal;overflow-wrap:anywhere;justify-content:stretch;border-radius:6px;padding:5px 0}
+.rp-week-day:enabled:is(:hover,:focus-visible){background:var(--side);color:var(--accent)}
+.rp-name{max-width:100%;display:inline;white-space:normal;overflow-wrap:anywhere;text-align:left;font-weight:540;color:var(--accent);line-height:1.6}
+.rp-name:hover{text-decoration:underline}
+.rp-name .icon{width:13px;height:13px;vertical-align:-2px}
+.rp-ranking{scroll-margin-top:68px}
+.rp-ranking td:last-child{max-width:210px;min-width:105px;white-space:normal;overflow-wrap:anywhere}
+.rp-ranking td small{display:block;line-height:1.6}
+.rp-ranking td:nth-child(5){min-width:104px}
+.rp-ranking .rp-tools{min-width:0;max-width:100%;flex-wrap:wrap}
+.rp-tools input{min-width:120px;width:215px;max-width:100%;flex:1 1 145px}
+.rp-controls{scroll-margin-top:68px}
 .rp-week span{height:82px;display:flex;align-items:end;justify-content:center;border-bottom:1px solid var(--line)}
 .rp-week i{display:block;width:34px;max-width:75%;background:var(--violet);border-radius:4px 4px 0 0}
 .rp-week b{font-size:12.5px;font-weight:550}
@@ -482,7 +493,7 @@ dialog.drawer{margin:0 0 0 auto;border-radius:0;max-height:100dvh;height:100dvh;
  .rp-funnel>span+span{border:none;padding:0}
  .rp-bottom{grid-template-columns:minmax(0,1fr)}
  .rp-week{display:flex;flex-direction:column;gap:9px}
- .rp-week>div{grid-template-columns:110px 1fr 80px;align-items:center;text-align:right}
+ .rp-week-day{grid-template-columns:minmax(100px,1fr) 1fr auto;align-items:center;text-align:right}
  .rp-week span{display:none}
  .rp-week small{grid-column:1;grid-row:1;text-align:left}
  .rp-week b{grid-column:2/4}
@@ -497,7 +508,8 @@ dialog.drawer{margin:0 0 0 auto;border-radius:0;max-height:100dvh;height:100dvh;
   .rp-paper .panel{break-inside:avoid;box-shadow:none;overflow:visible}
   .rp-paper .scroll{overflow:visible}
   .rp-paper td,.rp-paper th{font-size:10px;padding:7px 5px;white-space:normal;overflow-wrap:anywhere}
-  .rp-paper .rp-bar{display:none}
+  .rp-paper :is(.rp-bar,.rp-tools,.listfoot .flex,.rp-name .icon){display:none}
+  .rp-paper .rp-ranking td{min-width:0}
   .rp-paper .rp-stat strong{font-size:17px}
   .rp-paper .rp-bottom{display:block}
   .rp-paper .rp-bottom>section+section{margin-top:12px}

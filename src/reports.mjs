@@ -1,5 +1,5 @@
 import {filterAccounts} from './subjects.mjs';
-import { check,date,dayNow,digest,levels,pick,resolveQuery,shift,span } from './domain.mjs';
+import { check,date,dayNow,digest,levels,num,pick,resolveQuery,shift,span } from './domain.mjs';
 
 export function periodEnd(day,period){
   date(day);pick(period,['day','week'],'周期');
@@ -21,7 +21,7 @@ const scopeWhere=(q)=>{
 
 // A job is unique per account, layer and reporting period. Keep unfinished periods
 // queued through midnight, restarts and rollbacks to earlier application versions.
-export function reportStore(db,{write,review,quality,records}){
+export function reportStore(db,{write,review,quality,records,delivery}){
   db.exec(`CREATE TABLE IF NOT EXISTS report_queue(
     space TEXT NOT NULL,level TEXT NOT NULL,platform TEXT NOT NULL,account TEXT NOT NULL,
     period TEXT NOT NULL,ending TEXT NOT NULL,PRIMARY KEY(space,level,platform,account,period,ending)
@@ -76,7 +76,20 @@ export function reportStore(db,{write,review,quality,records}){
        FROM report_periods WHERE ${where} AND period=? AND ending<?
        GROUP BY ending ORDER BY ending DESC LIMIT 90`).all(...args,period,today);
   }
-  function calculate(query,period,today){
+  // Search and pagination only affect the displayed list. Keep the AI snapshot,
+  // comparisons and totals based on the entire period.
+  function ranking(query,objects,options){
+    const find=options.find??'';
+    check(typeof find==='string'&&find.length<=160,'搜索内容过长');
+    const needle=find.trim().toLowerCase(),size=6;
+    const matches=needle?objects.filter(o=>[o.name,o.account,o.objectId].some(s=>s.toLowerCase().includes(needle))):objects;
+    const page=Math.min(num(options.rankPage??0,'页码'),Math.max(0,Math.ceil(matches.length/size)-1));
+    const items=matches.slice(page*size,(page+1)*size).map(o=>({
+      ...briefRow(o),...delivery.coverage(query,o)
+    }));
+    return {count:objects.length,total:matches.length,page,size,find:find.trim(),items};
+  }
+  function calculate(query,period,today,options){
     const v=review(query,true),t=v.totals,b=v.previous;
     const {result:checkup,rows}=quality.inspect(query,today);
     const before=records(query,v.prevStart,v.prevEnd),days=span(query.start,query.end);
@@ -93,7 +106,9 @@ export function reportStore(db,{write,review,quality,records}){
     if(!t.rowCount)notes.push('此周期没有投放记录，请检查日期或同步状态。');
     else{
       notes.push(`已记录 ${t.days}/${days} 天，消耗 ${t.cost.toFixed(2)} 元，平台转化 ${t.conversions} 次。`);
-      if(!t.crmComplete)notes.push(`回访已覆盖 ${t.crmRows}/${t.rowCount} 行，缺失行不按无效处理。`);
+      if(!t.crmComplete){
+        if(t.crmRows||!options)notes.push(`回访已覆盖 ${t.crmRows}/${t.rowCount} 行，缺失行不按无效处理。`);
+      }
       else if(t.pending)notes.push(`有 ${t.pending} 条待核实线索，项目成本仍为暂计。`);
       else notes.push(`已确认 ${t.qualified} 个有效项目，已报价 ${t.quoted} 个，成交 ${t.won} 个。`);
       if(!comparable)notes.push('前后期账户或每日覆盖不完整，暂不计算环比。');
@@ -105,6 +120,7 @@ export function reportStore(db,{write,review,quality,records}){
     const snapshot=digest([period,v.snapshot,checkup.snapshot,deltas,alerts]);
     return {query:v.query,period,snapshot,reviewSnapshot:v.snapshot,totals:t,previous:b,prevStart:v.prevStart,prevEnd:v.prevEnd,
       complete,comparable,deltas,notes,byPlatform:v.byPlatform,quality:checkup.summary,alerts,
+      ...(options?{ranking:ranking(v.query,v.objects,options)}:{}),
       top:v.objects.slice(0,6).map(briefRow),daily:v.daily.map(({day,rowCount,cost,conversions,qualified,won,provisional})=>
         ({day,rowCount,cost:rowCount?cost:null,conversions:rowCount?conversions:null,qualified,won,provisional}))};
   }
@@ -117,7 +133,7 @@ export function reportStore(db,{write,review,quality,records}){
     if(!end)return {space:base.space,period,empty:true,history:[],message:'没有已结束且有报表的周期'};
     check(end<today,'当天或本周尚未结束，请选择已结束周期');
     const start=period==='week'?shift(end,-6):end;
-    const report=calculate({...base,start,end},period,today);
+    const report=calculate({...base,start,end},period,today,web?q:null);
     const suggestions=db.prepare(`SELECT id,status,json_extract(payload,'$.title') title,
       json_extract(payload,'$.reportSnapshot') snapshot FROM ideas WHERE space=?
       AND coalesce(json_extract(payload,'$.query.subject'),'')=? AND json_extract(payload,'$.reportPeriod')=? AND json_extract(payload,'$.query.level')=?

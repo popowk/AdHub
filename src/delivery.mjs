@@ -128,6 +128,25 @@ export function deliveryStore(db,write){
       return {ok:true,counts:c,status:'投放设置 '+c.settings+' · 分时 '+c.hours+' · 关联 '+c.pairs+' · 保留 '+c.kept};
     });
   }
+  // The report only asks about visible rows. Count recorded dates, including
+  // zero-spend days, without loading hourly buckets or the full relationship graph.
+  const hourCount=db.prepare(`SELECT COUNT(DISTINCT day) days FROM breakdowns
+    WHERE space='live' AND dimension='hour' AND level=? AND platform=? AND account=?
+      AND objectId=? AND day BETWEEN ? AND ?`);
+  const linkCount=(by,other)=>db.prepare(`SELECT COUNT(DISTINCT day) linkedDays,
+    COUNT(DISTINCT ${other}) linkedCount,MIN(${other}) firstId FROM plan_media
+    WHERE platform=? AND account=? AND ${by}=? AND day BETWEEN ? AND ?`);
+  const links={plan:linkCount('planId','materialId'),material:linkCount('materialId','planId')};
+  function coverage({space,level,start,end},{platform,account,objectId}){
+    if(space!=='live')return {};
+    const args=[platform,account,objectId,start,end];
+    const hourDays=hourCount.get(level,...args).days;
+    const {linkedDays,linkedCount,firstId}=links[level].get(...args);
+    const onlyPlan=level==='material'&&linkedCount===1?{
+      objectId:firstId,name:nameAt.get(platform,account,'plan',firstId,start,end)?.name||firstId
+    }:null;
+    return {hourDays,linkedDays,linkedCount,onlyPlan};
+  }
   function read(q,daily){
     const {platform,account,objectId,level,start,end}=q,plan=level==='plan';
     const ids=[platform,account],args=[...ids,objectId,start,end];
@@ -156,5 +175,5 @@ export function deliveryStore(db,write){
     for(const run of changes)run();
     return result.counts;
   }
-  return {preview:input=>prepare(input,'web').result,apply,read,inBatch};
+  return {preview:input=>prepare(input,'web').result,apply,read,coverage,inBatch};
 }

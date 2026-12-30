@@ -102,9 +102,9 @@ export function openStore(filename=defaultDB) {
     return result;
   }});
   const quality=qualityStore(db,{catalog,records,journal});
-  const reports=reportStore(db,{write:fn=>within(db,fn),review,quality,records});
   const analysis=analysisStore(db,{write:changed,records,review,rules,catalog,journal});
   const delivery=deliveryStore(db,changed);
+  const reports=reportStore(db,{write:fn=>within(db,fn),review,quality,records,delivery});
   const cpa=cpaService({records,review,rules});
   const detailSync=detailSyncStore(db,{write:changed,ingest,delivery});
   const desktop=desktopStore(db,{detailSync,write:changed,ingest:(rows,source)=>ingest(rows,source,'live',false)});
