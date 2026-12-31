@@ -23,6 +23,9 @@ export function deliveryStore(db,write){
     PRIMARY KEY(platform,account,planId)) STRICT;
     CREATE TABLE IF NOT EXISTS plan_setting_versions(
     id INTEGER PRIMARY KEY,platform TEXT,account TEXT,planId TEXT,at TEXT,source TEXT,config TEXT) STRICT;
+    CREATE TABLE IF NOT EXISTS plan_report_fields(
+    platform TEXT,account TEXT,planId TEXT,day TEXT,at TEXT,config TEXT,
+    PRIMARY KEY(platform,account,planId,day)) STRICT;
     CREATE INDEX IF NOT EXISTS setting_versions ON plan_setting_versions(platform,account,planId,id);
     CREATE TABLE IF NOT EXISTS plan_media(
     platform TEXT,account TEXT,planId TEXT,day TEXT,materialId TEXT,cents INTEGER,impressions INTEGER,
@@ -36,6 +39,30 @@ export function deliveryStore(db,write){
   const archive=db.prepare('INSERT INTO plan_setting_versions(platform,account,planId,at,source,config) VALUES(?,?,?,?,?,?)');
   const prior=db.prepare('SELECT at,source,config FROM plan_setting_versions WHERE platform=? AND account=? AND planId=? ORDER BY id DESC LIMIT 20');
   const fact=db.prepare("SELECT name,cents,impressions,clicks,conversions FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND objectId=? AND day=?");
+  // A dated report describes a particular day. Never write its dimensions
+  // into the management snapshot or use them to infer a budget or a bid.
+  const saveFields=db.prepare(`INSERT INTO plan_report_fields VALUES(?,?,?,?,?,?)
+    ON CONFLICT(platform,account,planId,day) DO UPDATE SET at=excluded.at,config=excluded.config
+    WHERE config<>excluded.config`);
+  const getFields=db.prepare(`SELECT r.* FROM plan_report_fields r JOIN facts f
+    ON f.space='live' AND f.level='plan' AND f.platform=r.platform AND f.account=r.account
+    AND f.objectId=r.planId AND f.day=r.day
+    WHERE r.platform=? AND r.account=? AND r.planId=? AND r.day BETWEEN ? AND ? ORDER BY r.day DESC LIMIT 1`);
+  const dimensions=new Set(['营销场景','投放类型','投放目的','优化目标','出价方式','项目类型','营销目的','投放模式','计费类型','深度转化目标']);
+  function reportFields(owner,rows){
+    check(db.isTransaction&&owner&&Array.isArray(rows),'报表账户或事务不匹配');
+    const ids=owner.startsWith('ad:')?['ad',owner.slice(3)]:['local',owner];
+    let added=0;
+    for(const {objectId,day,reportFields:fields} of rows){
+      if(fields===undefined)continue;
+      const entries=object(fields)?Object.entries(fields).sort():[];
+      check(entries.length&&entries.every(([k,v])=>dimensions.has(k)&&typeof v==='string'&&v.trim()&&v.length<=80&&
+        !/[\x00-\x1f]/.test(v)&&!/^([-—–]+|无|暂无|暂无数据|加载中|全部|未知)$/.test(v.trim())),'项目报表设置字段无效');
+      check(fact.get(...ids,'plan',objectId,day),'报表字段缺少对应项目日报');
+      added+=saveFields.run(...ids,objectId,day,new Date().toISOString(),JSON.stringify(Object.fromEntries(entries))).changes;
+    }
+    return added;
+  }
   const last=db.prepare("SELECT name FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND objectId=? ORDER BY day DESC LIMIT 1");
   const nameAt=db.prepare("SELECT name FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND objectId=? AND day BETWEEN ? AND ? ORDER BY day DESC LIMIT 1");
   const hourly="space='live' AND dimension='hour' AND level='plan' AND platform=? AND account=? AND objectId=? AND day=?";
@@ -170,6 +197,7 @@ export function deliveryStore(db,write){
     const {platform,account,objectId,level,start,end}=q,plan=level==='plan';
     const ids=[platform,account],args=[...ids,objectId,start,end];
     const row=plan&&getConfig.get(...ids,objectId);
+    const report=plan&&getFields.get(...args);
     const hours=db.prepare(`SELECT day,bucket,cents,impressions,clicks,conversions FROM breakdowns
       WHERE space='live' AND dimension='hour' AND level=? AND platform=? AND account=? AND objectId=? AND day BETWEEN ? AND ? ORDER BY day,bucket`).all(level,...args);
     const by=plan?'planId':'materialId',other=plan?'materialId':'planId',next=plan?'material':'plan';
@@ -184,6 +212,7 @@ export function deliveryStore(db,write){
     };
     const snapshot=r=>({at:r.at,source:r.source,fields:JSON.parse(r.config)});
     return {settings:row?snapshot(row):null,
+      ...(report&&{reportSettings:{source:'report',day:report.day,at:report.at,fields:JSON.parse(report.config)}}),
       ...(row&&{previousSettings:prior.all(...ids,objectId).map(snapshot)}),
       hours:hours.map(({cents,...r})=>({...r,cost:cents/100})),related,
       hourly:compare(hours),linked:compare(pairs),basis:'北京时间，差额为明细减同日对象日报。设置为最近采集快照，分时和关联消耗均不计入日报合计。'};
@@ -196,5 +225,5 @@ export function deliveryStore(db,write){
     for(const run of changes)run();
     return result.counts;
   }
-  return {preview:input=>prepare(input,'web').result,apply,read,coverage,inBatch};
+  return {preview:input=>prepare(input,'web').result,apply,read,coverage,inBatch,reportFields};
 }

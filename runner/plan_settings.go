@@ -42,6 +42,69 @@ func managementPage(a Account, primary bool) string {
 
 type settingsPage func(context.Context, Account, bool, []string, *reportRange, map[string]string) ([]configuration, bool)
 
+type reportSetting struct {
+	ObjectID string `json:"objectId"`
+	Day string `json:"day"`
+	Fields map[string]string `json:"reportFields"`
+}
+
+// Only the exact plan and day requested by the server can contribute
+// dimensions. Preserve the separate result of the management list query.
+func matchingFields(t detailTask, rows []reportSetting, found []configuration) []reportSetting {
+	want:=map[string]string{}
+	for _,id:=range t.PlanIDs{
+		if d:=t.ReportDays[id];d>=t.Start&&d<=t.End{want[id]=d}
+	}
+	for _,p:=range found{delete(want,p.PlanID)}
+	var fields []reportSetting
+	for _,r:=range rows{
+		if day,ok:=want[r.ObjectID];!ok||day!=r.Day||len(r.Fields)==0{continue}
+		fields=append(fields,r)
+		delete(want,r.ObjectID)
+	}
+	return fields
+}
+
+func projectFields(ctx context.Context,a Account,today string,t detailTask)[]reportSetting{
+	if !a.isAd(){
+		raw,err:=collectLocal(context.WithValue(ctx,freshHistory{},true),a,today,false,&reportRange{Start:t.Start,End:t.End})
+		var report struct{Project []reportSetting}
+		if err!=nil||json.Unmarshal(raw,&report)!=nil{return nil}
+		return report.Project
+	}
+	if openReportDocument(ctx,dataPage(a),"项目报表")!=nil{return nil}
+	id:=strings.TrimPrefix(a.ID,"ad:")
+	args:=map[string]any{"kind":"days","start":t.Start,"end":t.End,"fields":true}
+	code:="(async()=>{"+collector+"\n"+adReportScript+"\nreturn adReport("+quote(id)+","+quote(today)+","+quote(args)+")})()"
+	var r struct{
+		Account,Kind,Start,End,Metric string
+		Verified bool
+		Rows []struct{PlanID,Day string;ReportFields map[string]string}
+	}
+	if evaluate(ctx,code,&r,60*time.Second)!=nil||!r.Verified||r.Account!=id||r.Kind!="days"||
+		r.Start!=t.Start||r.End!=t.End||r.Metric!="转化数"||len(r.Rows)>30000{return nil}
+	var rows []reportSetting
+	for _,v:=range r.Rows{rows=append(rows,reportSetting{v.PlanID,v.Day,v.ReportFields})}
+	return rows
+}
+
+func addReportFields(parent context.Context,a Account,today string,t detailTask,data json.RawMessage,reason string)(json.RawMessage,string){
+	var result struct {
+		Rows []configuration `json:"rows"`
+		Issues map[string]string `json:"issues"`
+	}
+	if len(data)>0&&json.Unmarshal(data,&result)!=nil{return data,reason}
+	if len(result.Rows)==len(t.PlanIDs){return data,reason}
+	ctx,cancel:=context.WithTimeout(parent,65*time.Second);defer cancel()
+	observed:=matchingFields(t,projectFields(ctx,a,today,t),result.Rows)
+	if len(observed)==0{return data,reason}
+	if result.Rows==nil{result.Rows=[]configuration{}}
+	platform:="local"
+	if a.isAd(){platform="ad"}
+	return json.RawMessage(quote(map[string]any{"kind":"settings","account":strings.TrimPrefix(a.ID,"ad:"),"platform":platform,"verified":true,
+		"start":t.Start,"end":t.End,"rows":result.Rows,"issues":result.Issues,"reportRows":observed})),""
+}
+
 func querySettings(ctx context.Context, a Account, primary bool, ids []string, period *reportRange, issues map[string]string) ([]configuration, bool) {
 	dest := managementPage(a, primary)
 	if dest == "" || openReportDocument(ctx, dest, "投放设置") != nil {

@@ -27,6 +27,7 @@ function diagnostic(d,failed=false){
     if(cause)parts.push('首次异常 '+cause);
     parts.push('已重试 '+(d.attempts-1)+' 次'+(failed?'，本轮未通过':d.alternate?'':'，已恢复'));
   }
+  if(d.first==='example')parts.push('管理页显示示例，已排除');
   if(d.alternate===true&&!failed)parts.push('已用数据中心核对昨日项目');
   if(d.skipped===true)parts.push('今日预览未刷新');
   return [parts.join(' · ')];
@@ -279,6 +280,7 @@ export function desktopStore(db,{write,ingest,detailSync}){
         }
       }
       const {created,updated}=rows.length?ingest(rows,ad?'巨量广告助手 · 竞价项目 · 转化数':'本地推助手 · 项目与视频 · '+data.metric):{created:0,updated:0};
+      if(tracked&&!ad)detailSync.reportFields(account,project);
       let live='';
       if(data.preview!==undefined){
         if(snapshot.project||snapshot.video){

@@ -20,6 +20,7 @@ func TestBoundedRetryAndRedactedReceipt(t *testing.T) {
         {"报表缺少唯一的转化数列","conversion",false,2,3},
         {"项目报表 · 转化列重复","ambiguous",true,4,3},
         {"巨量广告指标缺失","values",false,3,3},
+        {"通投报表 · 项目列表显示示例","example",true,1,1},
         {"账户与任务不符","identity",true,3,1},
         {"报表与指定日期不符","calendar",false,3,1},
     }{
@@ -50,6 +51,12 @@ func TestRecheckTaskAndAlternateAdDaily(t *testing.T) {
     data:=`{"kind":"days","verified":true,"account":"123456","start":"2026-10-08","end":"2026-10-08","metric":"转化数","empty":false,"rows":[{"day":"2026-10-08","planId":"900000001","cents":10,"impressions":50,"clicks":5,"conversions":0}]}`
     got,e:=alternateDaily([]byte(data),a,today,day)
     if e!=nil||strings.Contains(string(got),"preview")||!strings.Contains(string(got),`"objectId":"900000001"`){t.Fatal(string(got),e)}
+    live:=strings.NewReplacer(day,today,`"days"`,`"preview"`).Replace(data)
+    merged,ok:=attachPreview([]byte(live),a,today,got)
+    if !ok||!strings.Contains(string(merged),`"preview":{"project":{"cents":10`)||!strings.Contains(string(merged),`"start":"2026-10-08"`){t.Fatal(string(merged))}
+    for _,bad:=range []string{data,strings.ReplaceAll(live,today,day),strings.ReplaceAll(live,"123456","123457"),strings.ReplaceAll(live,"true","false")}{
+        if _,ok:=attachPreview([]byte(bad),a,today,got);ok{t.Fatal("invalid preview")}
+    }
     for _,pair:=range [][2]string{{"123456","123457"},{"true","false"},{"转化数","点击数"},{"10-08","10-07"},{`"conversions":0`,`"conversions":null`}}{
         if _,e:=alternateDaily([]byte(strings.ReplaceAll(data,pair[0],pair[1])),a,today,day);e==nil{t.Fatal(pair)}
     }

@@ -74,17 +74,19 @@ async function selectReportDates(target,ui){
   throw Error('历史区间未能定位');
 }
 
-// An empty placeholder alone is also rendered during loading. Require all
-// three independent zero metrics and a settled, explicit empty state.
+// An empty placeholder also appears during loading. Require a complete
+// known overview, all zeroes, and the settled empty state on each tab.
 function confirmedEmpty(all,clean){
   const empty=all('.data-wrap-new .oc-empty');
   if(empty.length!==1||clean(empty[0])!=='暂无数据'||all('.data-wrap-new table.ovui-table').length)return false;
   if(all('.ovui-message,.ovui-notification,[role="alert"],.data-wrap-new').some(n=>/失败|超时|错误|无权限|重新登录|重试|频繁|异常/.test(clean(n))))return false;
   const cards=all('.oc-promotion-data-overview-content .oc-statistic').map(n=>n.innerText.trim().split(/\n+/).map(s=>s.trim().replace(/（/g,'(').replace(/）/g,')')));
-  return ['消耗(元)','展示次数','点击次数'].every(label=>{
+  const zero=label=>{
     const hits=cards.filter(c=>c[0]===label);
     return hits.length===1&&/^0(?:\.0+)?$/.test(hits[0][1]);
-  });
+  };
+  return ['消耗(元)','展示次数','点击次数'].every(zero)||
+    cards.length===3&&['消耗(元)','私信留资数','转化成本(元)'].every(zero);
 }
 
 // Split only a rejected read, never an unacknowledged write. Both smaller
@@ -107,6 +109,17 @@ async function readCheckedRange(range,load,depth=0){
 
 // Header cells and values can arrive after the IDs and dates. Do not infer a
 // generic conversion column just because a lead header has not arrived yet.
+function reportFields(labels,cells){
+  const fields={};
+  for(const key of ['营销场景','投放类型','投放目的','优化目标','出价方式','项目类型','营销目的','投放模式','计费类型','深度转化目标']){
+    const i=labels.indexOf(key);
+    if(i<0||i!==labels.lastIndexOf(key)||cells.length!==labels.length)continue;
+    const value=cells[i]?.innerText?.trim()||'';
+    if(value&&value.length<=80&&!/[\u0000-\u001f]/.test(value)&&!/^([-—–]+|无|暂无|暂无数据|加载中|全部|未知)$/.test(value))fields[key]=value;
+  }
+  return Object.keys(fields).length?{reportFields:fields}:{};
+}
+
 function localColumns(labels,dateLabel){
   const normalized=labels.map(s=>s.replace(/[\s\u200b-\u200d\ufeff]/g,'').replace(/（/g,'(').replace(/）/g,')'));
   const one=label=>normalized.indexOf(label)>=0&&normalized.indexOf(label)===normalized.lastIndexOf(label);
@@ -323,7 +336,8 @@ async function collect(account,today,preview=false,history=null,detail=null){
       range??=current;
       requireValue(current.start===range.start&&current.end===range.end,'同步期间日期已变化');
       const [head,sum,...lines]=Array.from(t.rows);
-      const {dateCol,cols,metric:conversion,error}=localColumns(Array.from(head.cells,clean),dateLabel);
+      const labels=Array.from(head.cells,clean);
+      const {dateCol,cols,metric:conversion,error}=localColumns(labels,dateLabel);
       requireValue(!error,name+'报表 · '+error);
       metric??=conversion;
       const values=r=>cols.map((i,k)=>number(text(r.cells[i]),k===0));
@@ -358,7 +372,7 @@ async function collect(account,today,preview=false,history=null,detail=null){
         requireValue(!seen.has(stamp+'/'+id),'重复的日期和对象 ID');
         seen.add(stamp+'/'+id);
         const [cents,impressions,clicks,conversions]=values(r);
-        rows.push({objectId:id,...(hourly?{bucket}:{}),name:label.replace(/\s*ID[:：]\s*\d+\s*$/i,'').replace(/\s*新版$/,'').trim().slice(0,140)||id,
+        rows.push({objectId:id,...(!video&&!detail?reportFields(labels,r.cells):{}),...(hourly?{bucket}:{}),name:label.replace(/\s*ID[:：]\s*\d+\s*$/i,'').replace(/\s*新版$/,'').trim().slice(0,140)||id,
           day,cents,impressions,clicks,conversions});
       }
       if(rows.length>=total)break;
@@ -443,4 +457,4 @@ async function collect(account,today,preview=false,history=null,detail=null){
     return await (history?readCheckedRange(target,load):load(target));
   }catch(e){return {error:((e.level?e.level+'报表 · ':'')+e.message).slice(0,90)}}
 }
-module.exports={localColumns,accountFrom,reportURL,collect,confirmedEmpty,selectReportDates,readCheckedRange};
+module.exports={localColumns,accountFrom,reportURL,collect,confirmedEmpty,selectReportDates,readCheckedRange,reportFields};

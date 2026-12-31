@@ -87,6 +87,14 @@ func readNote(tr readTrace) string {
 // one-day data-center report is acceptable only after its totals, dimensions,
 // account and date have been verified. Never turn a missing cell into zero.
 func alternateDaily(raw json.RawMessage,a Account,today,yesterday string)(json.RawMessage,error){
+    date,e:=time.Parse(time.DateOnly,today)
+    if e!=nil||yesterday!=date.AddDate(0,0,-1).Format(time.DateOnly){return nil,errors.New("数据中心昨日日期不符")}
+    rows,e:=verifiedDay(raw,a,"days",yesterday)
+    if e!=nil{return nil,e}
+    return json.Marshal(map[string]any{"account":a.ID,"today":today,"start":yesterday,"metric":"转化数","project":rows,"video":[]projectRow{}})
+}
+
+func verifiedDay(raw json.RawMessage,a Account,kind,day string)([]projectRow,error){
     var r struct{
         Account,Kind,Start,End,Metric string
         Verified,Empty bool
@@ -95,18 +103,47 @@ func alternateDaily(raw json.RawMessage,a Account,today,yesterday string)(json.R
             Cents,Impressions,Clicks,Conversions *int64
         }
     }
-    invalid:=errors.New("数据中心昨日项目核对失败")
-    date,e:=time.Parse(time.DateOnly,today)
-    if e!=nil||yesterday!=date.AddDate(0,0,-1).Format(time.DateOnly)||!a.isAd()||
-        json.Unmarshal(raw,&r)!=nil||!r.Verified||"ad:"+r.Account!=a.ID||r.Start!=yesterday||r.End!=yesterday||
-        r.Kind!="days"||r.Metric!="转化数"||r.Rows==nil||r.Empty!=(len(r.Rows)==0)||len(r.Rows)>30000{return nil,invalid}
+    invalid:=errors.New("数据中心项目核对失败")
+    if !a.isAd()||json.Unmarshal(raw,&r)!=nil||!r.Verified||"ad:"+r.Account!=a.ID||r.Start!=day||r.End!=day||
+        r.Kind!=kind||r.Metric!="转化数"||r.Rows==nil||r.Empty!=(len(r.Rows)==0)||len(r.Rows)>30000{return nil,invalid}
     rows:=[]projectRow{}
     seen:=map[string]bool{}
     for _,p:=range r.Rows{
-        if p.Day!=yesterday||!valid.MatchString(p.PlanID)||seen[p.PlanID]{return nil,invalid}
+        if p.Day!=day||!valid.MatchString(p.PlanID)||seen[p.PlanID]{return nil,invalid}
         for _,n:=range []*int64{p.Cents,p.Impressions,p.Clicks,p.Conversions}{if n==nil||*n<0{return nil,invalid}}
         seen[p.PlanID]=true
         rows=append(rows,projectRow{ObjectID:p.PlanID,Name:p.Name,Day:p.Day,Cents:*p.Cents,Impressions:*p.Impressions,Clicks:*p.Clicks,Conversions:*p.Conversions})
     }
-    return json.Marshal(map[string]any{"account":a.ID,"today":today,"start":yesterday,"metric":r.Metric,"project":rows,"video":[]projectRow{}})
+    return rows,nil
+}
+
+func attachPreview(raw json.RawMessage,a Account,today string,daily json.RawMessage)(json.RawMessage,bool){
+    rows,e:=verifiedDay(raw,a,"preview",today)
+    var body map[string]json.RawMessage
+    if e!=nil||json.Unmarshal(daily,&body)!=nil||body==nil||string(body["account"])!=quote(a.ID)||string(body["today"])!=quote(today){return nil,false}
+    var project map[string]int64
+    if len(rows)>0{
+        project=map[string]int64{}
+        for _,r:=range rows{
+            for k,v:=range map[string]int64{"cents":r.Cents,"impressions":r.Impressions,"clicks":r.Clicks,"conversions":r.Conversions}{
+                if v>9007199254740991-project[k]{return nil,false}
+                project[k]+=v
+            }
+        }
+    }
+    body["preview"],_=json.Marshal(map[string]any{"project":project,"video":nil})
+    out,e:=json.Marshal(body)
+    return out,e==nil
+}
+
+// Today's table may change during pagination. An unavailable preview must
+// never enter settled history or block an independently verified yesterday.
+func verifiedPreview(parent context.Context,a Account,today string,daily json.RawMessage)(json.RawMessage,bool){
+    ctx,cancel:=context.WithTimeout(parent,45*time.Second);defer cancel()
+    id:=strings.TrimPrefix(a.ID,"ad:")
+    if !a.isAd()||!valid.MatchString(id)||openReportDocument(ctx,dataPage(a),"数据中心")!=nil{return nil,false}
+    code:="(async()=>{"+collector+"\n"+adReportScript+"\nreturn adReport("+quote(id)+","+quote(today)+",{kind:'preview',start:"+quote(today)+",end:"+quote(today)+"})})()"
+    var raw json.RawMessage
+    if evaluate(ctx,code,&raw,35*time.Second)!=nil{return nil,false}
+    return attachPreview(raw,a,today,daily)
 }

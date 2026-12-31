@@ -53,8 +53,12 @@ async function readSettings(account,ids,modern,ad=false,period=null,issues={}){
   }
   const cleanPage=()=>verified()&&datesOK()&&!busy()&&head()&&
     !all('[role="alert"],.ovui-message,.ovui-notification').some(n=>/失败|错误|超时|权限|重试|频繁/.test(text(n)));
+  const example=r=>text(r).includes('这里是一个项目标题');
+  // Never treat onboarding examples, including their illustrative budgets,
+  // as project records. An empty promotion card can still have a search box.
   const empty=()=>!lines().length&&all('.ovui-table__container.is-empty,.oc-empty')
-    .some(n=>/暂无(?:符合要求的)?项目/.test(text(n)));
+    .some(n=>/暂无(?:符合要求的)?项目/.test(text(n))||
+      n.matches('.ovui-table__container.is-empty')&&/投放升级/.test(text(n))&&/立即创建/.test(text(n)));
   if(!await wait(()=>cleanPage()&&(lines().length||empty()),16))return [];
   await pause(600);
   // The default management list may omit older plans. Only use the
@@ -75,7 +79,7 @@ async function readSettings(account,ids,modern,ad=false,period=null,issues={}){
     for(const type of ['keydown','keyup'])input.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
     searching=id;searched.add(id);
     await pause(850);
-    const ready=()=>cleanPage()&&(lines().some(r=>text(r).includes(id))||empty());
+    const ready=()=>cleanPage()&&(lines().some(r=>!example(r)&&text(r).includes(id))||empty());
     if(!await wait(ready,10))return false;
     await pause(400);
     return ready();
@@ -86,6 +90,7 @@ async function readSettings(account,ids,modern,ad=false,period=null,issues={}){
     if(!labels)break;
     const cell=(r,k)=>labels.indexOf(k)===labels.lastIndexOf(k)?r.cells[labels.indexOf(k)]:null;
     const idOf=r=>{
+      if(example(r))return null;
       const matches=[...text(cell(r,'项目名称')).matchAll(/(?:^|\s|项目)ID\s*[:：]\s*([1-9]\d{4,24})(?!\d)/ig)];
       const separate=text(cell(r,'项目ID')).replace(/^ID\s*[:：]\s*/i,'');
       if(labels.includes('项目ID')&&(!/^[1-9]\d{4,24}$/.test(separate)||matches.some(m=>m[1]!==separate)))return null;
@@ -155,7 +160,7 @@ async function readSettings(account,ids,modern,ad=false,period=null,issues={}){
     if(!wanted.size||!cleanPage())break;
     const next=!searching&&first&&all('.oc-pagination .ovui-page-turner__item').find(n=>text(n)===String(page+1));
     if(!next){
-      if(empty()||first)for(const id of wanted)issues[id]??='unavailable';
+      if(empty()||first||lines().some(example))for(const id of wanted)issues[id]??='unavailable';
       const id=period&&[...wanted].find(id=>!searched.has(id)&&issues[id]!=='incomplete');
       if(id&&await search(id))continue;
       break;

@@ -29,6 +29,13 @@ test('empty reports require an explicit placeholder and three zero counters, wit
     const old=data[key];data[key]=invalid;assert.equal(check(),false);data[key]=old;
   }
   data['.oc-promotion-data-overview-content .oc-statistic'].pop();assert(!check());
+  const key='.oc-promotion-data-overview-content .oc-statistic';
+  const leads=['消耗(元)\n0.00\n0.00%','私信留资数\n0\n0.00%','转化成本（元）\n0.00\n0.00%'];
+  data[key]=leads;assert(check());
+  for(const other of [[...leads,'展示次数\n2'],[leads[0],leads[1],leads[1]],[leads[0],'私信留资数\n1',leads[2]],
+    [leads[0],leads[1],'转化成本(元)\n--'],['消耗(元)\n1.00',...leads.slice(1)]]){
+    data[key]=other;assert(!check());
+  }
 });
 
 function picker(start,end,reuse=false){

@@ -95,6 +95,7 @@ var adReportScript string
 type detailTask struct {
 	Kind, Start, End, PlanID, Token string
     PlanIDs []string
+    ReportDays map[string]string
 }
 
 func (t detailTask) validFor(ad bool,today string) bool {
@@ -131,7 +132,11 @@ func detailProblem(msg string) string {
 // left over from another report must never determine the next report.
 func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
     if !t.validFor(a.isAd(),today){return nil,"calendar"}
-    if t.Kind=="settings"{return collectSettings(ctx,a,t,querySettings)}
+    if t.Kind=="settings"{
+        data,reason:=collectSettings(ctx,a,t,querySettings)
+        if len(t.ReportDays)==0||ctx.Err()!=nil||reason!=""&&reason!="settings"&&reason!="loading"{return data,reason}
+        return addReportFields(ctx,a,today,t,data,reason)
+    }
     return readRange(ctx,a,today,t)
 }
 func readRange(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
@@ -190,7 +195,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(string,bool)
         if settingBatches<2 {
             if end,ok:=ctx.Deadline();ok&&time.Until(end)>45*time.Second{settings=true}
         }
-        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings})
+        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true}
 		if r.Task==nil{return r.Status,r.Pending>0}
         t:=*r.Task
