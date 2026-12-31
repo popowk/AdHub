@@ -40,21 +40,31 @@ func managementPage(a Account, primary bool) string {
 	return ads + "cdp_promotion/promote-manage/project?advid=" + id + "&from=%2Flamp%2Fpc%2Fhome"
 }
 
-type settingsPage func(context.Context, Account, bool, []string, *reportRange) ([]configuration, bool)
+type settingsPage func(context.Context, Account, bool, []string, *reportRange, map[string]string) ([]configuration, bool)
 
-func querySettings(ctx context.Context, a Account, primary bool, ids []string, period *reportRange) ([]configuration, bool) {
+func querySettings(ctx context.Context, a Account, primary bool, ids []string, period *reportRange, issues map[string]string) ([]configuration, bool) {
 	dest := managementPage(a, primary)
 	if dest == "" || openReportDocument(ctx, dest, "投放设置") != nil {
 		return nil, false
 	}
 	id := strings.TrimPrefix(a.ID, "ad:")
 	args := []string{quote(id), quote(ids), quote(primary), quote(a.isAd()), quote(period)}
-	code := "(async()=>{" + collector + "\n" + settingScript + "\nreturn readSettings(" + strings.Join(args, ",") + ")})()"
-	var conf []configuration
-	if evaluate(ctx, code, &conf, 42*time.Second) != nil || conf == nil {
+	code := "(async()=>{" + collector + "\n" + settingScript + "\nconst issues={};const rows=await readSettings(" + strings.Join(args, ",") + ",issues);return {rows,issues}})()"
+	var result struct {
+		Rows   []configuration
+		Issues map[string]string
+	}
+	if evaluate(ctx, code, &result, 42*time.Second) != nil || result.Rows == nil {
 		return nil, false
 	}
-	return conf, true
+	// Keep only bounded reasons for requested IDs. No page text travels with a report.
+	rank := map[string]int{"unavailable": 1, "settingsDate": 2, "incomplete": 3}
+	for _, id := range ids {
+		if reason := result.Issues[id]; rank[reason] > rank[issues[id]] {
+			issues[id] = reason
+		}
+	}
+	return result.Rows, true
 }
 
 func collectSettings(parent context.Context, a Account, t detailTask, read settingsPage) (json.RawMessage, string) {
@@ -68,6 +78,7 @@ func collectSettings(parent context.Context, a Account, t detailTask, read setti
 		platform = "ad"
 	}
 	rows := []configuration{}
+	issues := map[string]string{}
 	remaining := append([]string(nil), t.PlanIDs...)
 	loaded := false
 	// Try both product views without a date filter first. Reopen the document
@@ -78,7 +89,7 @@ func collectSettings(parent context.Context, a Account, t detailTask, read setti
 				break
 			}
 			scope, stop := context.WithTimeout(ctx, 44*time.Second)
-			found, ok := read(scope, a, primary, remaining, period)
+			found, ok := read(scope, a, primary, remaining, period, issues)
 			stop()
 			if !ok {
 				continue
@@ -93,6 +104,7 @@ func collectSettings(parent context.Context, a Account, t detailTask, read setti
 					return nil, "project"
 				}
 				delete(wanted, p.PlanID)
+				delete(issues, p.PlanID)
 				rows = append(rows, p)
 			}
 			remaining = remaining[:0]
@@ -106,9 +118,9 @@ func collectSettings(parent context.Context, a Account, t detailTask, read setti
 	if !loaded {
 		return nil, "loading"
 	}
-	if len(rows) == 0 {
+	if len(rows) == 0 && len(issues) == 0 {
 		return nil, "settings"
 	}
 	return json.RawMessage(quote(map[string]any{"kind": "settings", "verified": true, "platform": platform,
-		"account": strings.TrimPrefix(a.ID, "ad:"), "start": t.Start, "end": t.End, "rows": rows})), ""
+		"account": strings.TrimPrefix(a.ID, "ad:"), "start": t.Start, "end": t.End, "rows": rows, "issues": issues})), ""
 }

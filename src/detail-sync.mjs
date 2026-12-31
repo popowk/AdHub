@@ -5,6 +5,8 @@ import {meaningfulSettings} from './delivery.mjs';
 
 const labels={settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
 const reasons={conversion:'转化列未加载',ambiguous:'转化列重复',values:'指标数值未加载',project:'报表中未匹配到该项目',
+  range:'平台限制分日查询跨度',unavailable:'管理列表未显示该计划',incomplete:'项目可见，但未读取到可核对的设置',reviewed:'日报差异已处理，待重新核对明细',
+  settingsDate:'管理页未开放历史日期',platform:'平台提示报表加载失败',
   rejected:'工作台未通过明细校验',settings:'未读到计划设置',identity:'账户未通过核对',calendar:'日期未通过核对',columns:'报表字段或口径异常',pages:'翻页不完整',
   totals:'合计与明细不符',loading:'报表未就绪',timeout:'读取超时',filter:'未确认唯一项目筛选',empty:'有投放但报表未返回对应明细',
   daily:'未找到对应日报',report:'平台报表未通过核对',network:'工作台未确认接收'};
@@ -66,7 +68,9 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     const {platform,account}=accountOf(owner),through=lastDay(),ad=platform==='ad';
     const facts=base.all(platform,account,through).filter(r=>valid(r.plan));
     const from=shift(through,-748),map=new Map(rows.all(owner).map(r=>[[r.kind,r.day,r.plan].join('/'),r]));
-    const status={total:0,hours:0,pairs:0,waiting:0,expired:0,from,through,events:events.all(owner)};
+    const status={total:0,hours:0,pairs:0,waiting:0,paused:0,expired:0,from,through,events:events.all(owner)};
+    const kept=new Set(db.prepare("SELECT day,objectId FROM desktop_differences WHERE owner=? AND kept=1 AND level='plan'")
+      .all(owner).map(r=>r.day+'/'+r.objectId));
     const pending={days:[],hours:[],pairs:[],settings:[]},reviews=new Map();
     status.ready=0;status.nextRetry=null;status.issues=[];
     const now=Date.now();
@@ -76,6 +80,9 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         status[kind]++;return;
       }
       if(prev?.attempt){
+        if((kind==='hours'||kind==='pairs')&&prev.reason==='totals'&&kept.has(r.day+'/'+r.plan)){
+          status.paused++;return;
+        }
         status.waiting++;
         const issue=labels[kind]+' · '+r.day+' · '+(reasons[prev.reason]||reasons.report);
         status.issue??=issue;
@@ -84,7 +91,9 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         else status.ready++;
         if(kind!=='settings'&&!ad&&needsReview(prev.reason)){
           const prior=map.get('recheck/'+r.day+'/');
-          if(!prior||prior.due<=now){
+          // Pre-review receipts contain only a log message. Request one
+          // fresh report to populate the comparison, then resume cooldown.
+          if(!prior||prior.due<=now||prior.stamp==='ok'){
             if(!reviews.has(r.day))reviews.set(r.day,{day:r.day,plan:'',attempt:prior?.attempt||0,targets:new Map()});
             reviews.get(r.day).targets.set(r.plan,signature(r));
           }
@@ -147,16 +156,17 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     const kinds=['hours','pairs','days'].filter(k=>pending[k].length);
     // Immediately revisit the affected date after a recheck or an explicit
     // retry. Keep the underlying lists in descending date order for batching.
-    const firstOf=k=>pending[k].find(r=>r.priority)??pending[k][0];
+    const firstOf=k=>pending[k].find(r=>r.priority)??pending[k].find(r=>!r.attempt)??pending[k][0];
     kinds.sort((a,b)=>{
       const x=firstOf(a),y=firstOf(b);
       return Number(y.priority)-Number(x.priority)||x.attempt-y.attempt||y.day.localeCompare(x.day);
     });
     if(!kinds.length){
-      const count=2*status.total-status.hours-status.pairs+(ad?749-status.days:0);
+      const count=2*status.total-status.hours-status.pairs-status.paused+(ad?749-status.days:0);
       const due=settings===true||settings==='status'?status.settingsDue:0;
       const note=due?'设置待补或刷新 '+due+' 个计划':'';
-      return {ok:true,status:[count?'明细待重试 '+count+' 组':'',note].filter(Boolean).join(' · ')||'可查明细已核对',pending:count+due};
+      const paused=status.paused?'保留工作台日报，暂停核对 '+status.paused+' 组':'';
+      return {ok:true,status:[count?'明细待重试 '+count+' 组':'',note,paused].filter(Boolean).join(' · ')||'可查明细已核对',pending:count+due};
     }
     const kind=kinds[0],candidates=pending[kind],first=firstOf(kind);
     const size=first.attempt?1:kind==='days'?30:7,end=first.day;
@@ -184,6 +194,26 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       db.prepare('DELETE FROM detail_state WHERE owner=?').run(owner);
     }
   }
+  function reviewed(owner,level,day,plan,decision,message){
+    check(db.isTransaction,'差异确认和明细进度必须一起保存');
+    if(level==='plan'){
+      const t=ticket.get(owner);
+      if(t){
+        const spec=JSON.parse(t.spec);
+        if(spec.kind==='recheck'&&spec.start===day||['hours','pairs'].includes(spec.kind)&&
+          spec.items.some(i=>i.plan===plan&&i.day===day))unlock.run(owner);
+      }
+      if(decision==='resume'){
+        db.prepare("UPDATE detail_state SET due=0 WHERE owner=? AND day=? AND plan=? AND kind IN ('hours','pairs') AND reason='totals'").run(owner,day,plan);
+      }else if(decision==='platform'){
+        // Wake only the affected plan. Let the new details reconcile before
+        // requesting another daily recheck, which could repeat the old error.
+        db.prepare(`UPDATE detail_state SET due=0,reason='reviewed' WHERE owner=? AND day=? AND plan=?
+          AND kind IN ('hours','pairs') AND reason IN ('totals','daily')`).run(owner,day,plan);
+      }
+    }
+    return record(owner,message);
+  }
   function checkRecheck(owner,token,day,projects){
     const t=ticket.get(owner);
     check(t&&typeof token==='string'&&t.token===token&&t.expires>Date.now(),'复核任务已失效，请重新领取');
@@ -204,7 +234,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     unlock.run(owner);
     // One immediate detail retry. Persistent differences, including protected
     // corrections, cannot trigger a tight read/recheck loop.
-    save.run(owner,'recheck',day,'','ok',0,Date.now()+6*3600000,'');
+    save.run(owner,'recheck',day,'','compared',0,Date.now()+6*3600000,'');
     db.prepare("UPDATE detail_state SET due=0 WHERE owner=? AND day=? AND kind IN ('hours','pairs') AND reason IN ('totals','daily')").run(owner,day);
     return record(owner,'复核日报 · '+day+' · '+summary);
   }
@@ -242,14 +272,17 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         }
         const counts=settings.length?delivery.inBatch({platform,account,settings},owner):{settings:0,kept:0};
         let missed=0;
+        const issues=new Set();
         for(const r of items){
           const saved=current.get(...ids,r.plan),fresh=settings.find(v=>v.planId===r.plan);
           const ok=saved?.source==='web'||fresh&&saved&&Object.entries(fresh.fields).every(([k,v])=>JSON.parse(saved.config)[k]===v.trim());
-          if(!ok)missed++;
-          done(r,ok?'':'settings');
+          const problem=v.issues?.[r.plan];
+          const reason=['settingsDate','incomplete','unavailable'].includes(problem)?problem:'settings';
+          if(!ok){missed++;issues.add(reasons[reason])}
+          done(r,ok?'':reason);
         }
         return record(owner,title+' · 核对 '+(items.length-missed)+' / '+items.length+' 个计划，写入 '+counts.settings+
-          (counts.kept?'，保护原设置 '+counts.kept:'')+(missed?'，未读全 '+missed+' 个，下次重试':''));
+          (counts.kept?'，保护原设置 '+counts.kept:'')+(missed?'，未读全 '+missed+' 个，下次重试 · '+[...issues].join('、'):''));
       }
       check(kind!=='recheck','复核需提交完整日报');
       const v=input.report;
@@ -341,5 +374,5 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         (c.different?'，同日有差额 '+c.different+' 组':'')+(errors.length?'，待重试 '+errors.length+' 组 · '+errors.slice(0,2).join('；'):''));
     });
   }
-  return {call,status:owner=>inspect(owner).status,reset,checkRecheck,finishRecheck};
+  return {call,status:owner=>inspect(owner).status,reset,reviewed,checkRecheck,finishRecheck};
 }

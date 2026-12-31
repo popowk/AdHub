@@ -1,5 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {check,dayNow,shift,date,normalize,digest} from './domain.mjs';
+import {dailyDifferences} from './daily-differences.mjs';
+import {visible} from './subjects.mjs';
 
 // The standard date picker exposes 750 dates including today. Only settled
 // days are tracked. A gap in coverage is different from a day with no spend.
@@ -64,7 +66,11 @@ export function desktopStore(db,{write,ingest,detailSync}){
   db.exec("CREATE TABLE IF NOT EXISTS desktop_success(account TEXT PRIMARY KEY,at TEXT NOT NULL) STRICT");
   db.exec("INSERT OR IGNORE INTO desktop_success SELECT account,max(at) FROM desktop_logs WHERE status GLOB '20??-??-?? 至 *' GROUP BY account");
   const good=db.prepare('SELECT at FROM desktop_success WHERE account=?');
-  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName,loginId,loginRemark FROM desktop_links LEFT JOIN desktop_merchants USING(account) LEFT JOIN desktop_logins USING(account) ORDER BY merchantName,merchant,account').all().map(t=>({...t,lastDaily:good.get(t.account)?.at,history:history(t.account),detailProgress:detailSync.status(t.account),preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
+  const differences=dailyDifferences(db,{write,ingest,detailSync});
+  const list=()=>db.prepare('SELECT account,expires,last,status,merchant,merchantName,accountName,loginId,loginRemark FROM desktop_links LEFT JOIN desktop_merchants USING(account) LEFT JOIN desktop_logins USING(account) ORDER BY merchantName,merchant,account').all()
+    .filter(t=>visible({platform:t.account.startsWith('ad:')?'ad':'local',account:t.account.replace(/^ad:/,'')}))
+    .map(t=>({...t,lastDaily:good.get(t.account)?.at,history:history(t.account),detailProgress:detailSync.status(t.account),
+      differences:differences.summary(t.account),preview:current(t.account),logs:recent.all(t.account).map(x=>({...x,details:JSON.parse(x.details)}))}));
   // Login notes belong to an explicitly selected set of paired advertisers.
   // Never infer login membership from a merchant name or a numeric ID alone.
   function saveLogin({id,remark,accounts,previous,priorRemark}){
@@ -137,6 +143,7 @@ export function desktopStore(db,{write,ingest,detailSync}){
     }
     if(op==='revoke'){
       detailSync.reset(account,true);
+      differences.remove(account);
       db.prepare('DELETE FROM desktop_coverage WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_logs WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_success WHERE account=?').run(account);
@@ -249,14 +256,17 @@ export function desktopStore(db,{write,ingest,detailSync}){
       for(const [level,block] of Object.entries(byLevel)){
         for(const old of previous.all(account,platform,raw,level,data.start,end)){
           const key=old.day+'/'+old.objectId,entry=block.get(key);
-          if(!entry){preserve(old,'本次报表未返回，保留原记录');continue}
+          if(!entry){differences.observe(account,old,null);preserve(old,'本次报表未返回，保留原记录');continue}
           const current=stamp(old);
+          const protectedRow=current!==old.stamp&&current!==entry.stamp;
+          const proposed=protectedRow?normalize(entry.row):null;
+          differences.observe(account,old,proposed,data.metric);
           if(current===entry.stamp){
             if(!recheck&&old.stamp===null)own.run(account,level,old.day,old.objectId,current);
             skipped++;block.delete(key);continue;
           }
-          if(current!==old.stamp){
-            const n=normalize(entry.row);
+          if(protectedRow){
+            const n=proposed;
             const diff=Object.entries({name:'名称',cents:'消耗',impressions:'展示',clicks:'点击',conversions:'转化'}).filter(([key])=>old[key]!==n[key]).map(([,label])=>label);
             preserve(old,(old.stamp?'人工更正':'其他来源')+'，保留原'+diff.join('、'));
             block.delete(key);
@@ -326,5 +336,5 @@ export function desktopStore(db,{write,ingest,detailSync}){
     }
     return {start,end,days,level,total:total(rows),groups:[...groups.values()].map(g=>({...g,total:total(g.rows)}))};
   }
-  return {list,link,owner,receive,failure,statistics,saveLogin,syncLogin};
+  return {list,link,owner,receive,failure,statistics,saveLogin,syncLogin,differences};
 }

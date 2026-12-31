@@ -13,6 +13,7 @@ import (
  "net/http"
  "os"
  "path/filepath"
+ "slices"
  "strings"
  "time"
 
@@ -23,8 +24,24 @@ const service="AdHub Runner · ad.tmd.pet"
 type Config struct{Timing; Items,Catalog []Account; Profiles []Profile; Auto,ShareLogins bool; Path string
  // Transient controller state is never persisted in accounts.json.
  pendingLocal map[string][]Account
+ newAccounts map[string]bool
+ unsaved bool
  noteDirty,repairDraft bool
  notice string
+}
+// Compare against the saved catalog, not the last redraw of the controller.
+// Returning from a second scan, an account view or login identification
+// must not clear the warning about unsaved selections.
+func (draft *Config) compareSaved(saved Config){
+ draft.unsaved=draft.repairDraft||draft.Timing!=saved.Timing||draft.Auto!=saved.Auto||draft.ShareLogins!=saved.ShareLogins||
+  !slices.Equal(draft.Catalog,saved.Catalog)||!slices.Equal(draft.Profiles,saved.Profiles)
+ for _,rows:=range draft.pendingLocal{if len(rows)>0{draft.unsaved=true}}
+ known:=map[string]bool{}
+ for _,a:=range saved.Catalog{known[a.key()+"/"+a.Merchant]=true}
+ draft.newAccounts=map[string]bool{}
+ for _,a:=range draft.Catalog{
+  if a.confirmed()&&!known[a.key()+"/"+a.Merchant]{draft.newAccounts[a.key()]=true}
+ }
 }
 var dir string
 func logLine(msg string){
@@ -174,6 +191,7 @@ func run(daily bool)error{
    quick:=len(os.Args)<2||os.Args[1]!="--updated"
    var choice Choice
    for {
+    draft.compareSaved(cfg)
     choice,err=choose(ctx,draft.Catalog,warning,draft,quick,len(cfg.Catalog)>0)
     if err!=nil{return err}
     draft.notice=""

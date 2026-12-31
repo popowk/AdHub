@@ -30,6 +30,14 @@ async function adReport(account,today,request){
   const buttons=key=>all('button').filter(n=>clean(n)===key);
   const click=n=>{checkAccount();n.click()};
   const current=()=>readDate('开始时间')===start&&readDate('结束时间')===end;
+  const warning=()=>{
+    const failures=all('[role="alert"],.ovui-message,.ovui-notification').map(clean)
+      .filter(s=>/失败|不支持|错误|超时|权限|超过|重试|频繁/.test(s));
+    if(!failures.length)return '';
+    if(failures.some(s=>/权限|登录/.test(s)))return '报表权限异常';
+    return failures.every(s=>/^(?:获取表格数据失败[，,:：！!。]?)?分日查询[，,]?时间跨度不能超过(?:90|「90」)天[！!。]?$/.test(s))?
+      '分日查询跨度受限':'广告报表加载异常';
+  };
   const labels=()=>[...(header()?.cells||[])].map(clean);
   const num=(n,cash=false)=>{
     const s=text(n).replace(/[,，¥￥\s]/g,'');
@@ -56,7 +64,7 @@ async function adReport(account,today,request){
     checkAccount();
     // Data Center opens on 30 days. Activating hourly first triggers a
     // platform error (7-day limit) and can leave the old daily table visible.
-    const setRange=()=>selectReportDates({start,end},{all,click,wait,checkAccount,readDate,fieldName,busy,pause,maxDays:hours?7:30});
+    const setRange=(range={start,end})=>selectReportDates(range,{all,click,wait,checkAccount,readDate,fieldName,busy,pause,maxDays:hours?7:30});
     if(hours&&!current()){
       await setRange();
       await wait(()=>current()&&header()&&!busy(),'分时查询日期未就绪');
@@ -90,7 +98,7 @@ async function adReport(account,today,request){
       await wait(()=>active()==='1'&&!busy(),'报表第一页未就绪');
     }
     const output=[],seen=new Set(),totals=[0,0,0,0];
-    let previous='',grand,expected,columnKey,resized=false;
+    let previous='',grand,expected,columnKey,resized=false,requeried=false;
     for(let page=1;page<=3000;page++){
       if(page>1){
         const next=pg(page);
@@ -117,7 +125,24 @@ async function adReport(account,today,request){
       },'广告报表未就绪或翻页未完成');
       const {summary,cols,rows,count,key}=table;
       checkAccount();assert(current()&&count<=30000,'报表日期或条数超出范围');
-      assert(!all('[role="alert"],.ovui-message,.ovui-notification').some(n=>/失败|不支持|错误|超时|权限|超过|重试/.test(text(n))),'广告报表加载异常');
+      const problem=warning();
+      if(problem==='分日查询跨度受限'&&page===1&&!requeried&&expected===undefined){
+        // A long calendar jump can leave a 90-day warning over a short
+        // result. Never accept that table, even when the target dates match.
+        // Perform a fresh, short query and require a second clean result.
+        requeried=true;
+        await wait(()=>{checkAccount();return !warning()&&!busy()&&current()},problem,8000);
+        const nextDay=new Date(Date.parse(end)+86400000).toISOString().slice(0,10);
+        const anchor=start!==end?end:nextDay<today?nextDay:new Date(Date.parse(start)-86400000).toISOString().slice(0,10);
+        await setRange({start:anchor,end:anchor});
+        await wait(()=>{checkAccount();return !busy()&&header()&&readDate('开始时间')===anchor&&readDate('结束时间')===anchor},problem);
+        await pause(600);
+        assert(!warning(),warning()||problem);
+        await setRange();
+        await pause(850);
+        page=0;continue;
+      }
+      assert(!problem,problem);
       const index=k=>{const i=cols.indexOf(k);assert(i>=0&&cols.lastIndexOf(k)===i,'报表缺少唯一的'+k+'列');return i};
       const dimensions=pairs?['时间-天','素材类型','素材ID','项目ID','素材名称','素材内容']:['项目ID','项目名称','时间-天',...hours?['时间-小时']:[]];
       const dims=cols.slice(0,index('消耗(元)'));
@@ -167,7 +192,7 @@ async function adReport(account,today,request){
       if(seen.size>=expected)break;
     }
     assert(seen.size===expected&&totals.every((v,i)=>v===grand[i]||i===0&&Math.abs(v-grand[i])<=Math.floor(expected/2)),'广告报表明细与合计不符');
-    checkAccount();assert(current(),'日期已改变');
+    checkAccount();assert(current(),'日期已改变');assert(!busy()&&!warning(),warning()||'广告报表未就绪');
     return {account,kind,start,end,planId:'',rows:output,metric:'转化数',verified:true,empty:expected===0};
   }catch(e){return {error:e.message.slice(0,90)}}
 }

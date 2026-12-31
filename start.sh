@@ -7,8 +7,11 @@ shopt -s nullglob
 if [[ -n "${ADHUB_NODE:-}" && -x "$ADHUB_NODE" ]]; then
   nodes=("$ADHUB_NODE")
 else
-  mapfile -t panel < <(printf '%s\n' /www/server/nodejs/{v,}26.*/bin/node | sort -Vr)
-  nodes=("$PWD/.node/node" "${panel[@]}" /www/server/nodejs/bin/node "$(command -v node || true)" /usr/local/bin/node /usr/bin/node)
+  nodes=("$PWD/.node/node")
+  while IFS= read -r candidate; do
+    [[ -z "$candidate" ]] || nodes+=("$candidate")
+  done <<< "$(printf '%s\n' /www/server/nodejs/{v,}26.*/bin/node | sort -Vr)"
+  nodes+=(/www/server/nodejs/bin/node "$(command -v node || true)" /usr/local/bin/node /usr/bin/node)
 fi
 for node in "${nodes[@]}"; do
   [[ -x "$node" && -f "$node" ]] || continue

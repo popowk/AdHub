@@ -3,7 +3,7 @@ import { $,e,btn,badge,icon,platform,levels,channels,empty,dateTime } from './vi
 
 export function management({info,state,jobs,api,heading,field,selectField,dialog,refresh,modal,copy,toast}){
   const oauth=info.oauth,u=info.updates;
-  const upstream=connections({info,dialog,modal,api,refresh,copy,toast});
+  const upstream=connections({info,state,dialog,modal,api,refresh,copy,toast});
   const ids=()=>`<datalist id="account-list">${[...new Set([...oauth.accounts,...info.live.map(x=>x.account)])]
     .map(id=>`<option value="${e(id)}"></option>`).join('')}</datalist>`;
   const configured=oauth.configured&&location.origin===new URL(oauth.redirect).origin;

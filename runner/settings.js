@@ -1,5 +1,6 @@
-// Only read visible settings. Do not follow campaign links or touch inputs.
-async function readSettings(account,ids,modern,ad=false,period=null){
+// Read-only list filters and the detail drawer. No campaign editing controls.
+async function readSettings(account,ids,modern,ad=false,period=null,issues={}){
+  if(!Array.isArray(ids)||!ids.length||ids.length>8||ids.some(id=>typeof id!=='string'||!/^[1-9]\d{4,24}$/.test(id)))return [];
   const text=n=>n?.innerText?.trim()||'';
   const visible=n=>n?.getClientRects().length&&getComputedStyle(n).visibility!=='hidden';
   const all=(s,node=document)=>Array.from(node.querySelectorAll(s)).filter(visible);
@@ -23,7 +24,7 @@ async function readSettings(account,ids,modern,ad=false,period=null){
       (url.searchParams.get('isOC')==='1')===modern&&url.searchParams.getAll('isOC').length<=1;
   };
   const head=()=>all('.ovui-table__head-wrapper table.ovui-table tr')
-    .map(r=>Array.from(r.cells,n=>text(n).replace(/[\s\u200b]/g,'').replace(/[（(]元[）)]$/,'')))
+    .map(r=>Array.from(r.cells,n=>text(n).replace(/[\s\u200b-\u200d\ufeff]/g,'').replace(/[（(]元[）)]$/,'')))
     .find(h=>h.includes('项目名称')&&h.indexOf('项目名称')===h.lastIndexOf('项目名称'));
   const lines=()=>all('.ovui-table__body-wrapper table.ovui-table tr').filter(r=>!r.closest('.info-drawer'));
   const wanted=new Set(ids),settings=[];
@@ -45,23 +46,57 @@ async function readSettings(account,ids,modern,ad=false,period=null){
         checkAccount:()=>{if(!verified())throw Error('账户已切换')},
         wait:async(fn,msg,ms=9000)=>{const value=await wait(fn,Math.ceil(ms/250));if(!value)throw Error(msg);return value}
       });
-    }catch{return []}
+    }catch(err){
+      if(verified()&&/^平台未开放该日期/.test(err.message))for(const id of wanted)issues[id]='settingsDate';
+      return [];
+    }
   }
-  if(!await wait(()=>verified()&&datesOK()&&!busy()&&head()&&lines().length,16))return [];
+  const cleanPage=()=>verified()&&datesOK()&&!busy()&&head()&&
+    !all('[role="alert"],.ovui-message,.ovui-notification').some(n=>/失败|错误|超时|权限|重试|频繁/.test(text(n)));
+  const empty=()=>!lines().length&&all('.ovui-table__container.is-empty,.oc-empty')
+    .some(n=>/暂无(?:符合要求的)?项目/.test(text(n)));
+  if(!await wait(()=>cleanPage()&&(lines().length||empty()),16))return [];
   await pause(600);
+  // The default management list may omit older plans. Only use the
+  // unambiguous list search box, and still require the full ID on the row.
+  const searchField=()=>all('.oc-input-group input').filter(n=>
+    n.type==='text'&&!n.disabled&&!n.readOnly&&!n.closest('form,table,.info-drawer,[role=dialog],[contenteditable=true]')&&
+    /^(输入名称或ID后回车搜索|输入项目ID或名称后回车搜索)$/i.test(n.placeholder.replace(/\s/g,'')));
+  const searched=new Set();
+  let searching='';
+  async function search(id){
+    const fields=searchField(),input=fields[0];
+    if(!cleanPage()||fields.length!==1||input.value&&input.value!==searching)return false;
+    input.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,id);
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+    await pause(200);
+    if(!verified()||!datesOK()||!input.isConnected||input.value!==id||searchField()[0]!==input)return false;
+    for(const type of ['keydown','keyup'])input.dispatchEvent(new KeyboardEvent(type,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
+    searching=id;searched.add(id);
+    await pause(850);
+    const ready=()=>cleanPage()&&(lines().some(r=>text(r).includes(id))||empty());
+    if(!await wait(ready,10))return false;
+    await pause(400);
+    return ready();
+  }
   for(let page=1;page<=150&&wanted.size;page++){
-    if(!verified()||!datesOK()||busy())return [];
+    if(!cleanPage())return [];
     const labels=head();
     if(!labels)break;
     const cell=(r,k)=>labels.indexOf(k)===labels.lastIndexOf(k)?r.cells[labels.indexOf(k)]:null;
     const idOf=r=>{
       const matches=[...text(cell(r,'项目名称')).matchAll(/(?:^|\s|项目)ID\s*[:：]\s*([1-9]\d{4,24})(?!\d)/ig)];
-      return matches.length===1?matches[0][1]:null;
+      const separate=text(cell(r,'项目ID')).replace(/^ID\s*[:：]\s*/i,'');
+      if(labels.includes('项目ID')&&(!/^[1-9]\d{4,24}$/.test(separate)||matches.some(m=>m[1]!==separate)))return null;
+      return matches.length>1?null:matches[0]?.[1]||separate||null;
     };
     const first=idOf(lines()[0]||{cells:[]});
     for(const row of lines()){
       const planId=idOf(row);
-      if(!wanted.has(planId)||!verified()||!datesOK()||!row.isConnected||lines().filter(r=>idOf(r)===planId).length!==1)continue;
+      if(!wanted.has(planId)||searching&&planId!==searching||!cleanPage()||!row.isConnected||
+        row.cells.length!==labels.length||lines().filter(r=>idOf(r)===planId).length!==1)continue;
+      issues[planId]='incomplete';
       const fields={};
       for(const label of [...allowed,'项目设置']){
         const value=text(cell(row,label)).replace(/\n保$/,'');
@@ -117,12 +152,17 @@ async function readSettings(account,ids,modern,ad=false,period=null){
         settings.push({planId,fields});wanted.delete(planId);
       }
     }
-    if(!wanted.size||!first||!verified()||!datesOK())break;
-    const next=all('.oc-pagination .ovui-page-turner__item').find(n=>text(n)===String(page+1));
-    if(!next)break;
+    if(!wanted.size||!cleanPage())break;
+    const next=!searching&&first&&all('.oc-pagination .ovui-page-turner__item').find(n=>text(n)===String(page+1));
+    if(!next){
+      if(empty()||first)for(const id of wanted)issues[id]??='unavailable';
+      const id=period&&[...wanted].find(id=>!searched.has(id)&&issues[id]!=='incomplete');
+      if(id&&await search(id))continue;
+      break;
+    }
     next.click();
     if(!await wait(()=>!busy()&&lines().length&&idOf(lines()[0])&&idOf(lines()[0])!==first))break;
     await pause(350);
   }
-  return verified()&&datesOK()?settings:[];
+  return cleanPage()?settings:[];
 }
