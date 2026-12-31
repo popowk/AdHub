@@ -50,6 +50,10 @@ async function advertising(id,today,yesterday,search,preview){
      const labels=Array.from(h.cells,label);
      const cols=['消耗(元)','展示数','点击数','转化数'].map(k=>labels.indexOf(k));
      const key=[h,s,...rows].map(text).join('\n');
+     if(rows.some(r=>text(r).includes('这里是一个项目标题'))){
+       if(key===stable)throw Error('项目列表显示示例');
+       stable=key;await pause(250);continue;
+     }
      const empty=/总计\s*0\s*项/.test(text(s))&&!rows.length&&document.body.innerText.includes('暂无项目');
      const complete=cols.every(i=>i>=0)&&rows.length&&[s,...rows].every(r=>cols.every(i=>/\d/.test(text(r.cells[i]))));
      if((empty||complete)&&key===stable){candidate={h,labels,s,rows};break}

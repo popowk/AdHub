@@ -56,6 +56,7 @@ func reportCode(err error) string {
 		return ""
 	}
 	for _, rule := range []struct{ match, code string }{
+        {"项目列表显示示例","example"},
 		{"登录", "identity"}, {"权限", "identity"}, {"账户", "identity"},
 		{"转化列重复", "ambiguous"}, {"转化列未加载", "conversion"}, {"缺少唯一的转化数列","conversion"},
         {"缺少唯一的线索留资数", "conversion"}, {"指标值未加载","values"}, {"指标缺失","values"},

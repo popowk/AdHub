@@ -369,3 +369,52 @@ test('ad history reads the next untouched window before automated retries, but h
   assert.equal(manual.start,first.end);
   assert.equal(manual.end,manual.start);
 });
+
+test('ad history catch-up keeps new hourly tasks available for the next regular run',t=>{
+  const {run,commit,next,status}=open(t,'ad');
+  const first=next();
+  commit(first,[{...row,day:first.end}]);
+  const second=run({op:'next',historyOnly:true,settings:true}).task;
+  assert.equal(second.kind,'days');
+  assert.equal(second.end,shift(first.start,-1));
+  run({op:'failed',token:second.token,reason:'report'});
+  assert.equal(status().days,30);
+  assert.equal(next().kind,'hours');
+});
+
+test('new client can combine explicitly retried continuous days without marking a failed range complete',t=>{
+  const {s,run,owner,status}=open(t,'ad');
+  const claim=()=>run({op:'next',retryRanges:true}).task;
+  const first=claim();
+  run({op:'failed',token:first.token,reason:'report'});
+  s.detailSync.reset(owner,false,true);
+  const retry=claim();
+  assert.equal(retry.start,first.start);assert.equal(retry.end,first.end);
+  run({op:'failed',token:retry.token,reason:'range'});
+  assert.equal(status().days,0);
+  assert.equal(claim().end,shift(first.start,-1));
+});
+
+test('verified report dimensions stay bound to the plan and day, independently of manual settings',t=>{
+  const {s,run,read,status}=open(t);
+  s.importRows([daily]);
+  const task=run({op:'next',settings:true}).task;
+  assert.deepEqual(task.reportDays,{[planId]:day});
+  const fields={营销场景:'线索收集',投放类型:'标准投放'};
+  const report={objectId:planId,day,reportFields:fields};
+  const send=reportRows=>run({op:'commit',token:task.token,report:{...task,platform:'local',account,verified:true,rows:[],reportRows}});
+  for(const bad of [[{...report,objectId:other}],[{...report,day:shift(day,-1)}],[report,report],
+    [{...report,reportFields:{出价:'8 元'}}],[{...report,reportFields:{投放类型:'--'}}]])assert.throws(()=>send(bad));
+  assert.equal(read().delivery.reportSettings,undefined);
+  send([report]);
+  assert.equal(status().reportOnly,1);
+  assert.equal(status().settings,0);
+  assert.equal(status().settingsDue,1);
+  assert.equal(read().delivery.settings,null);
+  assert.deepEqual(read().delivery.reportSettings.fields,fields);
+  const manual={platform:'local',account,settings:[{planId,fields:{出价:'25 元'}}]};
+  s.delivery.apply({...manual,...s.delivery.preview(manual)});
+  assert.equal(read().delivery.settings.fields.出价,'25 元');
+  assert.equal(read().delivery.reportSettings.day,day);
+  assert.equal(status().reportOnly,0);
+});

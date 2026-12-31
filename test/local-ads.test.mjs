@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
 import {openStore} from '../src/store.mjs';
 import {dayNow,shift} from '../src/domain.mjs';
-import {accountFrom,reportURL} from '../runner/local-report.cjs';
+import {accountFrom,reportURL,reportFields} from '../runner/local-report.cjs';
 const account='9999123400000001',today=dayNow(),yesterday=shift(today,-1);
 const row={day:yesterday,objectId:'9999123456789000001',name:'示例',cents:301,impressions:85,clicks:6,conversions:1};
 const data={account,start:shift(today,-6),today,metric:'线索留资数(计费时间)',project:[row],video:[{...row,objectId:'9999123456789000002'}]};
@@ -16,6 +16,20 @@ function setup(t){
   store.desktop.link({op:'pair',account,fingerprint});
   return {store,auth,send:v=>store.desktop.receive(auth,v)};
 }
+test('dated project fields are allowlisted, scoped, and never overwrite a budget',t=>{
+  const cols=['营销场景','投放类型','其他','预算','出价方式','出价方式'];
+  const cells=['收集线索','标准投放','不提交','123','A','B'].map(innerText=>({innerText}));
+  const pick=reportFields(cols,cells);
+  assert.deepEqual(pick,{reportFields:{营销场景:'收集线索',投放类型:'标准投放'}});
+  assert.deepEqual(reportFields(cols,cells.slice(1)),{});
+  const {send,store}=setup(t);
+  send({...data,historyVersion:1,project:[{...row,...pick}]});
+  const read=()=>store.review({account,platform:'local',level:'plan',objectId:row.objectId,start:yesterday,end:yesterday}).delivery;
+  assert.deepEqual(read().reportSettings.fields,pick.reportFields);
+  assert.equal(read().settings,null);
+  assert.throws(()=>send({...data,historyVersion:1,project:[{...row,cents:2,reportFields:{预算:'2'}}]}),/字段/);
+  assert.deepEqual(read().reportSettings.fields,pick.reportFields);
+});
 test('local ads recognizes only an unambiguous account from the trusted portal',()=>{
   const url=reportURL(account);
   assert.equal(accountFrom(url),account);

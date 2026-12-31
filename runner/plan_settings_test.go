@@ -9,6 +9,14 @@ import (
 	"testing"
 )
 
+func TestReportFieldsMatchDayAndPlan(t *testing.T) {
+	task:=detailTask{Start:"2026-03-01",End:"2026-03-12",PlanIDs:[]string{"12345","12346"},ReportDays:map[string]string{
+		"12345":"2026-03-12","12346":"2026-03-12","99999":"2026-03-12"}}
+	fields:=map[string]string{"营销场景":"线索"}
+	rows:=[]reportSetting{{"12345","2026-03-01",fields},{"12346","2026-03-12",fields},{"99999","2026-03-12",fields},{"12345","2026-03-12",fields}}
+	found:=matchingFields(task,rows,[]configuration{{"12346",map[string]string{"出价":"5"}}})
+	if len(found)!=1||found[0].ObjectID!="12345"||found[0].Day!=task.End{t.Fatal(found)}
+}
 func TestPlanSettingsQueue(t *testing.T) {
 	const one, two = "900000000000000001", "900000000000000002"
 	a := Account{ID: "ad:12345", Title: "测试", Merchant: "ad:测试"}

@@ -130,14 +130,17 @@ func syncOne(ctx context.Context,a Account,preview bool)(string,error){
  data,tr,err:=readVerified(ctx,preview,nil,func(parent context.Context,includeToday bool)(json.RawMessage,error){
   return collectAdvertising(parent,a,today,includeToday)
  },waitRetry)
- if err!=nil&&ctx.Err()==nil&&retrySettled(err){
+ if err!=nil&&ctx.Err()==nil&&(retrySettled(err)||reportCode(err)=="example"){
   now,_:=time.Parse(time.DateOnly,today)
   day:=now.AddDate(0,0,-1).Format(time.DateOnly)
   task:=detailTask{Kind:"days",Start:day,End:day}
   raw,reason:=readRange(ctx,a,today,task)
   if reason==""{
    if daily,e:=alternateDaily(raw,a,today,day);e==nil{
-    data=daily;tr.Alternate=true;err=nil
+    data=daily;tr.Alternate=true;tr.Skipped=preview;err=nil
+    if preview{
+     if live,ok:=verifiedPreview(ctx,a,today,daily);ok{data=live;tr.Skipped=false}
+    }
    }
   }
  }

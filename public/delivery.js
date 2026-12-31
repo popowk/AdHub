@@ -4,10 +4,11 @@ const money=v=>fmt('cost',v);
 const note=(total,days)=>`<div class="note dl-coverage">已关联 ${total.days} / ${days} 个有日报的日期 · 明细 ${money(total.cost)} · 同日差额 ${total.gap>0?'+':''}${money(total.gap)}</div>`;
 const missing=(title,how)=>`<div class="dl-empty"><strong>${title}</strong><div class="note">${how}</div></div>`;
 function settings(view){
-  const s=view.delivery.settings;
-  if(!s)return missing('还没有投放设置快照','助手会按计划 ID 分批读取历史计划的可见设置，进度见「数据来源」。平台已隐藏的设置可以在下方补录。');
+  const s=view.delivery.settings,report=view.delivery.reportSettings;
   const history=view.delivery.previousSettings||[];
   const fieldList=entry=>Object.entries(entry.fields).map(([key,v])=>'<div><dt>'+e(key)+'</dt><dd>'+e(v)+'</dd></div>').join('');
+  const observed=report?`<div class="note">项目报表 · ${e(report.day)} · 所选时段内最近可核对的字段${s?'':'。管理页未返回设置，预算、出价等信息仍待补充。'}</div><div class="dl-settings"><section><dl>${fieldList(report)}</dl></section></div>`:'';
+  if(!s)return observed||missing('还没有投放设置快照','助手会按计划 ID 分批读取历史计划的可见设置，进度见「数据来源」。平台已隐藏的设置可以在下方补录。');
   const past=history.map(r=>`<details class="dl-import"><summary>${e(r.at.slice(0,4))}/${dateTime(r.at)} · ${r.source==='runner'?'助手采集':'网页补录'}</summary><div class="dl-settings"><section><dl>${fieldList(r)}</dl></section></div></details>`).join('');
   const fields=new Map(Object.entries(s.fields));
   const groups=[
@@ -25,7 +26,7 @@ function settings(view){
     }).join('')}</dl></section>`;
   };
   return `<div class="note">${s.source==='runner'?'助手采集':'网页补录'} · 最近保存于 ${e(s.at.slice(0,4))}/${dateTime(s.at)} · 仅代表保存时的可见设置，历史投放可能不同。</div>
-    <div class="dl-settings">${groups.map(section).join('')}${section(['其他设置',...fields.keys()])}</div>${past?'<h3>历史设置快照</h3>'+past:''}`;
+    <div class="dl-settings">${groups.map(section).join('')}${section(['其他设置',...fields.keys()])}</div>${observed}${past?'<h3>历史设置快照</h3>'+past:''}`;
 }
 function linked(view){
   const {related,linked}=view.delivery,plan=view.query.level==='plan',label=plan?'视频素材':'广告计划';
@@ -100,7 +101,7 @@ function parse(text,query){
 export function bindDelivery(root,view,{api,open,reload,back,state}){
   const plan=view.query.level==='plan',d=view.delivery;
   const tabs=plan?{settings:'投放设置',hours:'分时消耗',related:'素材消耗'}:{related:'关联广告计划',hours:'分时消耗'};
-  state.tab??=plan?(d.settings?'settings':d.related.length?'related':d.hours.length?'hours':'settings'):'related';
+  state.tab??=plan?(d.settings||d.reportSettings?'settings':d.related.length?'related':d.hours.length?'hours':'settings'):'related';
   state.day??='';
   root.innerHTML=`<div class="between wrap"><div class="seg">${Object.entries(tabs).map(([k,title])=>`<button type="button" data-dl-tab="${k}">${title}${k==='related'&&d.related.length?' '+d.related.length:''}</button>`).join('')}</div>
     ${back?'<button type="button" class="btn" data-up>返回'+levels[plan?'material':'plan']+'</button>':''}</div>

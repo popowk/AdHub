@@ -51,9 +51,13 @@ async function adReport(account,today,request){
     assert(/^[1-9]\d{4,24}$/.test(s),'报表缺少完整项目或素材 ID');
     return s;
   };
+  const extra=['项目类型','营销目的','优化目标','投放模式','营销场景','计费类型','深度转化目标'];
+  const enrich=kind==='days'&&request.fields===true;
+  const restore=[];
   try{
-    assert(['days','hours','pairs'].includes(kind)&&/^\d{4}-\d\d-\d\d$/.test(start)&&/^\d{4}-\d\d-\d\d$/.test(end)
-      &&start<=end&&end<today&&Date.parse(end)-Date.parse(start)<(kind==='days'?30:7)*86400000,'报表日期或维度无效');
+    const preview=kind==='preview'&&start===today&&end===today;
+    assert((preview||['days','hours','pairs'].includes(kind)&&end<today)&&/^\d{4}-\d\d-\d\d$/.test(start)&&/^\d{4}-\d\d-\d\d$/.test(end)
+      &&start<=end&&Date.parse(end)-Date.parse(start)<(kind==='days'?30:7)*86400000,'报表日期或维度无效');
     const entry=await wait(()=>{
       if(!identity()||location.pathname!=='/statistics_pages/ad_report/data-center/report')return;
       const menus=all('.ovui-menu-item .oc-side-bar-item').filter(n=>clean(n)===name);
@@ -70,7 +74,7 @@ async function adReport(account,today,request){
       await wait(()=>current()&&header()&&!busy(),'分时查询日期未就绪');
     }
     const required=pairs?['素材ID','素材类型','项目ID','时间-天']:['项目ID','时间-天',...hours?['时间-小时']:[]];
-    if(required.some(k=>!labels().includes(k))||!hours&&labels().includes('时间-小时')){
+    if(enrich||required.some(k=>!labels().includes(k))||!hours&&labels().includes('时间-小时')){
       if(buttons('展开自定义').length===1)click(buttons('展开自定义')[0]);
       const toggle=async(key,on)=>{
         if(labels().includes(key)===on)return;
@@ -86,6 +90,16 @@ async function adReport(account,today,request){
       };
       if(!hours)await toggle('时间-小时',false);
       for(const k of required)await toggle(k,true);
+      // Add only project-level labels. Unit bids, targeting dimensions and
+      // personal identifiers would change the grain of the report.
+      if(enrich)for(const k of extra){
+        if(labels().includes(k))continue;
+        const controls=all('label.ovui-checkbox').filter(n=>clean(n)===k);
+        const box=controls.length===1&&controls[0].querySelector('input[type="checkbox"]');
+        if(!box||box.disabled||box.checked)continue;
+        restore.push(()=>toggle(k,false));
+        await toggle(k,true);
+      }
     }
     await setRange();
     await pause(850);
@@ -144,7 +158,7 @@ async function adReport(account,today,request){
       }
       assert(!problem,problem);
       const index=k=>{const i=cols.indexOf(k);assert(i>=0&&cols.lastIndexOf(k)===i,'报表缺少唯一的'+k+'列');return i};
-      const dimensions=pairs?['时间-天','素材类型','素材ID','项目ID','素材名称','素材内容']:['项目ID','项目名称','时间-天',...hours?['时间-小时']:[]];
+      const dimensions=pairs?['时间-天','素材类型','素材ID','项目ID','素材名称','素材内容']:['项目ID','项目名称','时间-天',...hours?['时间-小时']:[],...extra];
       const dims=cols.slice(0,index('消耗(元)'));
       assert(required.every(k=>dims.includes(k))&&dims.every(k=>dimensions.includes(k)),'报表维度包含额外分组');
       const indices=fields.map(index),values=r=>indices.map((i,j)=>num(r.cells[i],j===0));
@@ -187,7 +201,8 @@ async function adReport(account,today,request){
         // video. Reconcile the complete report first, emit video edges only.
         if(pairs&&!isVideo)continue;
         const label=pairs?'素材名称':'项目名称',name=cols.includes(label)?text(get(label)).slice(0,120):'';
-        output.push({day,planId,cents,impressions,clicks,conversions,...hours?{bucket}:{},...pairs?{materialId}:{},...name&&name!=='-'?{name}:{}});
+        output.push({day,planId,cents,impressions,clicks,conversions,...hours?{bucket}:{},...pairs?{materialId}:{},
+          ...enrich?reportFields(cols,r.cells):{},...name&&name!=='-'?{name}:{}});
       }
       if(seen.size>=expected)break;
     }
@@ -195,4 +210,5 @@ async function adReport(account,today,request){
     checkAccount();assert(current(),'日期已改变');assert(!busy()&&!warning(),warning()||'广告报表未就绪');
     return {account,kind,start,end,planId:'',rows:output,metric:'转化数',verified:true,empty:expected===0};
   }catch(e){return {error:e.message.slice(0,90)}}
+  finally{for(const undo of restore.reverse())try{checkAccount();await undo()}catch{break}}
 }
