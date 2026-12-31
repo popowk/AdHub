@@ -70,7 +70,7 @@ if(empty){
   q('#repair').closest('label').hidden=true;
 }
 const profiles=data.profiles?.length?data.profiles:[{ID:'',Name:'默认账号'}];
-const boxes=[],groups=[],notes=new Map();
+const boxes=[],groups=[],notes=new Map(),summaries=[];
 const dialog=q('#noteDialog'),noteInput=q('#noteValue');
 q('#closeNote').onclick=()=>dialog.close();
 q('#clearNote').onclick=()=>{noteInput.value='';noteInput.setCustomValidity('');noteInput.focus()};
@@ -140,7 +140,15 @@ function refresh(){
     all.hint.textContent=n+' / '+children.length+' 户';
   }
   const subjects=new Set([...used.values()].map(b=>b.merchant));
+  for(const {tag,profile,index} of summaries){
+    const items=boxes.filter(b=>b.profile===profile);
+    const local=items.filter(b=>!b.account.startsWith('ad:'));
+    const describe=list=>list.filter(b=>b.checked).length+' / '+list.length;
+    tag.textContent='登录账号 '+(index+1)+' · 本地推已选 '+describe(local)+' · 巨量广告已选 '+describe(items.filter(b=>b.account.startsWith('ad:')));
+  }
+  const pending=boxes.filter(b=>data.newAccounts?.[b.value]&&!b.checked&&!b.disabled).length;
   q('#picked').textContent='已选 '+subjects.size+' 个主体 · '+used.size+' 个广告账户';
+  if(pending)q('#picked').textContent+=' · 新发现未选 '+pending+' 户';
 }
 for(const [index,p] of profiles.entries()){
   const head=document.createElement('div'),title=document.createElement('b'),scan=document.createElement('button');
@@ -148,7 +156,7 @@ for(const [index,p] of profiles.entries()){
   const userInfo=data.identities?.[p.ID]||{},fallback=index?'登录账号 '+(index+1):'默认账号';
   const labels=[userInfo.Nickname,userInfo.Mobile,userInfo.Tail&&'登录 ID 尾号 '+userInfo.Tail].filter(Boolean);
   const tag=document.createElement('small');
-  tag.textContent='巨量登录账号 '+(index+1)+' · '+data.items.filter(a=>a.profile===p.ID).length+' 个广告账户';
+  summaries.push({tag,profile:p.ID,index});
   head.className='login';identity.className='identity';identity.append(tag,title,detail);
   identify.className='identify';identify.textContent='识别账号';identify.onclick=()=>finish('identify',p.ID);
   const edit=noteButton(p,'login:'+p.ID,labels.join(' · ')||fallback,value=>{
@@ -201,9 +209,10 @@ for(const [index,p] of profiles.entries()){
       const item=document.createElement('div');item.className='account';sec.append(item);
       const b=line('',false,item),original=a.name||a.id.replace(/^ad:/,'');
       b.checked=a.active;b.value=p.ID?p.ID+':'+a.id:a.id;
+      b.profile=p.ID;
       a.Remark=a.remark||'';
       item.append(noteButton(a,'account:'+b.value,original+' · '+a.id.replace(/^ad:/,''),value=>{
-        b.caption.textContent=(value||original)+(a.kind?' · '+a.kind:'');
+        b.caption.textContent=(data.newAccounts?.[b.value]?'新发现 · ':'')+(value||original)+(a.kind?' · '+a.kind:'');
         if(value&&value!==original){
           const sub=document.createElement('small');sub.className='original';sub.textContent=original;b.caption.append(sub);
         }
@@ -230,7 +239,7 @@ if(data.recoverable?.length){
   q('#list').prepend(group);
 }
 refresh();
-let timer,remaining=7,dirty=!!data.noteDirty;
+let timer,remaining=7,dirty=!!(data.noteDirty||data.unsaved);
 q('#controls').addEventListener('input',()=>{dirty=true});
 window.offerUpdate=v=>{
   if(window.result)return;
@@ -252,8 +261,8 @@ window.updateDone=msg=>{
 
 function finish(op,profile="",source=""){
   clearInterval(timer);
+  if(dirty&&['update','rollback','cancel'].includes(op)&&!confirm('扫描结果或设置尚未保存。继续操作可能丢失本次修改。确认继续？'))return;
   if(op==='update'){
-    if(dirty&&!confirm('更新成功会重启助手，未保存的修改会丢失。继续更新？'))return;
     q('#controls').inert=true;
     q('#update').disabled=q('#rollback').disabled=true;
     q('#updateState').textContent='正在检查正式版。如有新版，将下载、校验并重启助手…';

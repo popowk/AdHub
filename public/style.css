@@ -230,6 +230,11 @@ dialog.drawer{margin:0 0 0 auto;border-radius:0;max-height:100dvh;height:100dvh;
 .sync-events>div+div{border-top:1px solid var(--rule)}
 .sync-events time{color:var(--muted);font-variant-numeric:tabular-nums;margin-right:10px}
 .detail-progress .link{white-space:normal}
+.daily-notice{display:flex;gap:4px 14px;flex-wrap:wrap;margin-block:5px}
+.daily-compare{display:grid;grid-template-columns:minmax(40px,.6fr) repeat(2,minmax(0,1fr));gap:5px 10px;background:var(--side);padding:10px 12px;margin:10px 0;border-radius:8px;font-variant-numeric:tabular-nums;text-align:right}
+.daily-compare>:nth-child(3n+1){text-align:left}
+.daily-compare strong{color:var(--accent)}
+#daily-differences .d-actions{margin-top:10px}
 #account-list{display:none}
 @media(max-width:640px){
   .setting-line .tools{gap:7px}

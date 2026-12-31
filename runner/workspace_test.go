@@ -128,6 +128,29 @@ func TestUpgradedWorkbench(t *testing.T){
    r:=out.Rows[0]
    if r.PlanID!="9000000000000000001"||r.Cents!=72||kind=="hours"&&r.Bucket!="08"||kind=="pairs"&&r.MaterialID!="9000000000000000002"{t.Fatal("advertiser, video or time scope",kind,r)}
   }
+  // A stale range warning must trigger a new short query. A persistent
+  // error, even over a table with correct-looking numbers, is still a failure.
+  for _,mode:=range []string{"transient","other"}{
+   if e:=openReportDocument(ctx,srv.URL+"/statistics_pages/ad_report/data-center/report?aadvid="+id,"数据中心");e!=nil{return e}
+   code:="(async()=>{"+strings.ReplaceAll(adReportScript,adOrigin,srv.URL)+`
+    let reads=0;
+    async function selectReportDates({start,end}){
+      reads++;
+      const dates=document.querySelectorAll('input[placeholder]');
+      dates[0].value=start;dates[1].value=end;
+      if(reads!==1)return;
+      const banner=document.body.appendChild(document.createElement('div'));
+      banner.className='ovui-message';
+      banner.innerText=`+quote(mode)+`==='transient'?'获取表格数据失败:分日查询，时间跨度不能超过「90」天':'获取报表失败，请重试';
+      setTimeout(()=>banner.remove(),2200);
+    }
+    const result=await adReport(`+quote(id)+`,'2026-12-29',{kind:'days',start:'2026-03-29',end:'2026-03-29'});
+    return {...result,reads};
+   })()`
+   var out struct{Verified bool;Error string;Reads int}
+   if e:=evaluate(ctx,code,&out,14000000000);e!=nil{t.Fatal(e)}
+   if mode=="transient"&&(!out.Verified||out.Reads!=3)||mode=="other"&&(out.Verified||detailProblem(out.Error)!="platform"||out.Reads!=1){t.Fatal(mode,out)}
+  }
   if e:=nav(ctx,srv.URL+"/settings?aadvid="+id);e!=nil{return e}
   readScript:=strings.NewReplacer(adOrigin,srv.URL,"/promotion/promote-manage/project","/settings","'/search'","''").Replace(settingScript)
   var cfg []configuration
@@ -135,6 +158,34 @@ func TestUpgradedWorkbench(t *testing.T){
   if e:=evaluate(ctx,code,&cfg,10000000000);e!=nil||len(cfg)!=1||cfg[0].Fields["项目预算"]!="88.50"{t.Fatal("archived search plan",cfg,e)}
   var edited bool
   if e:=evaluate(ctx,"document.title==='bad'",&edited,2000000000);e!=nil||edited{t.Fatal("edit action clicked")}
+  for _,mode:=range []string{"search","ambiguous","mismatch","status"}{
+   if e:=nav(ctx,srv.URL+"/settings?aadvid="+id);e!=nil{return e}
+   code:="(async()=>{"+readScript+`
+    async function selectReportDates(){}
+    const mode=`+quote(mode)+`,plan='9000000000000000009';
+    const group=document.body.appendChild(document.createElement('div'));
+    group.className='oc-input-group';
+    group.innerHTML='<input placeholder="输入项目ID或名称后回车搜索">';
+    if(mode==='ambiguous')group.append(group.firstChild.cloneNode());
+    group.onkeydown=event=>{
+      if(event.key!=='Enter'||event.target.value!==plan)return;
+      const cells=document.querySelectorAll('td');
+      cells[0].innerText='项目 ID：'+plan;
+      cells[1].innerText=mode==='status'?'--':'36.00';
+      if(mode==='mismatch')document.querySelector('button.navigator-dropdown-button').innerText='ID：123456';
+    };
+    const dates=document.body.appendChild(document.createElement('div'));
+    dates.className='ovui-range-picker__input';
+    dates.innerHTML='<input value="2026-08-08"><input value="2026-08-08">';
+    const issues={};
+    const rows=await readSettings(`+quote(id)+`,[plan],false,true,{start:'2026-08-08',end:'2026-08-08'},issues);
+    return {rows,reason:issues[plan],edit:document.title==='bad',typed:!!group.firstChild.value};
+   })()`
+   var got struct{Rows []configuration; Reason string; Edit,Typed bool}
+   if e:=evaluate(ctx,code,&got,12000000000);e!=nil{t.Fatal(mode,e)}
+   if got.Edit||mode=="search"&&(len(got.Rows)!=1||got.Rows[0].Fields["项目预算"]!="36.00")||
+     mode!="search"&&len(got.Rows)!=0||mode=="ambiguous"&&got.Typed||mode=="status"&&got.Reason!="incomplete"{t.Fatal(mode,got)}
+  }
   for _,suffix:=range []string{"","/search"}{
    if e:=openAdReport(ctx,srv.URL,id,suffix);e!=nil{return e}
    var loading bool

@@ -32,6 +32,8 @@ export function webhookStore(db,subjects){
       max(CASE WHEN s.reason IN ('totals','daily') THEN s.day END) mismatch
     FROM detail_state s JOIN desktop_links l ON s.owner=l.account
     WHERE s.attempt>0 AND s.kind IN ('hours','pairs','days') AND s.day<=?
+      AND NOT (s.kind IN ('hours','pairs') AND s.reason='totals' AND EXISTS(
+        SELECT 1 FROM desktop_differences d WHERE d.owner=s.owner AND d.day=s.day AND d.objectId=s.plan AND d.level='plan' AND d.kept=1))
       AND (s.owner LIKE 'ad:%' AND s.kind<>'days' OR s.day>=?)
       AND (s.kind='days' OR EXISTS(SELECT 1 FROM facts f WHERE f.space='live' AND f.level='plan'
         AND f.platform=CASE WHEN s.owner LIKE 'ad:%' THEN 'ad' ELSE 'local' END

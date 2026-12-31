@@ -115,6 +115,8 @@ func (t detailTask) validRange(ad bool,today string) bool {
 }
 
 func detailProblem(msg string) string {
+    if msg=="分日查询跨度受限"{return "range"}
+    if msg=="广告报表加载异常"{return "platform"}
     if strings.Contains(msg,"未匹配唯一项目"){return "project"}
     if strings.Contains(msg,"登录")||strings.Contains(msg,"账户")||strings.Contains(msg,"权限"){return "identity"}
 	if strings.Contains(msg,"筛选") || strings.Contains(msg,"选中") {return "filter"}

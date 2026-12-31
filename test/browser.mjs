@@ -242,6 +242,35 @@ try{
   await subjects.click('[data-act=manage-ocean-remove-login]');
   await subjects.locator('.login-cards').filter({hasText:'3 个广告账户待关联'}).waitFor({timeout:9000});
   console.log('Passed: login notes, empty advertisers, mobile editor, multi-subject membership and reload');
+  const differenceDay='2026-12-22',plan='9000000000000000001';
+  const numbers={cents:9012,impressions:2900,clicks:76,conversions:5};
+  db.prepare("INSERT INTO facts(space,level,platform,account,day,objectId,name,cents,impressions,clicks,conversions) VALUES('live','plan','local',?,?,?,?,?,?,?,?)")
+    .run(ids[0],differenceDay,plan,'测试 <计划>',9012,2900,76,5);
+  db.prepare("INSERT INTO desktop_differences VALUES(?,'plan',?,?,?,?,?,'转化数',?,0,1)").run(ids[0],differenceDay,plan,
+    'mobile-preview',JSON.stringify(numbers),JSON.stringify({...numbers,conversions:6}),logged);
+  await subjects.reload();
+  await subjects.getByRole('button',{name:/核对日报差异/}).click();
+  const review=subjects.locator('#daily-differences');
+  await review.getByText('测试 <计划>',{exact:true}).waitFor();
+  assert.match(await review.locator('.daily-compare').innerText(),/转化\s+5\s+6/);
+  assert(await subjects.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  await review.getByText('保留工作台',{exact:true}).click();
+  await subjects.click('#daily-apply');
+  await review.getByRole('button',{name:'已保留 1'}).click();
+  await review.getByText('恢复核对',{exact:true}).click();
+  await subjects.click('#daily-apply');
+  await review.getByRole('button',{name:'待确认 1'}).click();
+  await review.getByText('采用平台值',{exact:true}).click();
+  const dayValue=()=>db.prepare("SELECT conversions FROM facts WHERE platform='local' AND account=? AND objectId=?").get(ids[0],plan).conversions;
+  assert.equal(dayValue(),5);
+  await subjects.click('#daily-apply');
+  await review.getByText('当前没有待确认的差异。').waitFor();
+  assert.equal(dayValue(),6);
+  db.prepare("DELETE FROM facts WHERE platform='local' AND account=?").run(ids[0]);
+  db.prepare('DELETE FROM desktop_rows WHERE account=?').run(ids[0]);
+  db.prepare('DELETE FROM detail_events WHERE owner=?').run(ids[0]);
+  db.prepare("DELETE FROM batches WHERE source='网页确认平台日报 · 转化数'").run();
+  console.log('Passed: mobile daily comparison, keep, reopen and one-row correction');
   await subjects.close();
   for(const id of ids)for(const table of ['desktop_logs','desktop_merchants','desktop_links'])db.prepare('DELETE FROM '+table+' WHERE account=?').run(id);
   db.close();

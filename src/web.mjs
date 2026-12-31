@@ -124,6 +124,7 @@ export function createWeb(shared,updates){
       if(get)return await store.scoped(q.subject,async()=>{
         const space=spaceOf(q.space);
         if(path==='/api/analysis')return ok(store.analysis.read(q,true));
+        if(path==='/api/desktop/differences')return ok(store.desktop.differences.list(q));
         if(path==='/api/adjustments/targets')return ok(store.adjustments.targets(space));
         if(path==='/api/adjustments')return ok(store.adjustments.list(q,true));
         if(path==='/api/effects')return ok(store.adjustments.effects(q,true));
@@ -239,6 +240,10 @@ export function createWeb(shared,updates){
         return ok({...result,channels:hooks.status()});
       }
       if(path==='/api/desktop/login-note')return ok(store.desktop.saveLogin(body));
+      if(path==='/api/desktop/differences'){
+        check(!jobs.busy(),'工作台正在同步，请稍后重试');
+        return ok(store.scoped(body.subject,()=>store.desktop.differences.decide(body)));
+      }
       if(path==='/api/desktop/statistics')return ok(store.desktop.statistics(body));
       if(path==='/api/desktop/link'){
         check(credentials.enabled&&site&&allowed.includes(site)&&auth.status().secure,'请从已登录的 HTTPS 工作台配对');

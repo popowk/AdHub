@@ -5,7 +5,6 @@ const raw=id=>id?.startsWith('ad:')?id.slice(3):id;
 const product=id=>id?.startsWith('ad:')?'巨量广告':'本地推';
 const subject=id=>id?.startsWith('ad:')?'巨量广告':id?'本地推 · '+id:'未标注主体';
 const grant='https://open.oceanengine.com/mcp?app_id=1841425772187712';
-const download='https://github.com/popowk/AdHub/releases/download/v0.6.17/AdHub-Runner-0.6.17-';
 const link=(url,text,css='link')=>`<a class="${css}" href="${url}" target="_blank" rel="noopener noreferrer">${text} ${icon('ArrowUpRight')}</a>`;
 
 export function loginCards(info){
@@ -28,7 +27,8 @@ export function loginCards(info){
   </section>`;
 }
 
-export function connections({info,dialog,modal,api,refresh,copy,toast}){
+export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
+  const download='https://github.com/popowk/AdHub/releases/download/v'+info.version+'/AdHub-Runner-'+info.version+'-';
   const hooks=hookPanel({info,dialog,modal,api,refresh,toast});
   const source=info.oceanMcp;
   const active=source.platforms.map(k=>channels[k]).join('、');
@@ -49,8 +49,13 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
     const d=t.detailProgress;
     if(!d)return '';
     const complete=d.total>0&&d.hours===d.total&&d.pairs===d.total&&!d.settingsDue;
+    const {total=0,kept=0}=t.differences||{};
+    const open=(tab,label)=>btn('manage-ocean-differences',label,null,'link','data-account="'+e(t.account)+'" data-tab="'+tab+'"');
     return `<div class="note detail-progress"><strong>明细补采</strong>
       ${d.days!=null?' · 巨量营销项目日报 '+d.days+' / 749 天':''}
+      ${total?`<div class="daily-notice">${total>kept?open('pending','核对日报差异（'+(total-kept)+'）'):''}
+        ${kept?open('kept','已保留工作台数值（'+kept+'）'):''}</div>`:''}
+      ${d.paused?'<p>按已保留的日报，暂停重试 '+d.paused+' 组冲突明细。可在已保留列表恢复。</p>':''}
       ${d.days!=null&&d.first?'<p>最早已知消耗 '+e(d.first)+'</p>':''}
       ${d.days?btn('manage-ocean-rescan','重新核对历史',null,'link','data-account="'+e(t.account)+'"'):''}
       <p>${d.total?'分时 '+d.hours+' / '+d.total+' · 素材关联 '+d.pairs+' / '+d.total+'　按计划和日期计数':'当前可查日期没有活动计划日报'}</p>
@@ -67,6 +72,66 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       ${d.events.length?`<details class="sync-log"><summary>明细日志 · ${dateTime(d.events[0].at)}</summary>
         <div class="sync-events">${d.events.map(r=>`<div><time>${dateTime(r.at)}</time>${e(r.message)}</div>`).join('')}</div></details>`:
         !complete&&(d.total||d.days!=null)?'<p>未收到明细回执。请使用 v0.6.16 或更高版本助手进行后台整理。</p>':''}</div>`;
+  }
+  async function differences(owner,tab,offset=0){
+    const link=info.desktopLinks.find(t=>t.account===owner);
+    if(!link)return;
+    const subject=state.subject;
+    const data=await api('desktop/differences?'+new URLSearchParams({account:owner,tab,offset}));
+    if(subject!==state.subject)return;
+    const kept=tab==='kept',pending=data.total-data.kept,count=kept?data.kept:pending;
+    if(offset&&!data.rows.length)return differences(owner,tab,Math.max(0,offset-10));
+    const title=e(link.accountName||product(owner))+' · '+e(raw(owner));
+    function compare(r){
+      const names={cents:'消耗',impressions:'展示',clicks:'点击',conversions:'转化'};
+      const value=(k,n)=>k==='cents'?fmt('cost',n/100):fmt(k,n);
+      return `<p class="note">${e(r.day)} · ${r.level==='plan'?'计划':'视频'} ${e(r.objectId)} · ${r.manual?'人工更正':'其他来源'}</p>
+        <b>${e(r.name)}</b>
+        <div class="daily-compare"><small>指标</small><small>工作台</small><small>平台日报</small>
+        ${Object.keys(names).filter(k=>r.original[k]!==r.proposed[k]).map(k=>`<span>${names[k]}</span>
+          <span>${value(k,r.original[k])}</span><strong>${value(k,r.proposed[k])}</strong>`).join('')}</div>
+        <p class="note">${e(r.metric)} · ${dateTime(r.at)} 发现差异</p>`;
+    }
+    const controls=i=>kept?`<button class="btn" data-row="${i}" data-decision="resume">恢复核对</button>`:
+      `<button class="btn" data-row="${i}" data-decision="keep">保留工作台</button>
+       <button class="btn" data-row="${i}" data-decision="platform">采用平台值</button>`;
+    dialog('核对日报差异',`<div class="stack" id="daily-differences"><b>${title}</b>
+      <div class="seg"><button class="${kept?'':'on'}" data-tab="pending">待确认 ${pending}</button>
+        <button class="${kept?'on':''}" data-tab="kept">已保留 ${data.kept}</button></div>
+      <p class="note">${kept?'同一差异不会重复提醒。恢复核对后可再次选择。':'工作台保留了原记录。请核对日期和转化口径，计划和视频分别确认。'}</p>
+      ${data.rows.map((r,i)=>`<section class="setting-line">${compare(r)}<div class="d-actions">${controls(i)}</div></section>`).join('')||'<p>当前没有'+(kept?'已保留':'待确认')+'的差异。</p>'}
+      ${count>10?`<div class="between wrap"><button class="btn" data-offset="${offset-10}" ${!offset?'disabled':''}>上一页</button>
+        <small>${offset+1}–${offset+data.rows.length} / ${count}</small>
+        <button class="btn" data-offset="${offset+10}" ${offset+10>=count?'disabled':''}>下一页</button></div>`:''}
+      <div class="d-actions">${btn('close','完成')}</div></div>`,'wide');
+    const warn=err=>{const alert=modal.querySelector('.error');if(alert){alert.hidden=false;alert.textContent=err.message}};
+    $('#daily-differences').onclick=ev=>{
+      const el=ev.target.closest('button');
+      if(!el||el.disabled)return;
+      const {tab:target,offset:start,decision,row}=el.dataset;
+      if(target||start!==undefined)return differences(owner,target||tab,Number(start||0)).catch(warn);
+      if(!decision)return;
+      const r=data.rows[row];
+      const label={keep:'保留工作台',platform:'采用平台值',resume:'恢复核对'}[decision];
+      const note=decision==='platform'?'只替换这条日报中列出的指标，保留名称、回访和其他日期的数据。此操作会改变工作台统计。':
+        decision==='keep'?'保留原值，相同差异不再提醒。'+(r.level==='plan'?'该计划当天因合计不符而失败的明细将暂停重试。':''):
+        '这条差异会回到待确认列表，下次整理可重新核对冲突的明细。';
+      dialog('确认'+label,`<div class="stack" id="daily-confirm"><b>${title}</b>
+        <section class="setting-line">${compare(r)}</section><p class="hint">${note}不会修改广告投放。</p>
+        <div class="d-actions"><button class="btn" id="daily-back">返回</button>
+        <button class="btn primary" id="daily-apply">确认${label}</button></div></div>`);
+      const confirm=$('#daily-confirm'),back=$('#daily-back'),apply=$('#daily-apply');
+      back.onclick=()=>differences(owner,tab,offset).catch(warn);
+      apply.onclick=async()=>{
+        back.disabled=apply.disabled=true;
+        try{
+          await api('desktop/differences',{account:owner,subject,revision:r.revision,decision});
+          await refresh(true);
+          if(confirm.isConnected&&modal.open)await differences(owner,tab,offset);
+          toast('已'+label);
+        }catch(err){back.disabled=false;warn(err)}
+      };
+    };
   }
   function historyNote(t){
     const h=t.history;
@@ -257,6 +322,7 @@ export function connections({info,dialog,modal,api,refresh,copy,toast}){
       <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-remove-login','确认移除',null,'btn primary','data-login="'+e(b.dataset.login)+'"')}</div>`);
     if(op==='desktop')return desktop();
     if(op==='stats')return statistics();
+    if(op==='differences')return differences(b.dataset.account,b.dataset.tab);
     if(op==='retry-details'){
       await api('desktop/link',{op:'retry-details',account:b.dataset.account});
       await refresh(true);return toast('已解除等待，下次整理会优先重试并核对相关日报');

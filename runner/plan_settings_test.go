@@ -31,7 +31,7 @@ func TestPlanSettingsQueue(t *testing.T) {
 		t.Fatal("invalid plan")
 	}
 	calls := 0
-	raw, reason := collectSettings(context.Background(), a, task, func(_ context.Context, acct Account, primary bool, ids []string, period *reportRange) ([]configuration, bool) {
+	raw, reason := collectSettings(context.Background(), a, task, func(_ context.Context, acct Account, primary bool, ids []string, period *reportRange, issues map[string]string) ([]configuration, bool) {
 		calls++
 		if acct != a || primary != (calls%2 == 1) {
 			t.Fatal("wrong campaign view")
@@ -57,12 +57,35 @@ func TestPlanSettingsQueue(t *testing.T) {
 	if reason != "" || json.Unmarshal(raw, &report) != nil || len(report.Rows) != 2 || report.Account != "12345" || report.Platform != "ad" || calls != 4 {
 		t.Fatal(reason, report, calls)
 	}
-	if _, reason := collectSettings(context.Background(), a, task, func(context.Context, Account, bool, []string, *reportRange) ([]configuration, bool) {
+	if _, reason := collectSettings(context.Background(), a, task, func(context.Context, Account, bool, []string, *reportRange, map[string]string) ([]configuration, bool) {
 		return []configuration{{"12345678", map[string]string{"出价": "99"}}}, true
 	}); reason != "project" {
 		t.Fatal("out of scope", reason)
 	}
 }
+func TestUnsavedAccountsStaySeparate(t *testing.T) {
+	p := strings.Repeat("b", 32)
+	original := Account{ID: "12345", Merchant: "45678", Active: true}
+	cfg := Config{Catalog: []Account{original}, Profiles: []Profile{{Name: "默认"}, {Name: "另一登录", ID: p}}}
+	draft := cfg
+	draft.compareSaved(cfg)
+	if draft.unsaved || len(draft.newAccounts) > 0 {
+		t.Fatal("unchanged config")
+	}
+	draft.replaceProfile(cfg.Profiles[1], []Account{{ID: "12345", Merchant: "45678"}, {ID: "98765", Merchant: "45679"}})
+	draft.compareSaved(cfg)
+	if len(draft.newAccounts) != 2 || !draft.newAccounts[p+":98765"] || !draft.unsaved {
+		t.Fatal("new account tracking")
+	}
+	if len(accounts(draft.Catalog, p, true)) != 0 || len(cfg.Catalog) != 1 || !cfg.Catalog[0].Active {
+		t.Fatal("silent selection")
+	}
+	draft.compareSaved(cfg)
+	if !draft.unsaved {
+		t.Fatal("lost warning after redraw")
+	}
+}
+
 func TestViewScopeAndRecover(t *testing.T) {
 	workerFixtures(t)
 	id := strings.Repeat("d", 32)
