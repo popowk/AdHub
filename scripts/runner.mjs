@@ -11,7 +11,9 @@ const payload=readFileSync('runner/local-report.cjs','utf8').split('module.expor
 writeFileSync('runner/local-report.js',payload);
 go('mod','tidy');
 go('mod','verify');
-go('test','-v','-timeout','120s','.');
+// The Intel macOS builder runs both Chrome suites sequentially. Keep the
+// individual navigation and assertion deadlines independent of this total.
+go('test','-v','-timeout','210s','.');
 const name='AdHub-Runner-'+version;
 const root='dist/AdHub Runner.app';
 const exe=mac?root+'/Contents/MacOS/AdHubRunner':'dist/'+name+'-win32-x64.exe';
