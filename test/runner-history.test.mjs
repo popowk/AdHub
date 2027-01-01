@@ -232,3 +232,17 @@ test('preview pagination fallback keeps the entire closed history and a separate
   await assert.rejects(recentPreview(range,yesterday,async()=>{reads++;throw Error('翻页期间汇总有变化')}),/汇总有变化/);
   assert.equal(reads,1);
 });
+
+test('channel pagination discards repeated orders, checks disjoint subranges and reconciles the original total',async()=>{
+  const code=readFileSync(new URL('../runner/local-channels.js',import.meta.url),'utf8');
+  const read=runInNewContext(code+'\nplacementWindow');
+  const range={start:'2024-02-28',end:'2024-03-01'};
+  const collect=async v=>{
+    if(v.start!==v.end)throw Error('重复的日期和对象 ID');
+    return [{day:v.start,cents:31}];
+  };
+  const result=await read(range,93,async v=>v.start===v.end?31:62,collect);
+  assert.equal(result.map(r=>r.day).join(),'2024-02-28,2024-02-29,2024-03-01');
+  await assert.rejects(read(range,97,async v=>v.start===v.end?31:62,collect),/合计/);
+  await assert.rejects(read(range,93,async()=>31,async()=>{throw Error('身份')}),/身份/);
+});

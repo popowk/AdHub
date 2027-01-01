@@ -18,6 +18,23 @@ function placementDates(rows,total,count){
   if(rows.length!==count||[...days.values()].reduce((a,b)=>a+b,0)!==total)throw Error('明细与合计不符');
   return [...days].sort().map(([day,cents])=>({day,cents}));
 }
+// Ties at a page boundary can return the same order twice. Discard the
+// entire read. Both smaller reports and the original total must agree.
+async function placementWindow(range,total,choose,read){
+  try{return await read(range,total)}
+  catch(e){
+    if(range.start===range.end||!['重复的日期和对象 ID','明细与合计不符','报表翻页不完整'].includes(e.message))throw e;
+    const middle=Math.floor((Date.parse(range.start)+Date.parse(range.end))/172800000);
+    const iso=n=>new Date(n*86400000).toISOString().slice(0,10);
+    const rows=[];
+    for(const part of [{start:range.start,end:iso(middle)},{start:iso(middle+1),end:range.end}]){
+      const amount=await choose(part);
+      rows.push(...await placementWindow(part,amount,choose,read));
+    }
+    if(rows.reduce((n,r)=>n+r.cents,0)!==total)throw Error('分段明细与合计不符');
+    return rows;
+  }
+}
 async function placementReport(account,request){
   const {start,end,gaps}=request;
   const all=(selector,scope=document)=>[...scope.querySelectorAll(selector)].filter(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden');
@@ -148,7 +165,7 @@ async function placementReport(account,request){
         ensure(sum===total,'直播明细与合计不符');
         rows.sort((a,b)=>a.day.localeCompare(b.day));
       }
-    }else rows=await tableDays(range,total);
+    }else rows=await placementWindow(range,total,choose,tableDays);
     for(const r of rows)if(Object.hasOwn(remaining,r.day))remaining[r.day]-=r.cents;
     parts.push({channel,total,rows});
   }
