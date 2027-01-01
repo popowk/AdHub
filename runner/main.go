@@ -79,7 +79,7 @@ func pair(ctx context.Context,a Account,interactive bool)error{
 }
 
 var client=&http.Client{Timeout:30*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
-type dailyResult struct{OK,SettingsQueue bool; Status,Error string; Details []string; History *historyProgress; Task *detailTask; Pending int}
+type dailyResult struct{OK,SettingsQueue,SettingsOnly bool; Status,Error string; Details []string; History *historyProgress; Task *detailTask; Pending int}
 func post(key string,data []byte)(dailyResult,error){
  return postReport(key,data,"daily")
 }

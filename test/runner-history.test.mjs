@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {localColumns,confirmedEmpty,selectReportDates,readCheckedRange} from '../runner/local-report.cjs';
+import {localColumns,missingLocalColumns,confirmedEmpty,selectReportDates,readCheckedRange} from '../runner/local-report.cjs';
 import {shift} from '../src/domain.mjs';
 
 test('late or duplicate conversions never select cost, another attribution clock or an arbitrary column',()=>{
@@ -11,6 +11,19 @@ test('late or duplicate conversions never select cost, another attribution clock
   assert.match(check('线索留资数(计费时间)','线索留资数（计费时间）','转化数').error,/重复/);
   assert.deepEqual(check('转化数','线索留资数\n（计费时间）\u200b'),{dateCol:1,cols:[2,3,4,7],metric:'线索留资数(计费时间)'});
   assert.equal(check('转化数').metric,'转化数');
+});
+
+test('only request missing counters on custom report layouts without interpreting other conversions',()=>{
+  const lead='线索留资数(计费时间)',base=['项目','时间-天','消耗(元)','展示次数','点击次数'];
+  const check=(labels,metric)=>missingLocalColumns(labels,'时间-天',metric);
+  assert.deepEqual(check(['项目','时间-天','私信留资数','电话接通数']),[...base.slice(2),lead]);
+  assert.deepEqual(check([...base,'总成交订单数','核销到店人数']),['转化数']);
+  assert.deepEqual(check([...base,'总成交订单数'],lead),[lead]);
+  assert.deepEqual(check([...base,'转化数'],lead),[]);
+  assert.deepEqual(check([...base,'点击次数']),[]);
+  assert.deepEqual(check([...base,lead,lead]),[]);
+  assert.deepEqual(check(base,'总成交订单数'),[]);
+  assert.deepEqual(check(['时间-小时','消耗(元)','转化数']),[]);
 });
 
 test('empty reports require an explicit placeholder and three zero counters, with no table or warning',()=>{

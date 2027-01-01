@@ -57,6 +57,15 @@ func TestRunner(t *testing.T){
   if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',true)})()",&big,20000000000);e!=nil||big.Error!=""||len(big.Project)!=117||len(big.Video)!=99||big.Project[116].ObjectID!="900116"{t.Fatalf("large report %v %s %d/%d",e,big.Error,len(big.Project),len(big.Video))}
   var pageSize string
   if e:=evaluate(ctx,"document.querySelector('.oc-pagination input').value",&pageSize,2000000000);e!=nil||pageSize!="100条/页"{t.Fatal("large pages",e,pageSize)}
+  for _,bad:=range []string{"0","1"}{
+   if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?columns=1&bad="+bad+"&advid="+id);e!=nil{return e}
+   var custom struct{Error,Metric string;Project []struct{Conversions int}}
+   if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',true)})()",&custom,20000000000);e!=nil{t.Fatal(e)}
+   if bad=="0" && (custom.Error!=""||len(custom.Project)!=1||custom.Project[0].Conversions!=1||custom.Metric!="线索留资数(计费时间)") ||
+     bad=="1" && !strings.Contains(custom.Error,"汇总有变化"){t.Fatal("custom column check",custom)}
+   var restored bool
+   if e:=evaluate(ctx,"(()=>{const d=document.body.dataset;return !d.wrong&&d.changes==='51'&&d.saved==='私信留资数'})()",&restored,2000000000);e!=nil||!restored{t.Fatal("column restore",bad,e)}
+  }
   for _,kind:=range []string{"hours","pairs"}{
    if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?detail=1&advid="+id);e!=nil{return e}
    var r struct{Verified bool;Error string;Rows []struct{PlanID,MaterialID,Bucket string}}
@@ -70,6 +79,10 @@ func TestRunner(t *testing.T){
   var conf []configuration
   settings:="(async()=>{"+strings.ReplaceAll(settingScript,"https://localads.chengzijianzhan.cn",srv.URL)+"\nreturn readSettings("+quote(id)+",['9000000000000000002'],true)})()"
   if e:=evaluate(ctx,settings,&conf,20000000000);e!=nil||len(conf)!=1||conf[0].Fields["地域"]!="测试城市"||conf[0].Fields["预算类型"]!="按日预算"||conf[0].Fields["出价"]!="2.50元/线索"{t.Fatal("settings",conf,e)}
+  if e:=nav(ctx,srv.URL+"/lamp/pc/cdp_promotion/promote-manage/project/search?isOC=0&advid="+id);e!=nil{return e}
+  legacy:="(async()=>{"+strings.ReplaceAll(settingScript,"https://localads.chengzijianzhan.cn",srv.URL)+"\nconst rows=await readSettings("+quote(id)+",['9000000000000000002'],false,false,null,{},true);return window.edited?[]:rows})()"
+  conf=nil
+  if e:=evaluate(ctx,legacy,&conf,20000000000);e!=nil||len(conf)!=1||conf[0].Fields["项目预算"]!="58.00 元"||conf[0].Fields["预算类型"]!="按日预算"||conf[0].Fields["付费方式"]!="oCPM"||conf[0].Fields["项目出价"]!=""{t.Fatal("legacy search list",e,conf)}
   a.Active=true
   choice,err:=choose(ctx,[]Account{a},"",Config{},true,true)
   if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatalf("account selection %v %v",choice,err)}

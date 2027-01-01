@@ -418,3 +418,38 @@ test('verified report dimensions stay bound to the plan and day, independently o
   assert.equal(read().delivery.reportSettings.day,day);
   assert.equal(status().reportOnly,0);
 });
+
+test('report-backed search plans use their own management tab and distinguish a settings-only gap',t=>{
+  const {s,owner,run,status}=open(t);
+  const empty={...daily,cost:0,clicks:0,impressions:0};
+  s.importRows([empty,{...empty,objectId:other}]);
+  const first=run({op:'next',settings:true}).task;
+  run({op:'commit',token:first.token,report:{...first,platform:'local',account,verified:true,rows:[],
+    reportRows:[{objectId:planId,day,reportFields:{投放类型:'搜索'}},{objectId:other,day,reportFields:{投放类型:'通投'}}]}});
+  assert.equal(run({op:'next',settings:'status'}).settingsOnly,true);
+  assert.equal(status().reportOnly,2);
+  s.detailSync.reset(owner,false,true);
+  for(const id of [planId,other]){
+    const task=run({op:'next',settings:true}).task;
+    assert.deepEqual(task.planIds,[id]);assert.equal(!!task.search,id===planId);
+    run({op:'commit',token:task.token,report:{...task,platform:'local',account,verified:true,rows:[{planId:id,fields:{项目预算:'100 元'}}]}});
+  }
+  assert.equal(run({op:'next',settings:'status'}).settingsOnly,false);
+  assert.equal(status().settingsDue,0);
+});
+
+test('dense hourly tasks keep dates together and a ready retry can run before old unread material',t=>{
+  const {s,run,owner}=open(t);
+  s.importRows(Array.from({length:7},(_,i)=>Array.from({length:11},(_,j)=>({...daily,day:shift(day,-i),objectId:String(50000+j)}))).flat());
+  const task=run({op:'next'}).task;
+  assert.equal(task.kind,'hours');assert.equal(task.start,shift(day,-1));assert.equal(task.end,day);
+  run({op:'failed',token:task.token,reason:'pages'});
+  assert.equal(s.detailSync.status(owner).waiting,22);
+  const original=Date.now;
+  try{
+    Date.now=()=>original()+6*60000;
+    assert.equal(run({op:'next'}).task.kind,'pairs');
+    const retry=run({op:'next',retryDetail:true}).task;
+    assert.equal(retry.kind,'hours');assert.equal(retry.end,day);assert.equal(retry.start,day);
+  }finally{Date.now=original}
+});

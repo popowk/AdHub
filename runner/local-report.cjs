@@ -132,8 +132,21 @@ function localColumns(labels,dateLabel){
   return {dateCol,cols,metric};
 }
 
-// Runs in a separate Chromium world. Only read the visible standard report.
-// Only report tabs, the date picker, video dimension and pagination are used.
+// Add only absent base counters. Keep explicit metrics and attribution
+// clocks intact. Duplicate columns and missing dates require a new read.
+function missingLocalColumns(labels,dateLabel,preferred){
+  const lead='线索留资数(计费时间)';
+  // A transaction layout omits lead collection. Request the platform's
+  // generic conversion count there, never the number of orders.
+  preferred??=labels.includes('总成交订单数')?'转化数':lead;
+  const metric=labels.includes(lead)?lead:labels.includes('转化数')?'转化数':preferred;
+  const needed=['消耗(元)','展示次数','点击次数',metric];
+  if(![lead,'转化数'].includes(metric)||!labels.includes(dateLabel)||
+     [...needed,dateLabel].some(k=>labels.indexOf(k)!==labels.lastIndexOf(k)))return [];
+  return needed.filter(k=>!labels.includes(k));
+}
+
+// Runs in a separate Chromium world on the visible standard report.
 async function collect(account,today,preview=false,history=null,detail=null){
   const visible=n=>n&&n.getClientRects().length>0&&getComputedStyle(n).visibility!=='hidden';
   const all=s=>Array.from(document.querySelectorAll(s)).filter(visible);
@@ -261,7 +274,55 @@ async function collect(account,today,preview=false,history=null,detail=null){
     await wait(()=>single()&&!busy()&&!visible(picker),'筛选未生效');
     await pause(1000);
   }
-  const read=async (name,applyFilter=filtered)=>{
+  // "数据概览" has a second, almost identical selector. Only the
+  // "数据明细" modal on the verified report tab may be used. Preserve
+  // the original order and restore just our additions after this read.
+  const columnsButton=()=>all('.oc-title .custom-column-btn').filter(n=>
+    clean(n.closest('.oc-title')).startsWith('数据明细')&&!n.closest('form,table,.ovui-modal'));
+  const headers=name=>Array.from(table(name)?.rows[0].cells||[],clean);
+  async function changeColumns(name,labels,add,restore=false,state={}){
+    const guard=()=>{
+      checkAccount();dates();
+      requireValue(active(name)&&!busy(),'报表切换未就绪');
+    };
+    const unchanged=()=>JSON.stringify(headers(name))===JSON.stringify(labels);
+    guard();
+    const buttons=columnsButton();
+    requireValue(buttons.length===1&&!all('.ovui-modal').length&&(restore||unchanged()),'报表指标选择器不唯一');
+    (buttons[0].querySelector('button')||buttons[0]).click();
+    const dialog=await wait(()=>{
+      const body=all('.ovui-modal .oc-custom-column-modal-body');
+      if(body.length===1&&all('.ovui-modal').length===1)return body[0].closest('.ovui-modal');
+    },'报表指标弹窗未就绪',3500);
+    const boxes=()=>Array.from(dialog.querySelectorAll('.metric-item-checkbox label.ovui-checkbox'));
+    const input=b=>b.querySelector('input[type=checkbox]');
+    const selected=()=>boxes().filter(b=>input(b)?.checked).map(clean);
+    const original=labels.filter(k=>boxes().some(b=>clean(b)===k));
+    const matches=expected=>{
+      const current=selected();
+      return expected.length===current.length&&new Set(current).size===current.length&&current.every(k=>expected.includes(k));
+    };
+    const expanded=original.concat(add);
+    const before=restore?expanded:original,after=restore?original:expanded;
+    guard();
+    requireValue(clean(dialog).startsWith('数据明细')&&original.length&&expanded.length<=30&&matches(before),'报表指标选项与表头不符');
+    for(const key of add){
+      const hits=boxes().filter(b=>clean(b)===key);
+      const field=hits.length===1&&input(hits[0]);
+      requireValue(field&&!field.disabled&&field.checked===restore,'报表缺少唯一指标列');
+      field.click();
+      await wait(()=>field.checked!==restore,'指标勾选未就绪',1600);
+    }
+    const ok=Array.from(dialog.querySelectorAll('button')).filter(n=>visible(n)&&clean(n)==='确定'&&!n.disabled);
+    guard();
+    requireValue(ok.length===1&&all('.ovui-modal')[0]===dialog&&matches(after),'指标选择未确认');
+    ok[0].click();
+    state.applied=true;
+    await wait(()=>!visible(dialog)&&!busy()&&active(name)&&(restore?unchanged():
+      expanded.every(k=>headers(name).includes(k))),'报表指标切换未生效',8500);
+    guard();
+  }
+  const read=async (name,applyFilter=filtered,preferred)=>{
     checkAccount();
     const video=name==='素材';
     if(!active(name))tab(name).click();
@@ -274,6 +335,22 @@ async function collect(account,today,preview=false,history=null,detail=null){
         await filterPlan(detail.planId);
       }
     }
+    try{return await readPages(name,applyFilter,true)}
+    catch(e){
+      if(e.message!==name+'报表 · 转化列未加载'&&e.message!==name+'报表 · 报表基础指标列未就绪')throw e;
+      const labels=headers(name),add=missingLocalColumns(labels,dateLabel,preferred);
+      if(!add.length||columnsButton().length!==1||!labels.includes(dateLabel))throw e;
+      const state={};
+      try{
+        await changeColumns(name,labels,add,false,state);
+        return await readPages(name,applyFilter,false);
+      }finally{
+        if(state.applied)await changeColumns(name,labels,add,true);
+      }
+    }
+  };
+  const readPages=async (name,applyFilter,allowColumns)=>{
+    const video=name==='素材';
     const rows=[],seen=new Set();
     let total,summary,metric,last='',range,resized=false;
     const pagination='.oc-pagination ';
@@ -309,7 +386,8 @@ async function collect(account,today,preview=false,history=null,detail=null){
         if(problem){
           if(issue!==problem){issue=problem;invalidSince=Date.now()}
           snapshot='';
-          if(Date.now()-invalidSince>=5500)throw Error(name+'报表 · '+issue);
+          if(Date.now()-invalidSince>=(allowColumns&&page===1&&columnsButton().length===1&&
+            (issue==='转化列未加载'||issue==='报表基础指标列未就绪')?2000:5500))throw Error(name+'报表 · '+issue);
           return;
         }
         issue='';invalidSince=0;
@@ -442,11 +520,11 @@ async function collect(account,today,preview=false,history=null,detail=null){
     const load=async period=>{
       target=period;
       await selectReportDates(target,{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause});
-      const readLevel=async level=>{
-        try{return await read(level)}
+      const readLevel=async (level,preferred)=>{
+        try{return await read(level,false,preferred)}
         catch(e){if(!e.message.startsWith(level+'报表'))e.level=level;throw e}
       };
-      const project=await readLevel('项目'),video=await readLevel('素材');
+      const project=await readLevel('项目'),video=await readLevel('素材',project.metric||undefined);
       requireValue(project.start===video.start&&project.end===video.end&&
         (!project.metric||!video.metric||project.metric===video.metric),'两份报表的日期或转化口径不一致');
       const empty=!!project.empty&&!!video.empty;
@@ -457,4 +535,4 @@ async function collect(account,today,preview=false,history=null,detail=null){
     return await (history?readCheckedRange(target,load):load(target));
   }catch(e){return {error:((e.level?e.level+'报表 · ':'')+e.message).slice(0,90)}}
 }
-module.exports={localColumns,accountFrom,reportURL,collect,confirmedEmpty,selectReportDates,readCheckedRange,reportFields};
+module.exports={localColumns,missingLocalColumns,accountFrom,reportURL,collect,confirmedEmpty,selectReportDates,readCheckedRange,reportFields};
