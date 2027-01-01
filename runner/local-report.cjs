@@ -13,6 +13,59 @@ function reportURL(account){
   return root+'/lamp/pc/data2/standard?advid='+account+'&from=%2Flamp%2Fpc%2Fhome';
 }
 
+// Both live material and audience tables default to one Douyin account.
+// Verify the selected ID in the menu. A display name need not be unique.
+function liveReportFilter(author,wanted,ui){
+  const {all,label,text,checkAccount,ready,busy,wait,ensure,pause}=ui;
+  const selector=()=>{
+    const list=all('.ovui-select').filter(n=>(author?/^抖音号[:：]/:/^提升目标[:：]/).test(label(n))&&!n.closest('a,form,table,[role=dialog]'));
+    if(list.length===1)return author?list[0].querySelector('.ovui-custom-input'):all('input',list[0])[0];
+  };
+  let expected='',previous='';
+  const picked=()=>author?text(selector()?.querySelector('.oc-typography-value-int')):selector()?.value;
+  const selectScope=async(value,restore=false)=>{
+    checkAccount();ensure(ready()&&!all('.ovui-modal').length,'filter');
+    // A newly mounted selector can display an empty label or a loading
+    // placeholder before the account list and its selection have arrived.
+    await wait(()=>!busy()&&picked(),'filter',6400);
+    await pause(350);
+    const field=await wait(()=>!busy()&&picked()&&selector(),'filter',5400);
+    const origin=picked();
+    checkAccount();field.click();
+    const key=n=>author?text(n).match(/ID[:：]\s*([1-9]\d{4,24})\b/)?.[1]:label(n);
+    const display=n=>author?text(n).split('\n')[0].trim():label(n);
+    const options=await wait(()=>{
+      const list=all('.ovui-select__options .ovui-option').filter(n=>!n.closest('table,form,a,[role=dialog]'));
+      return list.some(n=>key(n)===value)&&list.some(n=>n.classList.contains('ovui-option--selected')&&display(n)===origin)&&list;
+    },'filter',5400);
+    const current=options.filter(n=>n.classList.contains('ovui-option--selected'));
+    const next=options.filter(n=>key(n)===value&&!n.classList.contains('ovui-option--disabled'));
+    const active=current.length===1&&key(current[0]);
+    ensure(active&&origin===display(current[0])&&next.length===1&&(!restore||active===wanted),'filter');
+    if(!author)ensure(options.length===2&&options.every(n=>['非直播全域商品购买','直播全域商品购买'].includes(key(n))),'filter');
+    if(!restore)previous=active;
+    const name=display(next[0]);
+    checkAccount();ensure(next[0].isConnected&&ready(),'filter');
+    next[0].click();await pause(900);
+    await wait(()=>!busy()&&picked()===name&&!all('.ovui-option').length,'filter',5600);
+    // Re-open to verify the numeric ID even when two display names match.
+    if(author){
+      checkAccount();selector().click();
+      await wait(()=>{
+        const selected=all('.ovui-select__options .ovui-option--selected');
+        return selected.length===1&&key(selected[0])===value&&display(selected[0])===name;
+      },'filter',4800);
+      selector().click();await wait(()=>!all('.ovui-option').length,'filter',2500);
+    }
+    expected=name;
+  };
+  return {
+    apply:()=>selectScope(wanted),
+    matches:()=>!!expected&&picked()===expected,
+    async restore(){if(previous&&previous!==wanted)await selectScope(previous,true)}
+  };
+}
+
 // Use the visible calendar in the current report. Both dates are read back
 // after every selection. Long jumps use overlapping ranges because the picker
 // limits each endpoint relative to the other one.

@@ -42,6 +42,7 @@ async function placementDetail(request,ui){
   const types=['直播间画面','短视频','图文','团购卡','搜索霸屏素材','其他素材'].slice(live?0:1);
   const grain=['分日','分时'];
   const checked=label=>all('input.ovui-input').filter(n=>n.value===label).length===1;
+  let authorFilter;
   const dimensions=mobile?'':live?'直播间':'计划';
   const count=(s,k)=>{
     if(k.endsWith('(元)'))return placementMoney(s);
@@ -56,6 +57,7 @@ async function placementDetail(request,ui){
     const names=media?['素材']:mobile?type==='门店投放'?[]:['订单']:live?['直播间','抖音号']:['计划'];
     const ok=()=>{
       if(!guard(range))return false;
+      if(authorFilter)ensure(authorFilter.matches(),'素材抖音号变化');
       ensure((mobile?active(type):selected(dim))&&checked(mode)&&(!media||checked(media)),'渠道筛选变化');
       if(radio('投放明细').length)ensure(selected('投放明细'),'投放明细未选中');
       if(media&&radio('全域计划素材明细').length)ensure(selected('全域计划素材明细'),'全域素材筛选变化');
@@ -214,9 +216,30 @@ async function placementDetail(request,ui){
   if(!mobile){
     await select('素材');
     await dropdown(grain,'分日');await choose(range);
-    for(const name of types){
-      await dropdown(types,name);
-      assign(await table(false,name),'media',name);
+    const collectMedia=async author=>{
+      for(const name of types){
+        await dropdown(types,name);
+        const rows=await table(false,name);
+        if(!author){assign(rows,'media',name);continue}
+        // Only retain the author's rows on dates that actually billed it.
+        for(const {day,...row} of rows){
+          const dest=days.find(d=>d.day===day&&d.authors.includes(author));
+          if(dest)dest.media.push({...row,type:name,author});
+        }
+      }
+    };
+    if(!live||!request.liveMedia)await collectMedia();
+    else{
+      for(const d of days){
+        d.authors=[...new Set(d.daily.filter(r=>r.cents).map(r=>r.author))].sort();
+        ensure(d.authors.length>0,'直播间缺少抖音号');
+      }
+      for(const author of new Set(days.flatMap(d=>d.authors))){
+        ensure(Date.now()-began<113000,'直播素材需分日查询');
+        authorFilter=liveReportFilter(true,author,{all,label:clean,text,checkAccount,ready:()=>selected('素材'),busy,wait,ensure,pause});
+        try{await authorFilter.apply();await collectMedia(author)}
+        finally{await authorFilter.restore();authorFilter=null}
+      }
     }
   }
   for(const d of days){

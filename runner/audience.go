@@ -24,15 +24,17 @@ type audienceRow struct {
 	Values map[string]int64 `json:"values"`
 }
 type audienceAxis struct {
+	Scope string        `json:"scope,omitempty"`
 	Key   string        `json:"key"`
 	Empty bool          `json:"empty,omitempty"`
 	Rows  []audienceRow `json:"rows"`
 }
 type audienceDay struct {
-	Day   string         `json:"day"`
-	Cents int64          `json:"cents"`
-	Empty bool           `json:"empty,omitempty"`
-	Axes  []audienceAxis `json:"axes"`
+	Sources map[string]int64 `json:"sources,omitempty"`
+	Day     string           `json:"day"`
+	Cents   int64            `json:"cents"`
+	Empty   bool             `json:"empty,omitempty"`
+	Axes    []audienceAxis   `json:"axes"`
 }
 type audiencePage struct {
 	Account, Day, Error, First, Previous string
@@ -229,6 +231,32 @@ func validAudience(t detailTask, ad bool, today time.Time) bool {
 			return false
 		}
 	}
+	if t.Scopes != nil {
+		if ad || len(t.Scopes) != len(t.Gaps) || t.Channel != "移动端直播投放" && t.Channel != "直播全域投放" {
+			return false
+		}
+		for day, group := range t.Scopes {
+			if len(group) == 0 || len(group) > 40 || t.Gaps[day] < 1 {
+				return false
+			}
+			var sum int64
+			for k, v := range group {
+				if t.Channel == "移动端直播投放" {
+					if len(group) != 2 || v != 0 || k != "非直播全域商品购买" && k != "直播全域商品购买" {
+						return false
+					}
+				} else {
+					if !valid.MatchString(k) || v < 1 || v > t.Gaps[day] {
+						return false
+					}
+					sum += v
+				}
+			}
+			if t.Channel == "直播全域投放" && sum != t.Gaps[day] {
+				return false
+			}
+		}
+	}
 	for day, cents := range t.Gaps {
 		d, e := time.Parse(time.DateOnly, day)
 		if e != nil || !d.Before(today) || d.Before(today.AddDate(0, 0, -3651)) || day < t.Start || day > t.End || cents < 1 || cents > 100000000000 {
@@ -274,7 +302,7 @@ func readAudience(ctx context.Context, a Account, t detailTask) (json.RawMessage
 		}
 		return json.RawMessage(quote(map[string]any{"kind": "audience", "platform": "ad", "account": id, "channel": t.Channel, "verified": true, "days": days})), ""
 	}
-	args := map[string]any{"channel": t.Channel, "gaps": t.Gaps}
+	args := map[string]any{"channel": t.Channel, "gaps": t.Gaps, "scopes": t.Scopes}
 	code := "(async()=>{" + collector + "\n" + localAudienceJS + "\nreturn localAudience(" + quote(id) + "," + quote(args) + ")})()"
 	var raw json.RawMessage
 	if evaluate(ctx, code, &raw, 144*time.Second) != nil {
@@ -295,6 +323,28 @@ func readAudience(ctx context.Context, a Account, t detailTask) (json.RawMessage
 		return nil, "identity"
 	}
 	for _, d := range out.Days {
+		if t.Scopes != nil {
+			want := t.Scopes[d.Day]
+			if len(want) == 0 || len(d.Sources) != len(want) || !d.Empty && d.Cents != t.Gaps[d.Day] || d.Empty && (d.Cents != 0 || len(d.Axes) != 0) {
+				return nil, "totals"
+			}
+			var sum int64
+			for scope, amount := range d.Sources {
+				v, ok := want[scope]
+				if !ok || amount < 0 || amount > d.Cents || !d.Empty && v > 0 && v != amount {
+					return nil, "totals"
+				}
+				sum += amount
+			}
+			if sum != d.Cents {
+				return nil, "totals"
+			}
+			for _, axis := range d.Axes {
+				if d.Sources[axis.Scope] <= 0 {
+					return nil, "filter"
+				}
+			}
+		}
 		// A local channel's audience can cover just part of the spend.
 		// The server checks it against the plan report on two separate reads.
 		if t.Gaps[d.Day] <= 0 || !d.Empty && (d.Cents < 1 || d.Cents > t.Gaps[d.Day] || t.Channel == "标准投放" && d.Cents != t.Gaps[d.Day]) {
@@ -343,9 +393,17 @@ func compactAudience(id, channel string, days []audienceDay) json.RawMessage {
 				}
 				rows = append(rows, line)
 			}
-			axes = append(axes, map[string]any{"key": a.Key, "fields": fields, "rows": rows})
+			part := map[string]any{"key": a.Key, "fields": fields, "rows": rows}
+			if a.Scope != "" {
+				part["scope"] = a.Scope
+			}
+			axes = append(axes, part)
 		}
-		out = append(out, map[string]any{"day": v.Day, "empty": v.Empty, "cents": v.Cents, "axes": axes})
+		day := map[string]any{"day": v.Day, "empty": v.Empty, "cents": v.Cents, "axes": axes}
+		if v.Sources != nil {
+			day["sources"] = v.Sources
+		}
+		out = append(out, day)
 	}
 	return json.RawMessage(quote(map[string]any{"kind": "audience", "platform": "local", "account": id, "channel": channel, "verified": true, "days": out}))
 }

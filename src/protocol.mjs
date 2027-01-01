@@ -1,4 +1,4 @@
-import {localAxes,adAxes,audienceChannels} from './audience.mjs';
+import {localAxes,adAxes,audienceChannels,mobileTargets} from './audience.mjs';
 import {dimensions} from './analysis.mjs';
 import {kinds} from './adjustments.mjs';
 import { BadInput, check, num, version, priorities, statuses } from './domain.mjs';
@@ -46,7 +46,7 @@ export const tools=[
   },['id'])),
   tool('get_audience','按账户实际触达受众查询单个渠道和维度的消耗、点击与指定转化，读取 coverage 与 insights，不能由定向配置或人群分布推断个人。',obj({
     space,subject,platform:queryProps.platform,account:queryProps.account,start:queryProps.start,end:queryProps.end,
-    dimension:choice([...new Set([...localAxes,...adAxes,'八大人群'])],'分组维度，默认性别'),channel:choice(audienceChannels,'投放渠道'),goal:str('转化指标，可选值见 metrics',40),...paging
+    dimension:choice([...new Set([...localAxes,...adAxes,'八大人群'])],'分组维度，默认性别'),channel:choice(audienceChannels,'投放渠道'),target:choice(mobileTargets,'移动端直播提升目标。mixed 为 true 时分目标分别查询转化。'),goal:str('转化指标，可选值见 metrics',40),...paging
   })),
   tool('get_analysis','按一个维度查询投放。回传时使用结果的 query、snapshot，另带 dimension 作为 analysisDimension 和 analysisSnapshot。',obj({
     ...queryProps,...paging,dimension,focus
