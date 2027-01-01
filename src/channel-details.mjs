@@ -76,3 +76,16 @@ export function verifyPlacement(day,channel,cents){
     totals:Object.fromEntries(metrics.filter(k=>!k.endsWith('人数')||daily.length===1).map(k=>[k,sum(daily,k)]))};
   return {summary,report:{daily,hours,media}};
 }
+
+export function verifyVideos(line,cents){
+  keys(line,['day','cents','empty','rows']);
+  check(num(line.cents,'流水消耗')===cents&&Array.isArray(line.rows)&&line.rows.length<=20000&&line.empty===(line.rows.length===0),'视频分析日期或总数不符');
+  const seen=new Set(),metrics=['cents','impressions','clicks','conversions','plays'];
+  const rows=line.rows.map(item=>{
+    keys(item,['id',...metrics]);
+    const id=object(item.id);
+    check(!seen.has(id),'同日视频重复');seen.add(id);
+    return {id,...Object.fromEntries(metrics.map(k=>[k,num(item[k],'视频指标')]))};
+  });
+  return {summary:{count:rows.length,cents:sum(rows)},report:{rows}};
+}

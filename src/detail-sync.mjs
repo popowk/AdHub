@@ -1,11 +1,12 @@
 import {randomUUID} from 'node:crypto';
 import {check,dayNow,date,digest,num,shift,span} from './domain.mjs';
 
-import {verifyPlacement} from './channel-details.mjs';
+import {verifyPlacement,verifyVideos} from './channel-details.mjs';
 import {visible} from './subjects.mjs';
 import {meaningfulSettings} from './delivery.mjs';
 
-const labels={origin:'首投核对',ledger:'账户消耗',supplement:'流水缺日补采',channels:'移动端与全域投放',channelDetails:'移动端和全域明细',settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
+const videoChannel='账户视频分析';
+const labels={channelVideos:videoChannel,origin:'首投核对',ledger:'账户消耗',supplement:'流水缺日补采',channels:'移动端与全域投放',channelDetails:'移动端和全域明细',settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
 const reasons={conversion:'转化列未加载',ambiguous:'转化列重复',values:'指标数值未加载',project:'报表中未匹配到该项目',
   range:'平台限制分日查询跨度',unavailable:'管理列表未显示该计划',incomplete:'项目可见，但未读取到可核对的设置',reviewed:'日报差异已处理，待重新核对明细',
   settingsDate:'管理页未开放历史日期',platform:'平台提示报表加载失败',
@@ -91,7 +92,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     const status={total:0,hours:0,pairs:0,waiting:0,paused:0,expired:0,unavailable:0,unavailableDays:[],from,through,events:events.all(owner)};
     const kept=new Set(db.prepare("SELECT day,objectId FROM desktop_differences WHERE owner=? AND kept=1 AND level='plan'")
       .all(owner).map(r=>r.day+'/'+r.objectId));
-    const pending={days:[],hours:[],pairs:[],settings:[],origin:[],ledger:[],supplement:[],channels:[],channelDetails:[]},reviews=new Map();
+    const pending={days:[],hours:[],pairs:[],settings:[],origin:[],ledger:[],supplement:[],channels:[],channelDetails:[],channelVideos:[]},reviews=new Map();
     status.ready=0;status.nextRetry=null;status.issues=[];
     const now=Date.now();
     function consider(kind,r){
@@ -180,7 +181,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         // empty. Continue from the first unverified day on inactive accounts.
         const first=origin.spent||shift(origin.through,1);
         if(first<=through){
-          const ledger=status.ledger={from:first,through,checked:0,total:span(first,through),rows:[],matched:0,count:0,remaining:0,attributed:0,channelDue:0,detailCount:0,detailDone:0};
+          const ledger=status.ledger={from:first,through,checked:0,total:span(first,through),rows:[],matched:0,count:0,remaining:0,attributed:0,channelDue:0,detailCount:0,detailDone:0,videoCount:0,videoDone:0};
           const totals=new Map();
           for(const r of facts)if(r.cents)totals.set(r.day,(totals.get(r.day)||0)+r.cents);
           for(let day=first;day<=through;){
@@ -211,6 +212,15 @@ export function detailSyncStore(db,{write,ingest,delivery}){
                     gap.residual=r.cents-project-sum(report.channels,'cents');
                     if(!gap.residual){
                       ledger.attributed++;
+                      const prior=map.get('channelVideos/'+r.day+'/')?.stamp;
+                      const video=prior&&JSON.parse(prior);
+                      if(video?.basis===stamp){
+                        gap.videos=video.summary;
+                        ledger.videoDone++;ledger.videoCount++;
+                      }else if(r.day>=floor){
+                        ledger.videoCount++;
+                        if(covered)consider('channelVideos',{day:r.day,plan:'',stamp,gap:r.cents});
+                      }
                       for(const part of gap.channels){
                         const plan=part.channel,basis=stamp+'/'+part.cents;
                         const prior=map.get('channelDetails/'+r.day+'/'+plan)?.stamp;
@@ -250,7 +260,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     db.prepare('INSERT OR REPLACE INTO detail_ticket VALUES(?,?,?,?)').run(owner,task.token,JSON.stringify(spec),Date.now()+300000);
     return {ok:true,status:'待查'+labels[task.kind],task};
   }
-  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin,earlyLedger,localFinance,placements,details){
+  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin,earlyLedger,localFinance,placements,details,videos){
     const {status,pending,ad,reviews}=inspect(owner);
     const enabled=ad||localFinance;
     if(enabled&&origin){
@@ -280,14 +290,15 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     }
     // Issue only dated, independently reconciled receipts. Older assistants
     // do not understand these tasks. Isolate a failed range by day on retry.
-    if(!ad&&localFinance&&placements===true&&details===true&&pending.channelDetails.length){
-      const [head,...rest]=pending.channelDetails,items=[head];
+    const dimension=details===true&&pending.channelDetails.length?'channelDetails':videos===true&&pending.channelVideos.length?'channelVideos':'';
+    if(!ad&&localFinance&&placements===true&&dimension){
+      const [head,...rest]=pending[dimension],items=[head];
       for(const item of rest){
         if(head.attempt||span(head.day,item.day)>7)break;
         if(item.plan===head.plan&&!item.attempt)items.push(item);
       }
       const gaps=Object.fromEntries(items.map(r=>[r.day,r.gap]));
-      return reserve(owner,{kind:'channelDetails',channel:head.plan,gaps,start:head.day,end:items.at(-1).day,
+      return reserve(owner,{kind:dimension,channel:head.plan||undefined,gaps,start:head.day,end:items.at(-1).day,
         planId:'',localFinance:true,token:randomUUID()},items);
     }
     // A catch-up run can finish the daily ledger before requesting the
@@ -324,7 +335,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     });
     if(!kinds.length){
       if(dailyOnly)return {ok:true,status:status.days===status.dayCount?'项目日报已核对':'项目日报待重试',pending:status.dayCount-status.days};
-      const financial=enabled&&(pending.origin.length||status.ledger&&(status.ledger.checked<status.ledger.total||status.ledger.remaining||placements&&status.ledger.channelDue||details&&status.ledger.detailDone<status.ledger.detailCount)||status.issues.some(r=>r.kind==='origin'));
+      const financial=enabled&&(pending.origin.length||status.ledger&&(status.ledger.checked<status.ledger.total||status.ledger.remaining||placements&&status.ledger.channelDue||details&&status.ledger.detailDone<status.ledger.detailCount||videos&&status.ledger.videoDone<status.ledger.videoCount)||status.issues.some(r=>r.kind==='origin'));
       const count=2*status.total-status.hours-status.pairs-status.paused-status.unavailable+(ad?status.dayCount-status.days:0)+Number(!!financial);
       const due=settings===true||settings==='status'?status.settingsDue:0;
       const note=due?'设置待补或刷新 '+due+' 个计划':'';
@@ -391,7 +402,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     }
     unlock.run(owner);
     const floor=shift(lastDay(),-748);
-    db.prepare("DELETE FROM detail_state WHERE owner=? AND (attempt>0 OR kind='days' OR (kind IN ('supplement','channels','channelDetails') AND day>=?) OR reason='archiveEmpty')").run(owner,floor);
+    db.prepare("DELETE FROM detail_state WHERE owner=? AND (attempt>0 OR kind='days' OR (kind IN ('supplement','channels','channelDetails','channelVideos') AND day>=?) OR reason='archiveEmpty')").run(owner,floor);
     db.prepare('DELETE FROM channel_details WHERE owner=? AND (day>=? OR ?)').run(owner,floor,Number(remove));
     if(remove){
       db.prepare('DELETE FROM detail_events WHERE owner=?').run(owner);
@@ -461,7 +472,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
   }
   function call(owner,input){
     check(owner&&owner===input.account&&valid(accountOf(owner).account),'桌面授权与账户不一致');
-    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true,input.earlyLedger===true,input.localFinance===true,input.channels===true||input.channels==='status'&&'status',input.channelDetails===true||input.channelDetails==='status'&&'status');
+    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true,input.earlyLedger===true,input.localFinance===true,input.channels===true||input.channels==='status'&&'status',input.channelDetails===true||input.channelDetails==='status'&&'status',input.channelVideos===true||input.channelVideos==='status'&&'status');
     const t=ticket.get(owner);
     check(t&&t.token===input.token&&t.expires>Date.now(),'明细任务已失效，请重新领取');
     const spec=JSON.parse(t.spec),{kind,start,end,planId,items}=spec;
@@ -479,6 +490,24 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         for(const item of items)done(item,reason);
         const minutes=retryDelay(Math.min(...items.map(r=>r.attempt))+1)/60000;
         return record(owner,title+' · '+reasons[reason]+'，'+minutes+' 分钟后可重试');
+      }
+      if(kind==='channelVideos'){
+        const v=input.report;
+        check(!ad&&spec.localFinance&&input.op==='commit'&&v?.verified===true&&v.kind===kind&&v.account===account&&
+          v.platform===platform&&v.start===start&&v.end===end&&!v.channel&&end<=lastDay()&&span(start,end)<=7&&
+          Array.isArray(v.days)&&v.days.length===items.length,'账户视频报表任务不符');
+        const fresh=inspect(owner).pending.channelVideos;
+        const put=db.prepare('INSERT OR REPLACE INTO channel_details VALUES(?,?,?,?,?)');
+        let count=0;
+        for(const [i,item] of items.entries()){
+          const line=v.days[i];
+          check(line?.day===item.day&&fresh.some(r=>r.day===item.day&&r.stamp===item.stamp),'视频核对期间流水或项目变化');
+          const {summary,report}=verifyVideos(line,item.gap);
+          put.run(owner,item.day,videoChannel,item.stamp,JSON.stringify(report));
+          done({...item,stamp:JSON.stringify({basis:item.stamp,summary})});
+          count+=summary.count;
+        }
+        return record(owner,title+' · 已查 '+items.length+' 天，账户视频 '+count+' 条');
       }
       if(kind==='channelDetails'){
         const v=input.report,channel=spec.channel;
@@ -779,15 +808,18 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     check(valid(account)&&db.prepare('SELECT 1 FROM desktop_links WHERE account=?').get(account),'请先配对本地推账户');
     check(visible({platform:'local',account}),'账户不属于当前主体');
     date(day);
-    check(channels.includes(channel),'渠道不符');
+    const videos=channel===videoChannel;
+    check(videos||channels.includes(channel),'渠道不符');
     const status=inspect(account).status;
     const target=status.ledger?.rows.find(r=>r.day===day);
     const part=target?.channels?.find(c=>c.channel===channel);
-    check(part?.detail,'当前没有已核对的渠道明细');
+    check(videos?target?.videos:part?.detail,'当前没有已核对的渠道明细');
+    const basis=[target.cents,target.project];
+    if(!videos)basis.push(part.cents);
     const data=db.prepare('SELECT report FROM channel_details WHERE owner=? AND day=? AND channel=? AND basis=?')
-      .get(account,day,channel,[target.cents,target.project,part.cents].join('/'));
+      .get(account,day,channel,basis.join('/'));
     check(data,'请刷新核对进度');
-    return {day,channel,cents:part.cents,...JSON.parse(data.report)};
+    return {day,channel,cents:videos?target.cents:part.cents,...JSON.parse(data.report)};
   }
   return {call,placement,status:owner=>inspect(owner).status,reset,reviewed,checkRecheck,finishRecheck,supplement,reportFields:delivery.reportFields};
 }

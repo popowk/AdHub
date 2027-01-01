@@ -153,3 +153,13 @@ func TestLocalChannelDetails(t *testing.T){
  task.Start="2026-12-24";task.Gaps[task.Start]=30
  if task.validFor(false,d){t.Fatal("range")}
 }
+
+func TestVideoReviewScope(t *testing.T){
+ d:="2027-01-01"
+ task:=detailTask{Kind:"channelVideos",LocalFinance:true,Token:"t",Start:"2026-12-25",End:"2026-12-31",Gaps:map[string]int64{"2026-12-25":55,"2026-12-31":11}}
+ if !task.validFor(false,d)||task.validFor(true,d){t.Fatal("scope")}
+ task.Channel="移动端门店投放"
+ if task.validFor(false,d){t.Fatal("account videos cannot have a channel")}
+ task.Channel="";task.Gaps[task.Start]=0
+ if task.validFor(false,d){t.Fatal("invalid ledger")}
+}

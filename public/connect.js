@@ -55,6 +55,13 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
     const totals=new Map();
     for(const r of diffs)for(const c of r.channels||[])totals.set(c.channel,(totals.get(c.channel)||0)+c.cents);
     const channels=items=>items.map(x=>e(x.channel)+' '+money(x.cents)).join(' · ');
+    const videos=r=>{
+      if(!r.videos)return '';
+      if(!r.videos.count)return '<p>视频分析已核对 · 当天未返回视频记录</p>';
+      return '<p>账户视频 '+r.videos.count+' 条 · '+money(r.videos.cents)+' '+
+        btn('manage-ocean-placement','查看视频分析',null,'link',
+          'data-account="'+e(owner)+'" data-day="'+e(r.day)+'" data-channel="账户视频分析"')+'</p>';
+    };
     const line=(r,x)=>{
       const stats=x.detail;
       if(!stats)return '<p>'+channels([x])+(r.residual===0?' · 待查明细':'')+'</p>';
@@ -72,9 +79,10 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         ${l?.remaining?'<p>待补查项目与视频日报 '+l.remaining+' 天。</p>':''}
         ${l?.channelDue?'<p>待查移动端及全域投放 '+l.channelDue+' 天。</p>':''}
         ${l?.detailCount?`<p>分渠道明细已核对 ${l.detailDone} / ${l.detailCount} 组，按日期和渠道计数。展开各日可查看订单、计划、素材、分时及转化。</p>`:''}
+        ${l?.videoCount?`<p>账户视频分析已核对 ${l.videoDone} / ${l.videoCount} 天，含同日多个渠道，单独列示。</p>`:''}
         ${totals.size?'<p>标准投放以外的消耗<br>'+channels(Array.from(totals,([channel,cents])=>({channel,cents})))+'</p>':''}
         ${diffs.length?`<p>账户消耗与标准投放分开核对，流水金额不会重复计入项目统计。</p><div class="sync-events">${diffs.map(r=>
-          `<div><time>${e(r.day)}</time>流水 ${r.cents?money(r.cents):'未查到'} · 项目 ${r.project?money(r.project):'未查到'}${r.channels?(r.residual?' · 剩余差额 '+money(r.residual):' · 合计一致')+r.channels.map(x=>line(r,x)).join(''):r.compared?' · 已复查':r.day<d.from?' · 超出报表范围':''}</div>`).join('')}</div>`:''}
+          `<div><time>${e(r.day)}</time>流水 ${r.cents?money(r.cents):'未查到'} · 项目 ${r.project?money(r.project):'未查到'}${r.channels?(r.residual?' · 剩余差额 '+money(r.residual):' · 合计一致')+r.channels.map(x=>line(r,x)).join('')+videos(r):r.compared?' · 已复查':r.day<d.from?' · 超出报表范围':''}</div>`).join('')}</div>`:''}
       </details>`;
   }
   function detailProgress(t){
@@ -118,6 +126,14 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
     const data=await api('desktop/placement?'+new URLSearchParams({account,channel,day}));
     if(subject!==state.subject)return;
     const money=n=>n===undefined?'未提供':'¥'+(n/100).toFixed(2);
+    if(channel==='账户视频分析'){
+      const rows=data.rows,total=rows.reduce((s,r)=>s+r.cents,0);
+      return dialog('账户视频分析','<div class="stack" id="account-videos"><h3>'+e(day)+' · '+rows.length+' 条视频</h3>'+
+        '<p class="note">账户 '+e(account)+' · 当天流水消耗 '+money(data.cents)+'，视频报表消耗 '+money(total)+'。视频分析可包含标准投放等多个渠道，未提供订单或计划归属。转化数沿用视频报表口径，不与渠道数据相加。</p>'+
+        '<div class="sync-events">'+rows.map(r=>'<div><b>视频 ID '+e(r.id)+'</b> · 消耗 '+money(r.cents)+
+          '<p>展示 '+r.impressions+' · 点击 '+r.clicks+' · 播放 '+r.plays+' · 转化 '+r.conversions+'</p></div>').join('')+
+        '</div><div class="d-actions">'+btn('close','完成')+'</div></div>','wide');
+    }
     const mobile=channel.startsWith('移动端'),aggregate=channel==='移动端门店投放';
     const label=aggregate?'渠道':mobile?'订单':channel==='直播全域投放'?'直播间':'计划';
     const same=new Set(data.daily.map(r=>r.id)).size<data.daily.length;

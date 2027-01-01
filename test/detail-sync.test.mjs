@@ -834,5 +834,21 @@ test('mobile and all-domain detail tickets are scoped, transactional, and only i
   assert.equal(s.detailSync.placement({...q,channel:second.channel}).media[1].cents,undefined);
   assert.equal(read(planId,'plan',date).totals.cost,0);
   assert.equal(status().total,0);
-  s.desktop.link({op:'rescan',account});assert.throws(()=>s.detailSync.placement(q));
+  const videoTask=()=>run({op:'next',localFinance:true,channels:true,channelDetails:true,channelVideos:true});
+  const v=videoTask().task;assert.equal(v.kind,'channelVideos');
+  assert.deepEqual(v.gaps,{[date]:120,[last]:120});
+  const one={id:materialId,cents:72,impressions:40,clicks:6,conversions:1,plays:31};
+  const films=[{day:date,cents:120,empty:false,rows:[one]},{day:last,cents:120,empty:true,rows:[]}];
+  for(const bad of [{rows:[]},{rows:[one,one]},{cents:40},{rows:[{...one,clicks:-1}]},{rows:[{...one,id:123456}]},{rows:[{...one,planId}]}]){
+    assert.throws(()=>commit(v,[],{platform:'local',days:[{...films[0],...bad},films[1]]}));
+  }
+  commit(v,[],{platform:'local',days:films});
+  const view={...q,channel:'账户视频分析'};
+  assert.deepEqual(s.detailSync.placement(view).rows,[one]);
+  assert.throws(()=>s.scoped('87654',()=>s.detailSync.placement(view)),/主体/);
+  assert.equal(status().ledger.videoDone,2);
+  assert.equal(status().ledger.rows[1].videos.count,0);
+  assert.equal(videoTask().pending,0);
+  assert.equal(read(materialId,'material',date).totals.cost,0);
+  s.desktop.link({op:'rescan',account});assert.throws(()=>s.detailSync.placement(q));assert.throws(()=>s.detailSync.placement(view));
 });

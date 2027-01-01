@@ -257,9 +257,15 @@ try{
     save('channelDetails',day,{basis,summary:{daily:1,hours:1,media:1,mediaCents:100,totals}},channel);
     db.prepare('INSERT INTO channel_details VALUES(?,?,?,?,?)').run(ids[0],day,channel,basis,JSON.stringify({
       daily:[plan],hours:[{...plan,hour:9}],media:[{cents:100,type:'团购卡',values:totals}]}));
+    save('channelVideos',day,{basis:'120/0',summary:{count:1,cents:100}});
+    db.prepare('INSERT INTO channel_details VALUES(?,?,?,?,?)').run(ids[0],day,'账户视频分析','120/0',JSON.stringify({
+      rows:[{id:'9000000000000000002',cents:100,impressions:20,clicks:10,conversions:3,plays:18}]}));
     await subjects.reload();
     await subjects.locator('details.sync-log > summary').filter({hasText:'账户财务核对'}).click({timeout:9000});
-    await subjects.click('[data-act=manage-ocean-placement]');
+    await subjects.getByRole('button',{name:'查看视频分析'}).click();
+    await subjects.locator('#account-videos').getByText(/播放 18 · 转化 3/).waitFor({timeout:7500});
+    await subjects.locator('#account-videos').getByRole('button',{name:'完成'}).click();
+    await subjects.locator('[data-act=manage-ocean-placement][data-channel=门店全域投放]').click();
     const report=subjects.locator('#placement-report');
     await report.getByText(/与渠道相差 ¥0.20/).waitFor({timeout:7500});
     await report.getByText('分时 · 1 条',{exact:true}).click();
