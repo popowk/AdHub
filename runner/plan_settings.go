@@ -34,10 +34,13 @@ func managementPage(a Account, primary bool) string {
 		}
 		return adOrigin + "/promotion/promote-manage/project" + suffix + "?aadvid=" + id
 	}
+	// Without isOC the platform can display 新版 twice, even for legacy
+	// campaigns. Use the two explicit views and verify the page after loading.
+	edition := "0"
 	if primary {
-		return ads + "cdp_promotion/promote-manage/project?isOC=1&from=%2Fcdp_promotion%2Fpromote-manage%2Fproject&advid=" + id
+		edition = "1"
 	}
-	return ads + "cdp_promotion/promote-manage/project?advid=" + id + "&from=%2Flamp%2Fpc%2Fhome"
+	return ads + "cdp_promotion/promote-manage/project?isOC=" + edition + "&from=%2Fcdp_promotion%2Fpromote-manage%2Fproject&advid=" + id
 }
 
 type settingsPage func(context.Context, Account, bool, []string, *reportRange, map[string]string) ([]configuration, bool)
@@ -106,13 +109,21 @@ func addReportFields(parent context.Context,a Account,today string,t detailTask,
 }
 
 func querySettings(ctx context.Context, a Account, primary bool, ids []string, period *reportRange, issues map[string]string) ([]configuration, bool) {
+	return readSettingPage(ctx,a,primary,ids,period,issues,false)
+}
+func querySearchSettings(ctx context.Context, a Account, primary bool, ids []string, period *reportRange, issues map[string]string) ([]configuration, bool) {
+	if a.isAd(){return nil,false}
+	return readSettingPage(ctx,a,primary,ids,period,issues,true)
+}
+func readSettingPage(ctx context.Context, a Account, primary bool, ids []string, period *reportRange, issues map[string]string, search bool) ([]configuration, bool) {
 	dest := managementPage(a, primary)
+	if search { dest=strings.Replace(dest,"/project?","/project/search?",1) }
 	if dest == "" || openReportDocument(ctx, dest, "投放设置") != nil {
 		return nil, false
 	}
 	id := strings.TrimPrefix(a.ID, "ad:")
 	args := []string{quote(id), quote(ids), quote(primary), quote(a.isAd()), quote(period)}
-	code := "(async()=>{" + collector + "\n" + settingScript + "\nconst issues={};const rows=await readSettings(" + strings.Join(args, ",") + ",issues);return {rows,issues}})()"
+	code := "(async()=>{" + collector + "\n" + settingScript + "\nconst issues={};const rows=await readSettings(" + strings.Join(args, ",") + ",issues,"+quote(search)+");return {rows,issues}})()"
 	var result struct {
 		Rows   []configuration
 		Issues map[string]string

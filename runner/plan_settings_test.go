@@ -17,6 +17,18 @@ func TestReportFieldsMatchDayAndPlan(t *testing.T) {
 	found:=matchingFields(task,rows,[]configuration{{"12346",map[string]string{"出价":"5"}}})
 	if len(found)!=1||found[0].ObjectID!="12345"||found[0].Day!=task.End{t.Fatal(found)}
 }
+func TestLocalManagementEditions(t *testing.T) {
+	a:=Account{ID:"12345"}
+	for _,primary:=range []bool{true,false}{
+		value:="0"
+		if primary{value="1"}
+		if got:=managementPage(a,primary);!strings.Contains(got,"?isOC="+value+"&")||!strings.HasSuffix(got,"&advid=12345"){t.Fatal(got)}
+	}
+	v:=detailTask{Kind:"settings",Start:"2026-06-01",End:"2026-06-02",PlanIDs:[]string{"12345"},Search:true,Token:"x"}
+	if !v.validFor(false,"2026-06-03")||v.validFor(true,"2026-06-03"){t.Fatal(v)}
+	r:=reportReceipt{Total:3,Finished:3,SettingsOnly:2,Partial:1}
+	if !strings.Contains(r.summary(),"仅设置待补或刷新 2 户")||!strings.Contains(r.summary(),"失败 0 户"){t.Fatal(r.summary())}
+}
 func TestPlanSettingsQueue(t *testing.T) {
 	const one, two = "900000000000000001", "900000000000000002"
 	a := Account{ID: "ad:12345", Title: "测试", Merchant: "ad:测试"}

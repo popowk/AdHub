@@ -1,5 +1,22 @@
+// Legacy local lists put the budget period and billing model on a second
+// line. A dash over oCPM supplies the billing model and no numeric bid.
+function splitLegacyCosts(fields){
+  const budget=fields.项目预算?.match(/^([\d,，]+(?:\.\d+)?)(?:\s*元)?\n(按日预算|每日预算|总预算|项目总预算|七日总预算|预算择优分配)$/);
+  if(budget&&(!fields.预算类型||fields.预算类型===budget[2])){
+    fields.预算类型=budget[2];
+    fields.项目预算=budget[1]+' 元';
+  }
+  if(/^[-—–]+\n不限$/.test(fields.项目预算))fields.项目预算='不限';
+  const bid=fields.项目出价?.match(/^([-—–]+|[\d,，]+(?:\.\d+)?)(?:\s*元)?\n(oCPM|oCPC|CPM|CPC|CPA|CPV)$/i);
+  if(bid&&(!fields.付费方式||fields.付费方式===bid[2])){
+    fields.付费方式=bid[2];
+    if(/^[-—–]+$/.test(bid[1]))delete fields.项目出价;
+    else fields.项目出价=bid[1]+' 元';
+  }
+}
+
 // Read-only list filters and the detail drawer. No campaign editing controls.
-async function readSettings(account,ids,modern,ad=false,period=null,issues={}){
+async function readSettings(account,ids,modern,ad=false,period=null,issues={},searchTab=false){
   if(!Array.isArray(ids)||!ids.length||ids.length>8||ids.some(id=>typeof id!=='string'||!/^[1-9]\d{4,24}$/.test(id)))return [];
   const text=n=>n?.innerText?.trim()||'';
   const visible=n=>n?.getClientRects().length&&getComputedStyle(n).visibility!=='hidden';
@@ -19,9 +36,12 @@ async function readSettings(account,ids,modern,ad=false,period=null,issues={}){
         url.searchParams.getAll('aadvid').length===1&&url.searchParams.get('aadvid')===account&&
         tabs.length===1&&text(tabs[0])===(modern?'通投':'搜索');
     }
-    return url.origin==='https://localads.chengzijianzhan.cn'&&url.pathname==='/lamp/pc/cdp_promotion/promote-manage/project'&&
+    const edition=all('.version-select button .version-text'),active=all('.overview-type-tabs.ovui-tabs__tab--active');
+    return url.origin==='https://localads.chengzijianzhan.cn'&&url.pathname==='/lamp/pc/cdp_promotion/promote-manage/project'+(searchTab?'/search':'')&&
       url.searchParams.getAll('advid').length===1&&url.searchParams.get('advid')===account&&
-      (url.searchParams.get('isOC')==='1')===modern&&url.searchParams.getAll('isOC').length<=1;
+      url.searchParams.getAll('isOC').length===1&&url.searchParams.get('isOC')===(modern?'1':'0')&&
+      (!active.length&&!searchTab||active.length===1&&text(active[0])===(searchTab?'搜索':'通投'))&&
+      (edition.length===0||edition.length===1&&text(edition[0])===(modern?'新版':'旧版'));
   };
   const head=()=>all('.ovui-table__head-wrapper table.ovui-table tr')
     .map(r=>Array.from(r.cells,n=>text(n).replace(/[\s\u200b-\u200d\ufeff]/g,'').replace(/[（(]元[）)]$/,'')))
@@ -35,6 +55,26 @@ async function readSettings(account,ids,modern,ad=false,period=null,issues={}){
   const inputs=()=>all('.ovui-range-picker__input input');
   const datesOK=()=>!period||inputs().length===2&&inputs()[0].value===period.start&&inputs()[1].value===period.end;
   if(!await wait(()=>verified()&&head()&&!busy()))return [];
+  // A first-visit tutorial replaces the real rows with a sample campaign.
+  // Only skip this specific product tour on a verified management page.
+  const tourSelector='.shepherd-element.shepherd-firefly-custom.shepherd-enabled';
+  const example=r=>text(r).includes('这里是一个项目标题');
+  if(ad){
+    // The sample row and the tour mount separately, sometimes after the
+    // table header. Wait for the real list or for both pieces of the tour.
+    await wait(()=>verified()&&!busy()&&lines().length&&(!lines().some(example)||all(tourSelector).length),16);
+  }
+  if(ad&&lines().some(example)){
+    const tours=all(tourSelector)
+      .filter(n=>text(n).includes('推广架构升级')&&text(n).includes('切换列表'));
+    const skip=tours.length===1?all('button.firefly-modal-multi-step-skip.shepherd-button',tours[0])
+      .filter(n=>text(n)==='跳过'&&!n.disabled&&!n.closest('table,form,[contenteditable=true]')):[];
+    if(skip.length===1&&verified()){
+      skip[0].click();
+      if(!await wait(()=>verified()&&head()&&!busy()&&!visible(tours[0])&&!lines().some(r=>text(r).includes('这里是一个项目标题'))))return [];
+      await pause(500);
+    }
+  }
   if(period){
     // Use the same checked date picker as the daily collector. Never type
     // into a campaign field or infer historical configuration from costs.
@@ -53,7 +93,29 @@ async function readSettings(account,ids,modern,ad=false,period=null,issues={}){
   }
   const cleanPage=()=>verified()&&datesOK()&&!busy()&&head()&&
     !all('[role="alert"],.ovui-message,.ovui-notification').some(n=>/失败|错误|超时|权限|重试|频繁/.test(text(n)));
-  const example=r=>text(r).includes('这里是一个项目标题');
+  // "不限" omits deleted campaigns. Only expand the project status list
+  // filter; never click the similarly named controls inside a project row.
+  const normalized=v=>v.replace(/\s/g,'').replace(/（/g,'(').replace(/）/g,')');
+  const statusFilter=()=>all('.ovui-cascader input.ovui-input').filter(n=>
+    !n.disabled&&!n.closest('table,form,.info-drawer,[role=dialog],[contenteditable=true]')&&
+    /^项目状态[:：]$/.test(normalized(text(n.closest('.ovui-cascader')?.parentElement))));
+  const archived='不限(包含已删除)';
+  const option='.ovui-cascader-panel li.ovui-cascader-panel__selection-item .ovui-cascader-panel__item-label';
+  const choices=()=>all(option).filter(n=>!n.closest('table,form,.info-drawer,[role=dialog],[aria-disabled=true]')&&normalized(text(n))===archived);
+  const filters=statusFilter();
+  if(cleanPage()&&filters.length===1&&filters[0].value==='不限'&&!all('.ovui-cascader-panel').length){
+    const input=filters[0];
+    input.click();
+    await wait(()=>choices().length,5);
+    const list=choices();
+    if(cleanPage()&&input.isConnected&&statusFilter()[0]===input&&input.value==='不限'&&list.length===1&&all('.ovui-cascader-panel').length===1){
+      list[0].click();
+      if(!await wait(()=>cleanPage()&&statusFilter().length===1&&normalized(statusFilter()[0].value)===archived&&!choices().length))return [];
+      await pause(450);
+    }else if(cleanPage()&&input.isConnected&&all('.ovui-cascader-panel').length===1){
+      input.click();
+    }
+  }
   // Never treat onboarding examples, including their illustrative budgets,
   // as project records. An empty promotion card can still have a search box.
   const empty=()=>!lines().length&&all('.ovui-table__container.is-empty,.oc-empty')
@@ -107,6 +169,7 @@ async function readSettings(account,ids,modern,ad=false,period=null,issues={}){
         const value=text(cell(row,label)).replace(/\n保$/,'');
         if(valueOK(value))fields[label==='项目设置'?'预算与出价':label]=value;
       }
+      splitLegacyCosts(fields);
       const action=cell(row,'操作');
       const links=action?all('*',action).filter(n=>!n.childElementCount&&/^(?:项目)?详情$/.test(text(n))&&
         !n.closest('a[href],form,[contenteditable=true],input,[disabled]')):[];

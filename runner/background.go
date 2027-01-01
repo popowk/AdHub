@@ -104,7 +104,7 @@ func pairAccounts(draft *Config,previous map[string]string,repair bool,summary *
 
 // This local receipt contains totals only. Detailed per-account results stay
 // in the normal synchronization log, including reasons for skipped accounts.
-type reportReceipt struct{At int64; Total,Finished,Success,Partial int; Running bool}
+type reportReceipt struct{At int64; Total,Finished,Success,Partial,SettingsOnly int; Running bool}
 func (r reportReceipt)save(){
  if dir==""{return}
  p:=filepath.Join(dir,"last-report.json")
@@ -127,8 +127,11 @@ func lastReport()string{
 }
 
 func (r reportReceipt) summary()string{
+ if r.SettingsOnly>0{
+  return fmt.Sprintf("后台整理 %d 户 · 完成 %d 户 · 仅设置待补或刷新 %d 户 · 日报或明细待补 %d 户 · 失败 %d 户",r.Total,r.Success,r.SettingsOnly,r.Partial,r.Total-r.Success-r.SettingsOnly-r.Partial)
+ }
  if r.Partial>0{
-  return fmt.Sprintf("后台整理 %d 户 · 成功 %d 户 · 已同步，历史待补 %d 户 · 失败 %d 户",r.Total,r.Success,r.Partial,r.Total-r.Success-r.Partial)
+  return fmt.Sprintf("后台整理 %d 户 · 成功 %d 户 · 日报或明细待补 %d 户 · 失败 %d 户",r.Total,r.Success,r.Partial,r.Total-r.Success-r.Partial)
  }
  return fmt.Sprintf("后台整理 %d 户 · 成功 %d 户 · 未完成 %d 户",r.Total,r.Success,r.Total-r.Success)
 }

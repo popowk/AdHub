@@ -221,9 +221,10 @@ func collectProfiles(cfg Config)error{
     if tab.Err()!=nil{return errors.New("整理中断")}
     status,e:=readAndSync(tab,a,cfg.Preview)
     var pending *pendingHistory
+    var settings pendingSettings
     if e!=nil{
      status=e.Error()
-     if errors.As(e,&pending){receipt.Partial++}
+     if errors.As(e,&pending){receipt.Partial++}else if errors.As(e,&settings){receipt.SettingsOnly++}
     }else{receipt.Success++}
     product:="本地推";if a.isAd(){product="巨量广告"}
     logLine(p.label(hint)+" · "+product+" · "+a.Title+" / "+a.label()+" ("+strings.TrimPrefix(a.ID,"ad:")+") · "+status)

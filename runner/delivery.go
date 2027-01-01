@@ -69,8 +69,7 @@ func syncSettings(parent context.Context, a Account, today, key string, raw []by
 	remaining:=append([]string(nil),ids...)
 	for _,modern:=range []bool{true,false}{
 		if len(remaining)==0 || ctx.Err()!=nil{break}
-		target:=ads+"cdp_promotion/promote-manage/project?advid="+id+"&from=%2Flamp%2Fpc%2Fhome"
-		if modern{target=ads+"cdp_promotion/promote-manage/project?isOC=1&from=%2Fcdp_promotion%2Fpromote-manage%2Fproject&advid="+id}
+		target:=managementPage(a,modern)
 		if openReportDocument(ctx,target,"本地推设置")!=nil{continue}
 		code:="(async()=>{"+settingScript+"\nreturn readSettings("+quote(id)+","+quote(remaining)+","+quote(modern)+")})()"
 		var part []configuration
@@ -96,6 +95,7 @@ type detailTask struct {
 	Kind, Start, End, PlanID, Token string
     PlanIDs []string
     ReportDays map[string]string
+    Search bool
 }
 
 func (t detailTask) validFor(ad bool,today string) bool {
@@ -106,6 +106,7 @@ func (t detailTask) validRange(ad bool,today string) bool {
 	end,e2:=time.Parse(time.DateOnly,t.End)
 	when,e3:=time.Parse(time.DateOnly,today)
 	if e1!=nil || e2!=nil || e3!=nil || end.Before(start) || !end.Before(when) {return false}
+	if t.Search&&(t.Kind!="settings"||ad){return false}
 	if t.Kind=="settings"{return t.validPlans() && end.Sub(start)<=29*24*time.Hour}
     if len(t.PlanIDs)!=0{return false}
     if t.Kind=="days"{return ad && t.PlanID=="" && end.Sub(start)<=29*24*time.Hour}
@@ -133,7 +134,9 @@ func detailProblem(msg string) string {
 func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
     if !t.validFor(a.isAd(),today){return nil,"calendar"}
     if t.Kind=="settings"{
-        data,reason:=collectSettings(ctx,a,t,querySettings)
+        page:=querySettings
+        if t.Search{page=querySearchSettings}
+        data,reason:=collectSettings(ctx,a,t,page)
         if len(t.ReportDays)==0||ctx.Err()!=nil||reason!=""&&reason!="settings"&&reason!="loading"{return data,reason}
         return addReportFields(ctx,a,today,t,data,reason)
     }
@@ -181,7 +184,7 @@ func retryDetail(reason string)bool{
 
 // The server chooses gaps independently of the daily cursor. Bound work per
 // account so an old archive cannot consume the next account's whole run.
-func syncDetails(parent context.Context,a Account,today,key string)(string,bool){
+func syncDetails(parent context.Context,a Account,today,key string)(note string,partial,settingsOnly bool){
 	ctx,stop:=context.WithTimeout(parent,4*time.Minute)
 	defer stop()
 	send:=func(body map[string]any)(dailyResult,error){
@@ -195,9 +198,9 @@ func syncDetails(parent context.Context,a Account,today,key string)(string,bool)
         if settingBatches<2 {
             if end,ok:=ctx.Deadline();ok&&time.Until(end)>45*time.Second{settings=true}
         }
-        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true})
-		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true}
-		if r.Task==nil{return r.Status,r.Pending>0}
+        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2})
+		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
+		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task
         if t.Kind=="recheck"{repairs++}
         if t.Kind=="settings"{settingBatches++}
@@ -224,21 +227,25 @@ func syncDetails(parent context.Context,a Account,today,key string)(string,bool)
             if strings.Contains(err.Error(),"HTTP 400"){reason="rejected"}
         }
         result,err:=send(map[string]any{"op":"failed","token":t.Token,"reason":reason,"reread":reread})
-		if err!=nil{return "工作台未确认明细，下次核对",true}
+		if err!=nil{return "工作台未确认明细，下次核对",true,false}
 		logLine(result.Status)
-		if reason=="identity"||reason=="network"{return result.Status,true}
+		if reason=="identity"||reason=="network"{return result.Status,true,false}
 	}
-	return fmt.Sprintf("本轮提交 %d 批明细，下次继续核对",count),true
+	return fmt.Sprintf("本轮提交 %d 批明细，下次继续核对",count),true,false
 }
+
+type pendingSettings string
+func (p pendingSettings) Error() string {return string(p)}
 
 func finishReports(ctx context.Context,a Account,today,key,status string,err error)(string,error){
 	if ctx.Err()!=nil||reportCode(err)=="identity"{return status,err}
-	note,partial:=syncDetails(ctx,a,today,key)
+	note,partial,settingsOnly:=syncDetails(ctx,a,today,key)
 	if err!=nil{
 		logLine(note)
 		return status,err
 	}
 	status+=" · "+note
+	if settingsOnly{return status,pendingSettings(status)}
 	if partial{return status,&pendingHistory{status}}
 	return status,nil
 }

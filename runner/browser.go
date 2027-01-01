@@ -230,8 +230,11 @@ func collectLocal(ctx context.Context,a Account,today string,preview bool,period
  if !valid.MatchString(a.ID){return nil,errors.New("本地推账户无效")}
  if (period==nil||ctx.Value(freshHistory{})==true)&&openReportDocument(ctx,ads+"data2/standard?advid="+a.ID+"&from=%2Flamp%2Fpc%2Fhome","本地推报表")!=nil{return nil,errors.New("报表页面未打开")}
  var data json.RawMessage
- code:="(async()=>{"+collector+"\nreturn collect("+quote(a.ID)+","+quote(today)+","+quote(preview)+","+quote(period)+")})()"
- if evaluate(ctx,code,&data,180*time.Second)!=nil{return nil,errors.New("报表读取中断或超时")}
+ narrow:=period!=nil&&ctx.Value(narrowHistory{})==true
+ code:="(async()=>{"+collector+"\nreturn collect("+quote(a.ID)+","+quote(today)+","+quote(preview)+","+quote(period)+",null,"+quote(narrow)+")})()"
+ limit:=180*time.Second
+ if narrow{limit=300*time.Second}
+ if evaluate(ctx,code,&data,limit)!=nil{return nil,errors.New("报表读取中断或超时")}
  var r struct{Account,Today,Error,Start,End string; HistoryVersion int; Backfill bool; Project,Video []json.RawMessage}
  if json.Unmarshal(data,&r)!=nil||len(data)>16<<20{return nil,errors.New("报表数据异常")}
  if r.Error!=""{return nil,errors.New(r.Error)}

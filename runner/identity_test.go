@@ -106,7 +106,7 @@ func TestHistoryReceiptAndLogin(t *testing.T) {
 		if e := collectProfiles(cfg); e != nil {
 			t.Fatal(e)
 		}
-		if !strings.Contains(lastReport(), "成功 1 户 · 已同步，历史待补 1 户 · 失败 1 户") {
+		if !strings.Contains(lastReport(), "成功 1 户 · 日报或明细待补 1 户 · 失败 1 户") {
 			t.Fatal(lastReport())
 		}
 	}

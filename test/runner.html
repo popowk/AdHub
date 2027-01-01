@@ -55,6 +55,48 @@ function openDate(i){
 dates[0].onclick=()=>openDate(0);
 </script>
 <script>
+// A custom project report has no spend or lead counters. Its overview
+// selector is a decoy. The video report already uses the required metric.
+if(location.search.includes('columns=1')){
+  const lead='线索留资数(计费时间)',original=['私信留资数'],added=['消耗(元)','展示次数','点击次数',lead];
+  const wrap=document.createElement('div');document.body.append(wrap);
+  wrap.innerHTML='<div class="oc-title">数据概览<span class="custom-column-btn"><button>选择</button></span></div>'+
+    '<div class="oc-title">数据明细<span class="custom-column-btn"><button>选择</button></span></div>';
+  const [wrong,choose]=wrap.querySelectorAll('button');
+  wrong.onclick=()=>{document.body.dataset.wrong='1'};
+  let selected=original;
+  function columns(tab){
+    tabs.forEach(n=>n.classList.toggle('ovui-tabs__tab--active',n===tab));
+    const table=document.createElement('table');table.className='ovui-table';
+    const line=a=>{const row=table.insertRow();for(const v of a)row.insertCell().innerText=v;return row};
+    const labels=tab===tabs[0]?selected:added;
+    const values=labels.map(k=>({'消耗(元)':'4.41',展示次数:500,点击次数:10,[lead]:1,私信留资数:3})[k]);
+    line([tab.innerText,'时间-天',...labels]);
+    line(['共1条数据','',...values]).className='ovui-t-summary';
+    line(['样例 ID:9000000000000000001','2026-10-06',...values]);
+    if(location.search.includes('bad=1')&&selected.length>1)table.rows[2].cells[4].innerText='501';
+    document.querySelector('.data-wrap-new').replaceChildren(table);
+  }
+  for(const t of tabs)t.onclick=()=>columns(t);
+  choose.onclick=()=>{
+    const dialog=document.createElement('div');dialog.className='ovui-modal';
+    dialog.innerHTML='<div class="oc-custom-column-modal-body">数据明细<span class="metric-item-checkbox"></span></div><button>确定</button>';
+    document.body.append(dialog);
+    for(const k of [...original,...added,'转化数(计费时间)','总成交订单数']){
+      const label=document.createElement('label');label.className='ovui-checkbox';
+      label.innerHTML='<input type="checkbox">'+k;
+      label.firstChild.checked=selected.includes(k);
+      dialog.querySelector('span').append(label);
+    }
+    dialog.querySelector('button').onclick=()=>{
+      selected=[...dialog.querySelectorAll('input:checked')].map(n=>n.parentNode.innerText.trim());
+      document.body.dataset.changes=(document.body.dataset.changes||'')+selected.length;
+      document.body.dataset.saved=selected.join(',');
+      dialog.remove();columns(tabs[0]);
+    };
+  };
+}
+
 // A larger report keeps the same row nodes while the page indicator changes.
 // Simulate delayed data plus a cosmetic change to the outgoing page.
 if(new URL(location.href).searchParams.has('large')){
@@ -131,6 +173,21 @@ if(location.search.includes('detail=1')){
   }
   for(const t of tabs)t.onclick=()=>{pick.value='';render(t)};
   render(tabs[0]);
+}
+if(location.pathname.endsWith('/promote-manage/project/search')){
+  document.body.insertAdjacentHTML('beforeend',
+   '<div class="version-select"><button><span class="version-text">旧版</span></button></div>'+
+   '<div class="overview-type-tabs ovui-tabs__tab--active">搜索</div>'+
+   '<div>项目状态：<div class="ovui-cascader"><input class="ovui-input" value="不限" id="status-filter"></div></div>'+
+   '<div class="ovui-cascader-panel" hidden><ul><li class="ovui-cascader-panel__selection-item"><div class="ovui-cascader-panel__item-label">不限（包含已删除）</div></li></ul></div>'+
+   '<div class="ovui-table__head-wrapper"><table class="ovui-table"><tr><th>项目名称</th><th>操作</th><th>项目预算</th><th>项目出价</th></tr></table></div>'+
+   '<div class="ovui-table__body-wrapper"><table class="ovui-table"><tbody></tbody></table></div>');
+  const statusInput=document.querySelector('#status-filter'),panel=document.querySelector('.ovui-cascader-panel');
+  statusInput.onclick=()=>panel.hidden=false;
+  panel.querySelector('.ovui-cascader-panel__item-label').onclick=()=>{
+    statusInput.value='不限（包含已删除）';panel.hidden=true;
+    document.querySelector('.ovui-table__body-wrapper tbody').innerHTML='<tr><td>ID: 9000000000000000002</td><td><button onclick="window.edited=true">删除</button></td><td>58.00<br>按日预算</td><td>-<br>oCPM</td></tr>';
+  };
 }
 if(location.pathname.endsWith('/promote-manage/project')){
   document.body.insertAdjacentHTML('beforeend',

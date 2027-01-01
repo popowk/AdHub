@@ -52,6 +52,7 @@ func waitRetry(ctx context.Context,attempt int) bool {
 
 type reportReader func(context.Context,bool)(json.RawMessage,error)
 type freshHistory struct{}
+type narrowHistory struct{}
 
 // Retry reads only. The preview is the first thing to drop when today's
 // moving figures or a half-rendered table prevent a verified report.
@@ -64,7 +65,12 @@ func readVerified(ctx context.Context,preview bool,period *reportRange,read repo
         if ctx.Err()!=nil{return nil,tr,ctx.Err()}
         tr.Attempts++
         current:=ctx
-        if period!=nil&&tr.Attempts>1{current=context.WithValue(ctx,freshHistory{},true)}
+        if period!=nil&&tr.Attempts>1{
+            current=context.WithValue(ctx,freshHistory{},true)
+            if tr.First=="pages"||tr.First=="totals"||tr.First=="timeout"{
+                current=context.WithValue(current,narrowHistory{},true)
+            }
+        }
         data,err=read(current,preview)
         if err==nil{return data,tr,nil}
         if tr.Attempts==1{tr.First=reportCode(err);tr.Stage=sourceStage(err)}
