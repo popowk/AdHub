@@ -3,15 +3,17 @@ import {readFileSync,writeFileSync,mkdirSync,copyFileSync,statSync} from 'node:f
 import {resolve} from 'node:path';
 import {version} from '../src/domain.mjs';
 const mac=process.platform==='darwin';
-const universal=mac&&process.arch==='x64';
-if(mac?!['arm64','x64'].includes(process.arch):process.platform!=='win32'||process.arch!=='x64')throw Error('Unsupported runner');
+if(mac?process.arch!=='arm64':process.platform!=='win32'||process.arch!=='x64')throw Error('Unsupported runner');
+if(mac&&execFileSync('go',['env','GOOS','GOARCH'],{encoding:'utf8',cwd:'runner'}).trim()!=='darwin\narm64'){
+  throw Error('The Mac runner requires a native darwin/arm64 Go toolchain');
+}
 const run=(cmd,args,options={})=>execFileSync(cmd,args,{stdio:'inherit',timeout:270000,...options});
 const go=(...args)=>run('go',args,{cwd:'runner'});
 const payload=readFileSync('runner/local-report.cjs','utf8').split('module.exports=')[0];
 writeFileSync('runner/local-report.js',payload);
 go('mod','tidy');
 go('mod','verify');
-// The Intel macOS builder runs both Chrome suites sequentially. Keep the
+// The desktop builder runs both Chrome suites sequentially. Keep the
 // individual navigation and assertion deadlines independent of this total.
 go('test','-v','-timeout','210s','.');
 const name='AdHub-Runner-'+version;
@@ -19,16 +21,7 @@ const root='dist/AdHub Runner.app';
 const exe=mac?root+'/Contents/MacOS/AdHubRunner':'dist/'+name+'-win32-x64.exe';
 mkdirSync(mac?root+'/Contents/MacOS':'dist',{recursive:true});
 const flags=['build','-trimpath','-ldflags=-s -w -X main.version='+version+(mac?'':' -H=windowsgui')];
-if(universal){
-  // Build both slices from the tested checkout. Combine before signing so
-  // the archive staged by TestPackageUpdate is the actual release archive.
-  const slices=['amd64','arm64'].map(arch=>{
-    const out=resolve('dist/runner-'+arch);
-    run('go',[...flags,'-o',out,'.'],{cwd:'runner',env:{...process.env,GOOS:'darwin',GOARCH:arch,CGO_ENABLED:'1',CC:'clang'}});
-    return out;
-  });
-  run('lipo',['-create',...slices,'-output',exe]);
-}else go(...flags,'-o',resolve(exe),'.');
+go(...flags,'-o',resolve(exe),'.');
 if(mac){
   const {Resvg}=await import('@resvg/resvg-js');
   const svg=readFileSync('public/mark.svg');
@@ -55,7 +48,7 @@ if(mac){
   run('codesign',['--force','--sign','-',root]);
   run('codesign',['--verify','--strict','--all-architectures',root]);
   const archs=execFileSync('lipo',['-archs',exe],{encoding:'utf8'}).trim().split(/\s+/).sort().join(' ');
-  if(archs!==(universal?'arm64 x86_64':'arm64'))throw Error('Unexpected Mac architecture: '+archs);
+  if(archs!=='arm64')throw Error('Unexpected Mac architecture: '+archs);
   console.log('Verified Mac architectures',archs);
   run('ditto',['-c','-k','--keepParent',root,'dist/'+name+'-darwin-arm64.zip']);
 }

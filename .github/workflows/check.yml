@@ -131,14 +131,15 @@ jobs:
       fail-fast: false
       matrix:
         runner: ${{ fromJSON(needs.package.outputs.platforms || '["darwin-arm64","windows-latest"]') }}
-    # A universal build keeps the arm64 update URL and tests the very same
-    # signed app on an Intel Mac when Apple Silicon hosts cannot be allocated.
+    # Both the initial build and retries require native Apple Silicon.
     runs-on: >-
       ${{ matrix.runner == 'darwin-arm64' &&
-          (contains(github.event.head_commit.message, '[universal-mac]') && 'macos-15-intel' ||
-           github.run_attempt == '1' && 'macos-26' || 'macos-15') || matrix.runner }}
+          (github.run_attempt == '1' && 'macos-15' || 'macos-26') || matrix.runner }}
     timeout-minutes: 12
     steps:
+      - name: Require a native Apple Silicon host
+        if: matrix.runner == 'darwin-arm64'
+        run: test "$RUNNER_OS" = macOS && test "$RUNNER_ARCH" = ARM64 && test "$(uname -m)" = arm64
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -196,6 +197,14 @@ jobs:
           hot="AdHub-Lite-$version-hot.json"
           clients=("AdHub-Runner-$version-win32-x64.exe" "AdHub-Runner-$version-darwin-arm64.zip")
           for f in "$hot" "${clients[@]}"; do test -s "$f"; done
+          # Verify the exact archived executable, including reused artifacts.
+          python3 - "${clients[1]}" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as package:
+              path = 'AdHub Runner.app/Contents/MacOS/AdHubRunner'
+              if package.namelist().count(path) != 1 or package.read(path)[:8] != bytes.fromhex('cffaedfe0c000001'):
+                  sys.exit('Expected a single arm64 Mach-O executable')
+          PY
           api=repos/$GH_REPO
           if [[ $(gh api "$api/commits/main" --jq .sha) != "$GITHUB_SHA" ]]; then
             echo "Main moved ahead, skipping superseded build."
@@ -208,7 +217,7 @@ jobs:
             fi
           else
             cat > notes.md <<'NOTES'
-          **0.6.25 历史计划设置和自定义报表**　先升级工作台，再更新助手。补查本地推新旧版、搜索和已删除计划，识别巨量营销列表引导。读取本地推自定义报表时临时补选缺失列并核对恢复结果。分时明细按计划数分批，助手单独统计仅有设置待补或刷新的账户。
+          **0.6.25 历史计划设置和自定义报表**　先升级工作台，再更新助手。Mac 版仅支持 Apple 芯片。补查本地推新旧版、搜索和已删除计划，识别巨量营销列表引导。读取本地推自定义报表时临时补选缺失列并核对恢复结果。分时明细按计划数分批，助手单独统计仅有设置待补或刷新的账户。
 
           **0.6.24 历史项目报表与空报表核对**　投放设置按日期显示经核对的项目报表字段，保留管理页和人工快照。修复私信留资空表和投放升级引导页识别，排除示例预算，独立核对巨量营销今日预览。支持按连续日期分批重试。先更新工作台，再更新助手。
 
