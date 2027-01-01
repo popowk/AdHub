@@ -59,7 +59,33 @@ test('local batch verifies original project IDs and shared video daily before co
   assert.equal(material.totals.cost,1.44);
   assert.deepEqual(material.delivery.related.map(x=>x.objectId).sort(),[planId,other]);
 });
-test('a failed batch uses individual filters and only a missing project switches to the ID column',t=>{
+test('large local video reports use the full daily count to choose a smaller window',t=>{
+  const {s,next,commit,run}=open(t);
+  const days=[day,shift(day,-1),shift(day,-2),shift(day,-3)];
+  const plans=days.flatMap(d=>[planId,other].map(objectId=>({...daily,day:d,objectId})));
+  s.importRows([...plans,...[28,43,45,27].flatMap((n,i)=>Array.from({length:n},(_,j)=>
+    ({...daily,day:days[i],objectId:String(870000+j),level:'material'})))]);
+  commit(next(),plans.map(x=>({...row,planId:x.objectId,day:x.day,bucket:'09'})));
+  const old=next();assert.equal(old.start,days[3]);assert.ok(old.planId);
+  const a=run({op:'next',projectColumn:true}).task;
+  assert.equal(a.end,day);assert.equal(a.start,days[1]);assert.equal(a.projectIds.length,2);
+  s.importRows(Array.from({length:75},(_,i)=>({...daily,objectId:String(880000+i),level:'material'})));
+  const b=run({op:'next',projectColumn:true}).task;
+  assert.equal(b.start,day);assert.equal(b.end,day);assert.equal(b.projectIds.length,2);
+});
+for(const reason of ['pages','report'])test('a multi-day '+reason+' failure splits once before single-plan retries',t=>{
+  const {s,owner,next,commit,run}=open(t);
+  const days=[day,shift(day,-1)];
+  const plans=days.flatMap(d=>[planId,other].map(objectId=>({...daily,day:d,objectId})));
+  s.importRows(plans);
+  commit(next(),plans.map(x=>({...row,planId:x.objectId,day:x.day,bucket:'09'})));
+  const take=()=>run({op:'next',projectColumn:true}).task;
+  const fail=task=>{run({op:'failed',token:task.token,reason});s.detailSync.reset(owner,false,true)};
+  const a=take();assert.equal(a.start,days[1]);assert.equal(a.projectIds.length,2);fail(a);
+  const b=take();assert.equal(b.start,b.end);assert.equal(b.projectIds.length,2);fail(b);
+  const c=take();assert.equal(c.start,c.end);assert.ok(c.planId);assert.equal(c.projectIds,undefined);
+});
+test('a column error uses individual filters and a missing project switches to the ID column',t=>{
   const {s,owner,next,commit,run}=open(t);
   s.importRows([daily,{...daily,objectId:other}]);
   commit(next(),[{...row,bucket:'09'},{...row,planId:other,bucket:'09'}]);
