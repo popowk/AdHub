@@ -76,6 +76,21 @@ func TestRunner(t *testing.T){
    if e:=evaluate(ctx,code,&r,20000000000);e!=nil||!r.Verified||r.Error!=""||len(r.Rows)!=2{t.Fatalf("detail %s %v %+v",kind,e,r)}
    if kind=="hours"&&r.Rows[1].Bucket!="09"||kind=="pairs"&&(r.Rows[0].MaterialID!="9000000000000000003"||r.Rows[0].PlanID!="9000000000000000002"){t.Fatal("detail scope",r)}
   }
+  for _,kind:=range []string{"hours","joined"}{
+   mode,extra,count,cents:="hours","",2,int64(201)
+   if kind=="joined"{mode,extra,count,cents="pairs","&split=1",52,5200}
+   if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?detail=1&export=1"+extra+"&advid="+id);e!=nil{return e}
+   opts:=map[string]any{"start":"2026-10-01","end":"2026-10-06","mode":mode,"exportKind":kind}
+   code:="(async()=>{"+collector+"\nreturn collect("+quote(id)+",'2026-12-07',false,null,"+quote(opts)+")})()"
+   var m detailSheet
+   if e:=evaluate(ctx,code,&m,20000000000);e!=nil||m.Error!=""||m.Kind!=kind||m.Account!=id||m.Count!=count||len(m.Totals)!=4||m.Totals[0]!=cents{t.Fatalf("export %s %v %+v",kind,e,m)}
+   var clicked string
+   if e:=evaluate(ctx,"document.body.dataset.download",&clicked,2000000000);e!=nil||clicked!="数据明细"{t.Fatal("wrong download",e,clicked)}
+   if kind=="joined"{
+    var fields string
+    if e:=evaluate(ctx,"document.body.dataset.saved",&fields,2000000000);e!=nil||fields!="消耗(元),展示次数,点击次数,转化数"{t.Fatal("export restore",e,fields)}
+   }
+  }
   for _,fixture:=range []string{"hidden","split"}{
    if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?detail=1&"+fixture+"=1&advid="+id);e!=nil{return e}
    var r struct{Verified bool;Error,Dimension string;Videos []struct{ObjectID string};Rows []struct{PlanID,MaterialID,Bucket string}}

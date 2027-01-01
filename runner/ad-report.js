@@ -111,7 +111,7 @@ async function adReport(account,today,request){
       assert(pg(1),'报表分页不完整');click(pg(1));
       await wait(()=>active()==='1'&&!busy(),'报表第一页未就绪');
     }
-    const output=[],seen=new Set(),totals=[0,0,0,0];
+    const output=[],seen=new Set(),reportedDays=new Set(),totals=[0,0,0,0];
     let previous='',grand,expected,columnKey,resized=false,requeried=false;
     for(let page=1;page<=3000;page++){
       if(page>1){
@@ -199,6 +199,7 @@ async function adReport(account,today,request){
         assert(!seen.has(key),'重复的日期和对象 ID');seen.add(key);
         // The platform reports spend once for the title and again for the
         // video. Reconcile the complete report first, emit video edges only.
+        if(pairs)reportedDays.add(day);
         if(pairs&&!isVideo)continue;
         const label=pairs?'素材名称':'项目名称',name=cols.includes(label)?text(get(label)).slice(0,120):'';
         output.push({day,planId,cents,impressions,clicks,conversions,...hours?{bucket}:{},...pairs?{materialId}:{},
@@ -208,7 +209,8 @@ async function adReport(account,today,request){
     }
     assert(seen.size===expected&&totals.every((v,i)=>v===grand[i]||i===0&&Math.abs(v-grand[i])<=Math.floor(expected/2)),'广告报表明细与合计不符');
     checkAccount();assert(current(),'日期已改变');assert(!busy()&&!warning(),warning()||'广告报表未就绪');
-    return {account,kind,start,end,planId:'',rows:output,metric:'转化数',verified:true,empty:expected===0};
+    return {account,kind,start,end,planId:'',rows:output,metric:'转化数',verified:true,empty:expected===0,
+      ...pairs?{reportedDays:[...reportedDays]}:{}};
   }catch(e){return {error:e.message.slice(0,90)}}
   finally{for(const undo of restore.reverse())try{checkAccount();await undo()}catch{break}}
 }

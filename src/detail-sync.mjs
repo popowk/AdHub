@@ -9,6 +9,7 @@ const reasons={conversion:'转化列未加载',ambiguous:'转化列重复',value
   settingsDate:'管理页未开放历史日期',platform:'平台提示报表加载失败',
   rejected:'工作台未通过明细校验',settings:'未读到计划设置',identity:'账户未通过核对',calendar:'日期未通过核对',columns:'报表字段或口径异常',pages:'翻页不完整',
   totals:'合计与明细不符',loading:'报表未就绪',timeout:'读取超时',filter:'未确认唯一项目筛选',empty:'有投放但报表未返回对应明细',
+  noMaterials:'平台基础素材报表当日为 0 行，已保留项目日报',noVideo:'平台当日有素材，但未返回该计划的视频关联',
   daily:'未找到对应日报',report:'平台报表未通过核对',network:'工作台未确认接收'};
 const metrics=['cents','impressions','clicks','conversions'];
 const valid=s=>typeof s==='string'&&/^[1-9]\d{4,24}$/.test(s);
@@ -185,9 +186,10 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         pending:count+due,settingsOnly:count===0&&due>0&&status.paused===0};
     }
     const kind=kinds[0],candidates=pending[kind],first=firstOf(kind);
-    // Only an explicit retry on a capable client may combine contiguous
-    // failed daily reads. Another failure goes back to single-day retries.
-    const burst=kind==='days'&&retryRanges&&first.priority;
+    // Only an explicit retry may combine failed daily reads or empty
+    // material dates. Automatic retries still isolate each failed day.
+    const emptyRange=ad&&kind==='pairs'&&['empty','noMaterials'].includes(first.reason);
+    const burst=(kind==='days'||emptyRange)&&retryRanges&&first.priority;
     const size=first.attempt&&!burst?1:kind==='days'?30:7,end=first.day;
     let start=shift(end,1-size);
     const localVideos=projectColumn&&!ad&&kind==='pairs';
@@ -214,6 +216,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       // without splitting a single date across separate reads.
       if(!ad&&kind==='hours'&&selected.length>=20&&item.day!==selected.at(-1).day)break;
       if(burst&&!item.priority)break;
+      if(burst&&emptyRange&&!['empty','noMaterials'].includes(item.reason))break;
       if(item.attempt&&!first.attempt)continue;
       if(kind==='pairs'&&!ad&&item.plan!==first.plan){
         if(!group||first.attempt&&!(split(first)&&split(item)))continue;
@@ -348,6 +351,14 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         '按项目关联需要项目 ID 列和独立的视频日报');
       check(Array.isArray(v.rows)&&v.rows.length<=30000&&v.verified===true,'请提交通过汇总核对的完整报表');
       if(!v.rows.length&&kind==='days')check(ad&&v.empty===true,'空项目报表未确认');
+      let reportedDays;
+      if(ad&&kind==='pairs'&&v.reportedDays!==undefined){
+        const days=v.reportedDays;
+        check(Array.isArray(days)&&days.length<=7&&days.every(d=>date(d)>=start&&d<=end)&&
+          new Set(days).size===days.length&&v.empty===(days.length===0)&&v.rows.every(r=>days.includes(r?.day)),
+          '基础素材日期与明细不符');
+        reportedDays=new Set(days);
+      }
       const daily=new Map(),byPlan=new Map(),byMaterial=new Map(),seen=new Set();
       const clean=(r,level)=>{
         check(r&&date(r.day)>=start&&r.day<=end,'明细日期超出任务范围');
@@ -408,7 +419,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         const list=byPlan.get(item.day+'/'+item.plan),baseRow=fact.get(...ids,'plan',item.day,item.plan);
         let reason;
         if(!baseRow||signature(baseRow)!==item.stamp)reason='daily';
-        else if(!list?.length)reason='empty';
+        else if(!list?.length)reason=reportedDays?(reportedDays.has(item.day)?'noVideo':'noMaterials'):'empty';
         else{
           const delta=sum(list,'cents')-baseRow.cents;
           if(kind==='hours'?(Math.abs(delta)>Math.ceil(list.length/2)||metrics.slice(1).some(k=>sum(list,k)!==baseRow[k])):

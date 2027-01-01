@@ -149,6 +149,14 @@ if(new URL(location.href).searchParams.has('large')){
 
 <script>
 if(location.search.includes('detail=1')){
+  if(location.search.includes('export=1')){
+    for(const title of ['数据概览','数据明细']){
+      const el=document.createElement('div');el.className='oc-title';
+      el.innerHTML=title+'<span class="download-btn-wrapper"><iconpark-icon>下载</iconpark-icon></span>';
+      el.querySelector('iconpark-icon').onclick=()=>document.body.dataset.download=(document.body.dataset.download||'')+title;
+      document.body.append(el);
+    }
+  }
   document.querySelector('input[placeholder=结束时间]').value='2026-10-06';
   const gran=document.querySelector('input.ovui-input');
   const sel=document.createElement('div');sel.className='ovui-select';
