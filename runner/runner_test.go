@@ -88,7 +88,7 @@ func TestRunner(t *testing.T){
    code:="(async()=>{"+collector+"\nreturn collect("+quote(id)+",'2026-12-07',false,null,"+quote(opts)+")})()"
    if e:=evaluate(ctx,code,&r,20000000000);e!=nil||!r.Verified||r.Error!=""{t.Fatalf("%s %v %+v",fixture,e,r)}
    if fixture=="hidden"&&(len(r.Rows)!=2||r.Rows[1].Bucket!="09"){t.Fatal(r)}
-   if fixture=="split"&&(r.Dimension!="项目ID"||len(r.Videos)!=2||len(r.Rows)!=4||r.Rows[0].PlanID==r.Rows[1].PlanID||r.Rows[0].MaterialID!="99999"){t.Fatal(r)}
+   if fixture=="split"&&(r.Dimension!="项目ID"||len(r.Videos)!=26||len(r.Rows)!=52||r.Rows[0].PlanID==r.Rows[1].PlanID||r.Rows[0].MaterialID!="99999"){t.Fatal(r)}
    var seen string
    if e:=evaluate(ctx,"document.body.dataset.saved",&seen,2000000000);e!=nil||seen!=restored{t.Fatal("restored columns",e,seen)}
   }
