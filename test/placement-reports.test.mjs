@@ -57,3 +57,27 @@ for(const channel of ['投放单元','门店分析','关键词','搜索词'])tes
   assert.equal(store.detailSync.audience(query).coverage.baseCents,1000);
   assert.throws(()=>store.detailSync.insights({...query,channel,account:'1234568'}));
 });
+test('sparse platform categories keep their raw labels without fabricated zeros',t=>{
+  const {store,take,commit,query,report}=setup(t);
+  commit(take('标准投放','audience'),report);
+  const task=take('标准投放','chart');
+  const axis={key:'八大人群',sparse:true,rows:audienceGroups.slice(1).map(bucket=>({bucket,cents:125,values:{}}))};
+  const r={...report,kind:'chart',days:[{day,cents:1000,axes:[axis]}]};
+  axis.rows[0].cents=100;assert.throws(()=>commit(task,r));axis.rows[0].cents=125;
+  commit(task,r);
+  const data=store.detailSync.audience({...query,dimension:'八大人群'});
+  assert.equal(data.items.length,8);assert.equal(data.totals.cost,10);
+  assert(!data.items.some(i=>i.bucket===audienceGroups[0]));
+});
+test('legacy chart enrichment rejects changed values and keeps unrelated fields',t=>{
+  const {store,take,commit,query,report}=setup(t);
+  const axis={key:'八大人群',rows:audienceGroups.map((bucket,i)=>({bucket,cents:i?100:200,values:{点击次数:i?0:1}}))};
+  report.days[0].axes.push(axis);commit(take('标准投放','audience'),report);
+  const task=take('标准投放','chart'),view=()=>store.detailSync.audience({...query,dimension:'八大人群'});
+  const bad=structuredClone(axis);bad.rows[0].values.点击次数=0;bad.rows[1].values.点击次数=1;
+  const put=a=>commit(task,{...report,kind:'chart',days:[{day,cents:1000,axes:[a]}]});
+  assert.throws(()=>put(bad));assert.equal(view().items[0].clicks,1);
+  for(const [i,r]of axis.rows.entries())r.values={展示次数:i?0:7,转化数:i?0:2};
+  put(axis);assert.equal(view().items[0].clicks,1);assert.equal(view().items[0].impressions,7);
+  assert.equal(view().totals.conversions,2);assert.equal(take('标准投放','chart'),undefined);
+});

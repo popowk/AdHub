@@ -584,7 +584,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
           }
           audiences.persist(owner,r,axes||[],count||0,cents||0);
           if(!ad&&(r.plan==='标准投放'||r.plan.startsWith('移动端'))){
-            if(axes?.some(a=>a.key==='八大人群')||!count)save.run(owner,'chart',r.day,r.plan,r.stamp,0,0,count?'':'empty');
+            if(axes?.some(a=>a.key==='八大人群'&&(r.plan!=='标准投放'||['展示次数','点击次数','转化数'].every(k=>a.rows.every(v=>v.values[k]!=null))))||!count)save.run(owner,'chart',r.day,r.plan,r.stamp,0,0,count?'':'empty');
             else db.prepare("DELETE FROM detail_state WHERE owner=? AND day=? AND kind='chart' AND plan=?").run(owner,r.day,r.plan);
           }
           done(r,'');n+=count||0;

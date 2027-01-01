@@ -48,7 +48,7 @@ function reference(axes){
   return {cents:rows.reduce((n,r)=>n+r.cents,0),values:Object.fromEntries(keys.map(k=>[k,sum(rows,k)]))};
 }
 function verifiedChart(axis,ref){
-  check(axis?.key==='八大人群'&&Array.isArray(axis.rows)&&axis.rows.length===9,'人群图表不全');
+  check(axis?.key==='八大人群'&&Array.isArray(axis.rows)&&(axis.rows.length===9||axis.sparse===true&&axis.rows.length>0&&axis.rows.length<9),'人群图表不全');
   const names=new Set(audienceGroups);
   for(const r of axis.rows){
     check(names.delete(r.bucket)&&typeof r.cents==='number','人群名称无效');
@@ -58,7 +58,7 @@ function verifiedChart(axis,ref){
   check(axis.rows.reduce((n,r)=>n+r.cents,0)===ref.cents,'图表消耗不符');
   for(const k of Object.keys(ref.values)){
     const a=axis.rows.filter(r=>Object.hasOwn(r.values,k));
-    check(!a.length||a.length===9&&sum(a,k)===ref.values[k],'图表分组合计不符');
+    check(!a.length||a.length===axis.rows.length&&sum(a,k)===ref.values[k],'图表分组合计不符');
   }
   return {key:axis.key,rows:axis.rows.map(({bucket,cents,values})=>({bucket,cents,values}))};
 }
@@ -67,7 +67,7 @@ export function insightStore(db){
   db.exec(`CREATE TABLE IF NOT EXISTS insight_reports(
     owner TEXT,day TEXT,channel TEXT,basis TEXT,rows INTEGER,report TEXT,PRIMARY KEY(owner,day,channel)) STRICT`);
   if(first)db.exec(`INSERT OR IGNORE INTO detail_state
-    SELECT owner,'chart',day,channel,basis,0,0,'' FROM audience_reports WHERE (channel='标准投放' OR channel LIKE '移动端%') AND instr(report,'"key":"八大人群"')>0`);
+    SELECT owner,'chart',day,channel,basis,0,0,'' FROM audience_reports WHERE (channel='标准投放' OR channel LIKE '移动端%') AND channel!='标准投放' AND instr(report,'"key":"八大人群"')>0`);
   const audience=db.prepare("SELECT * FROM audience_reports WHERE owner=? AND day=? AND channel=?");
   const save=db.prepare('INSERT OR REPLACE INTO insight_reports VALUES(?,?,?,?,?,?)');
   const update=db.prepare("UPDATE audience_reports SET rows=?,report=? WHERE owner=? AND day=? AND channel=? AND basis=?");
@@ -109,8 +109,9 @@ export function insightStore(db){
         const a=audience.get(owner,r.day,r.plan),d=byDay.get(r.day);
         check(a?.basis===r.stamp&&a.covered===r.gap&&Array.isArray(d?.axes)&&d.axes.length<=1,'受众日报不符');
         const axes=JSON.parse(a.report);
-        check(!axes.some(a=>a.key==='八大人群'),'人群图表已补齐');
+        const existing=axes.find(a=>a.key==='八大人群');
         if(!d.axes.length){
+          if(existing){done(r,'');continue}
           empty++;
           if(!r.attempt||r.reason!=='chartMissing')done(r,'chartMissing');
           else done(r,'','chartMissing');
@@ -120,9 +121,21 @@ export function insightStore(db){
         const axis=verifiedChart(d.axes[0],reference(axes));
         const scope=axes.find(x=>x.key==='性别')?.scope;
         if(scope)axis.scope=scope;
-        axes.push(axis);
-        update.run(a.rows+9,JSON.stringify(axes),owner,r.day,r.plan,r.stamp);
-        count+=9;done(r,'');
+        if(existing){
+          // A legacy chart may have cost only. Enrich matching rows without
+          // changing the original ordering, spend or any observed values.
+          const previous=new Map(existing.rows.map(v=>[v.bucket,v]));
+          check(previous.size===axis.rows.length&&axis.rows.every(v=>previous.get(v.bucket)?.cents===v.cents),'既有人群分布发生变化');
+          for(const v of axis.rows){
+            const before=previous.get(v.bucket);
+            for(const [k,n] of Object.entries(v.values)){
+              check(before.values[k]==null||before.values[k]===n,'已保存的人群指标发生变化');
+              before.values[k]=n;
+            }
+          }
+        }else axes.push(axis);
+        update.run(a.rows+(existing?0:axis.rows.length),JSON.stringify(axes),owner,r.day,r.plan,r.stamp);
+        count+=axis.rows.length;done(r,'');
       }
     }else{
       const byDay=verifyInsights(owner,spec,v);

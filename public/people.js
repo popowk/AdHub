@@ -61,7 +61,7 @@ export function peoplePage({state:s,data,heading,filters,selectField,refresh,ren
        ${stat('单次转化成本',currency(t.cpa),q.goal||(mixed?'请分提升目标查看':'无独立转化列'))}
        ${stat('明细覆盖',c.present+' / '+c.total,c.partial?'其中 '+c.partial+' 个仅部分覆盖':'按账户投放日统计')}</section>
       <div class="pp-grid"><section class="panel pad"><h2>${e(q.dimension)}消耗占比${top.length<items.length?' · 前 8 组':''}</h2>${chart}</section>
-      <section class="panel pad pp-insights"><h2>分组观察</h2>${notes}<p class="note">${hint}</p><p class="note">未知分组保留在总额中。零消耗日保留活动。受众转化数和按计费时间统计的留资数口径不同。</p></section></div>
+      <section class="panel pad pp-insights"><h2>分组观察</h2>${notes}<p class="note">${hint}</p><p class="note">未知分组保留在总额中。${q.dimension==='八大人群'?'仅列出图表实际返回的分组，未返回的类别不按零计算。':''}零消耗日保留活动。受众转化数和按计费时间统计的留资数口径不同。</p></section></div>
       <section class="panel"><div class="between wrap list-h"><div><h2>人群明细</h2><small class="pp-swipe">左右滑动查看全部指标</small></div>${selectField('排序','people-sort',{cost:'消耗从高到低',conversions:'转化从高到低',cpa:'成本从低到高'},s.peopleSort)}</div>
       <div class="scroll"><table class="pp-table"><thead><tr>${[q.dimension,'消耗','占比','展示','点击',goal,'点击转化率','转化成本',...raw].map(k=>'<th>'+e(k)+'</th>').join('')}</tr></thead>
       <tbody>${list.slice(i*size,(i+1)*size).map(v=>`<tr><td>${e(v.bucket)}</td>${[currency(v.cost),pct(v.share),count(v.impressions),count(v.clicks),count(v.conversions),pct(v.cvr),currency(v.cpa),
