@@ -16,6 +16,31 @@ function open(t,platform='local'){
   const read=(objectId=planId,level='plan',d=day)=>s.review({platform,account,objectId,level,start:d,end:d});
   return {s,owner,next,commit,run,read,status:()=>s.detailSync.status(owner)};
 }
+test('ad distinguishes empty source days from unmatched video and retains daily and hourly facts',t=>{
+  const {s,owner,next,commit,run,read,status}=open(t,'ad');
+  const d=next(),last=d.end,first=shift(last,-1);
+  const rows=[first,last].map(day=>({...row,day}));
+  commit(d,rows);
+  commit(next(),rows.map(r=>({...r,bucket:'09'})));
+  const task=next();assert.equal(task.kind,'pairs');
+  assert.throws(()=>commit(task,[],{empty:true,reportedDays:[last]}),/基础素材日期/);
+  assert.throws(()=>commit(task,[{...rows[0],materialId}],{empty:false,reportedDays:[last]}),/基础素材日期/);
+  assert.throws(()=>commit(task,[],{empty:false,reportedDays:[shift(first,-1)]}),/基础素材日期/);
+  commit(task,[],{empty:false,reportedDays:[last]});
+  assert.equal(status().hours,2);assert.equal(status().pairs,0);
+  assert.match(status().issues.find(r=>r.day===first).issue,/0 行/);
+  assert.match(status().issues.find(r=>r.day===last).issue,/未返回该计划/);
+  assert.equal(read(planId,'plan',first).totals.cost,0.72);
+  s.detailSync.reset(owner,false,true);
+  const retry=run({op:'next',retryRanges:true}).task;
+  assert.equal(retry.start,last);assert.equal(retry.end,last);
+  commit(retry,[],{empty:true,reportedDays:[]});
+  s.detailSync.reset(owner,false,true);
+  const both=run({op:'next',retryRanges:true}).task;
+  assert.equal(both.start,first);assert.equal(both.end,last);
+  commit(both,rows.map(r=>({...r,materialId})),{empty:false,reportedDays:[first,last]});
+  assert.equal(status().pairs,2);assert.equal(status().waiting,0);
+});
 test('local historical detail remains eligible after daily import, validates tickets and links both ways',t=>{
   const {s,owner,next,commit,read,status}=open(t);
   s.importRows([daily,{...daily,day:shift(dayNow(),-750)}]);

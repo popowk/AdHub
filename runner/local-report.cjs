@@ -395,6 +395,60 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
       }
     }
   };
+  // Only the data-detail section may export. A second copy of the header
+  // and totals is checked against the file by the native runner.
+  async function exportDetails(kind){
+    requireValue(hourly?kind==='hours':filtered&&(kind==='video'||kind==='joined'),'明细类型不符');
+    const name=hourly?'项目':'素材',joined=kind==='joined';
+    checkAccount();dates();
+    if(!active(name))tab(name).click();
+    await wait(()=>active(name)&&!busy(),'报表切换超时');
+    if(!hourly){
+      const video=await wait(()=>all('.ovui-radio-item').find(n=>clean(n)==='视频'),'未找到视频维度');
+      if(!video.classList.contains('ovui-radio-item--checked'))video.click();
+      await wait(()=>!busy()&&all('.ovui-radio-item--checked').some(n=>clean(n)==='视频')&&projectInput()?.value==='','未确认未筛选的视频报表');
+    }
+    const ready=()=>wait(()=>{
+      if(!active(name)||busy())return;
+      const n=table(name),ix=headers(name).indexOf(dateLabel);
+      return n&&ix>=0&&Array.from(n.rows).slice(2).every(r=>{
+        const d=text(r.cells[ix]).slice(0,10);
+        return /^\d{4}-\d\d-\d\d$/.test(d)&&d>=target.start&&d<=target.end;
+      });
+    },'明细日期未就绪',9000);
+    await ready();await pause(650);
+    const original=headers(name),add=missingLocalColumns(original,dateLabel),state={};
+    requireValue(hourly||!original.includes('项目ID'),'未筛选报表已含项目维度');
+    if(joined)add.unshift('项目ID');
+    const snapshot=()=>{
+      checkAccount();dates();
+      requireValue(!busy()&&active(name)&&(hourly||projectInput()?.value===''&&
+        all('.ovui-radio-item--checked').some(n=>clean(n)==='视频')),'报表筛选已变化');
+      const n=table(name),labels=headers(name),schema=localColumns(labels,dateLabel);
+      requireValue(n&&!schema.error&&labels[0]===name,'报表指标未就绪');
+      requireValue(hourly||labels.filter(k=>k==='项目ID').length===(joined?1:0),'项目维度未确认');
+      const sum=n.rows[1],count=Number(clean(sum.cells[0]).match(/^共([\d,]+)条数据$/)?.[1]?.replaceAll(',',''));
+      requireValue(count>0&&count<=30000,'明细数量异常');
+      return {account,start:target.start,end:target.end,kind,metric:schema.metric,count,
+        totals:schema.cols.map((i,j)=>number(text(sum.cells[i]),j===0))};
+    };
+    try{
+      if(add.length)await changeColumns(name,original,add,false,state);
+      await ready();await pause(650);
+      const report=snapshot();
+      const unchanged=()=>requireValue(JSON.stringify(snapshot())===JSON.stringify(report),'下载期间汇总有变化');
+      await pause(400);unchanged();
+      const buttons=all('.download-btn-wrapper').filter(n=>clean(n.closest('.oc-title')).startsWith('数据明细')&&
+        !n.closest('form,table,.ovui-modal'));
+      const icon=buttons.length===1&&buttons[0].querySelector('iconpark-icon');
+      requireValue(icon&&visible(icon)&&!all('.ovui-modal').length,'未找到唯一的明细下载入口');
+      icon.click();
+      await pause(1400);unchanged();
+      return report;
+    }finally{
+      if(state.applied)await changeColumns(name,original,add,true,state);
+    }
+  }
   const readPages=async (name,applyFilter,allowColumns,byPlan=false)=>{
     const video=name==='素材';
     const rows=[],seen=new Set();
@@ -563,6 +617,7 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
         await pause(600);
       }
       await setRange();
+      if(detail.exportKind!==undefined)return await exportDetails(detail.exportKind);
       let basis=null;
       if(filtered&&detail.includeVideos){
         // Only the separately verified unfiltered report can fill missing
