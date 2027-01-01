@@ -185,3 +185,24 @@ test('historical hour lookups never request 30 days even while bridging old cale
   assert(p.visited.length>1);
   for(const [start,end] of p.visited)assert(Date.parse(end)-Date.parse(start)<=6*86400000);
 });
+
+test('local finance matches the outer and embedded account, and counts non-overlapping expense columns',()=>{
+  const script=readFileSync(new URL('../runner/financial-history.js',import.meta.url),'utf8');
+  const [scope,notice,expense]=runInNewContext(script+'\n[financialScope,financialNotice,localExpense]');
+  const origin='https://localads.chengzijianzhan.cn',id='12345';
+  const url=new URL(origin+'/cg_trade/finance/flow/list?aadvid=12345&advid=12345&aavid=12345&account_id=12345');
+  assert.ok(scope(url,id,origin,true));assert.ok(!scope(url,id,'https://ad.oceanengine.com',true));
+  for(const k of ['aadvid','advid','aavid','account_id']){
+    const a=new URL(url);a.searchParams.delete(k);assert.ok(!scope(a,id,origin,true));
+    a.searchParams.set(k,'12346');assert.ok(!scope(a,id,origin,true));
+    a.searchParams.set(k,id);a.searchParams.append(k,id);assert.ok(!scope(a,id,origin,true));
+  }
+  const msg='挂接代理商的账户不显示代理商充值记录，请移步财务流水总转入/总转出页面查阅代理商加款/减款记录';
+  assert.ok(notice(msg,true,true));assert.ok(!notice(msg,true,false));assert.ok(!notice(msg,false,true));
+  assert.ok(!notice('对账公式加载失败',true,false));assert.ok(!notice('账户异常',true,true));
+  const names=['余额总消耗(元)','非赠款消耗(元)','赠款消耗(元)','共享钱包消耗(元)','消返红包消耗(元)','立减红包消耗(元)','共享赠款消耗(元)'];
+  const at=i=>['1,020.15','1000','20.15','0.35','1','2','3'][i];
+  assert.equal(expense(names,at),102650);assert.equal(expense(names.slice(0,-1),at),102350);
+  assert.throws(()=>expense(names.slice(1),at));assert.throws(()=>expense([...names,names[0]],at));
+  assert.throws(()=>expense(names,()=>'-'));assert.throws(()=>expense(names,()=>'-1.27'));
+});

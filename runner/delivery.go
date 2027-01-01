@@ -101,6 +101,7 @@ type detailTask struct {
     FallbackDays []string
     ReportDays map[string]string
     Search bool
+    LocalFinance bool
 }
 
 func (t detailTask) validFor(ad bool,today string) bool {
@@ -126,10 +127,11 @@ func (t detailTask) validRange(ad bool,today string) bool {
 	if t.Kind=="settings"{return t.validPlans() && end.Sub(start)<=29*24*time.Hour}
     if len(t.PlanIDs)!=0{return false}
     if t.Kind=="origin"||t.Kind=="ledger"{
-        if !ad||t.PlanID!=""||start.Before(when.AddDate(0,0,-3651)){return false}
+        if t.LocalFinance==ad||t.PlanID!=""||start.Before(when.AddDate(0,0,-3651)){return false}
         if t.Kind=="origin"{return end.Sub(start)==3650*24*time.Hour}
         return end.Sub(start)<=364*24*time.Hour
     }
+    if t.Kind=="supplement"{return !ad&&t.LocalFinance&&t.PlanID==""&&!start.Before(when.AddDate(0,0,-749))&&end.Sub(start)<=29*24*time.Hour}
     if t.Kind=="days"{return ad && t.PlanID=="" && end.Sub(start)<=29*24*time.Hour}
 	if !ad && start.Before(when.AddDate(0,0,-749)) || end.Sub(start)>6*24*time.Hour{return false}
 	if t.Kind=="recheck"{return !ad && t.PlanID=="" && t.Start==t.End}
@@ -166,9 +168,11 @@ func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.Ra
 }
 func readFunding(ctx context.Context,a Account,t detailTask)(json.RawMessage,string){
     id:=strings.TrimPrefix(a.ID,"ad:")
-    if !a.isAd()||!valid.MatchString(id){return nil,"identity"}
-    if openReportDocument(ctx,managementPage(a,true),"巨量广告账户")!=nil{return nil,"loading"}
-    query:=map[string]string{"kind":t.Kind,"start":t.Start,"end":t.End}
+    if !a.confirmed()||!valid.MatchString(id){return nil,"identity"}
+    page,product:=managementPage(a,true),"ad"
+    if !a.isAd(){page,product=dataPage(a),"local"}
+    if openReportDocument(ctx,page,"投放账户")!=nil{return nil,"loading"}
+    query:=map[string]string{"kind":t.Kind,"start":t.Start,"end":t.End,"platform":product}
     script:="(async()=>{"+financialScript+"\nreturn financialHistory("+quote(id)+","+quote(query)+","
     // The finance menu can replace the document during the click. Always
     // re-identify both the origin and the account in the new document.
@@ -177,9 +181,10 @@ func readFunding(ctx context.Context,a Account,t detailTask)(json.RawMessage,str
     select{case <-ctx.Done():return nil,"timeout";case <-time.After(2200*time.Millisecond):}
     var data json.RawMessage
     if evaluate(ctx,script+"false)})()",&data,145*time.Second)!=nil{return nil,"timeout"}
-    var meta struct{Account,Kind,Start,End,Error string; Verified bool}
+    var meta struct{Account,Kind,Start,End,Error,Platform,Scope string; Verified bool}
     if len(data)>65536||json.Unmarshal(data,&meta)!=nil{return nil,"report"}
     if meta.Error!=""{return nil,detailProblem(meta.Error)}
+    if product=="local"&&(meta.Platform!="local"||meta.Scope!="account"){return nil,"identity"}
     if !meta.Verified||meta.Account!=id||meta.Kind!=t.Kind||meta.Start!=t.Start||meta.End!=t.End{return nil,"identity"}
     return data,""
 }
@@ -208,13 +213,13 @@ func readRange(ctx context.Context,a Account,today string,t detailTask)(json.Raw
 func readTable(ctx context.Context,a Account,today string,t detailTask,combination bool)(json.RawMessage,string){
     id:=strings.TrimPrefix(a.ID,"ad:")
     if !t.validRange(a.isAd(),today)||!valid.MatchString(id){return nil,"calendar"}
-    if t.Kind=="recheck"{
+    if t.Kind=="recheck"||t.Kind=="supplement"{
         data,e:=collectLocal(context.WithValue(ctx,freshHistory{},true),a,today,false,&reportRange{Start:t.Start,End:t.End})
         if e!=nil{return nil,detailProblem(e.Error())}
         var payload map[string]json.RawMessage
         if json.Unmarshal(data,&payload)!=nil||payload==nil{return nil,"report"}
-        if string(payload["empty"])!="false"||string(payload["project"])=="[]"{return nil,"empty"}
-        payload["recheck"]=json.RawMessage(quote(t.Token))
+        if t.Kind=="recheck"&&(string(payload["empty"])!="false"||string(payload["project"])=="[]"){return nil,"empty"}
+        payload[t.Kind]=json.RawMessage(quote(t.Token))
         raw,e:=json.Marshal(payload);if e!=nil{return nil,"report"}
         return raw,""
     }
@@ -266,7 +271,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if settingBatches<2 {
             if end,ok:=ctx.Deadline();ok&&time.Until(end)>45*time.Second{settings=true}
         }
-        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":a.isAd()&&remaining>155*time.Second,"earlyLedger":true})
+        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd()})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
 		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task
@@ -290,7 +295,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if reason==""{
             var result dailyResult
             var err error
-            if t.Kind=="recheck"{
+            if t.Kind=="recheck"||t.Kind=="supplement"{
                 attempts:=1
                 if reread{attempts++}
                 result,err=post(key,withTrace(data,readTrace{Version:version,Attempts:attempts,From:t.Start,Through:t.End}))

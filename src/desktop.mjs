@@ -188,8 +188,10 @@ export function desktopStore(db,{write,ingest,detailSync}){
     check(data.backfill===undefined||tracked&&backfill,'历史补采标记无效');
     const start=date(data.start),end=backfill?date(data.end):yesterday;
     check(data.today===today&&start<=end&&end<=yesterday,'请重新读取报表日期');
-    const recheck=data.recheck!==undefined;
-    if(recheck){
+    const recheck=data.recheck!==undefined,supplement=data.supplement!==undefined;
+    if(supplement){
+      check(!recheck&&backfill&&tracked&&data.preview===undefined&&typeof data.empty==='boolean'&&start>=shift(today,-historyDays),'流水补采只接受有明确结果的历史日报');
+    }else if(recheck){
       check(tracked&&backfill&&start===end&&data.preview===undefined&&data.empty===false&&Array.isArray(data.project)&&data.project.length>0,'复核只接受已核对的单日项目报表');
       check(data.project.length<=30000,'复核项目过多');
     }else if(backfill){
@@ -245,6 +247,10 @@ export function desktopStore(db,{write,ingest,detailSync}){
     }
     return write(()=>{
       if(recheck)detailSync.checkRecheck(account,data.recheck,start,project);
+      if(supplement){
+        const days=detailSync.supplement(account,data.supplement,start,end);
+        for(const block of Object.values(byLevel))for(const [key,v] of block)if(!days.has(v.row.day))block.delete(key);
+      }
       // Pairings created by pre-0.6.3 workbenches lack merchant labels.
       if(tracked&&data.merchant!==undefined)db.prepare('INSERT OR IGNORE INTO desktop_merchants VALUES(?,?,?,?)').run(account,data.merchant,data.merchantName,data.accountName);
       let skipped=0,conflicts=0;
@@ -257,6 +263,12 @@ export function desktopStore(db,{write,ingest,detailSync}){
       for(const [level,block] of Object.entries(byLevel)){
         for(const old of previous.all(account,platform,raw,level,data.start,end)){
           const key=old.day+'/'+old.objectId,entry=block.get(key);
+          // Wallet totals can include other delivery products. This pass is
+          // insert-only and cannot resolve existing daily disagreements.
+          if(supplement){
+            if(entry){block.delete(key);skipped++}
+            continue;
+          }
           if(!entry){differences.observe(account,old,null);preserve(old,'本次报表未返回，保留原记录');continue}
           const current=stamp(old);
           const protectedRow=current!==old.stamp&&current!==entry.stamp;
@@ -280,7 +292,7 @@ export function desktopStore(db,{write,ingest,detailSync}){
         }
       }
       const {created,updated}=rows.length?ingest(rows,ad?'巨量广告助手 · 竞价项目 · 转化数':'本地推助手 · 项目与视频 · '+data.metric):{created:0,updated:0};
-      if(tracked&&!ad)detailSync.reportFields(account,project);
+      if(tracked&&!ad)detailSync.reportFields(account,supplement?project.filter(p=>byLevel.plan.has(p.day+'/'+p.objectId)):project);
       let live='';
       if(data.preview!==undefined){
         if(snapshot.project||snapshot.video){
@@ -291,12 +303,13 @@ export function desktopStore(db,{write,ingest,detailSync}){
           live=' · 报表暂无今日数据';
         }
       }
-      if(tracked&&!recheck)for(let d=start;d<=end;d=shift(d,1))mark.run(account,d);
+      if(tracked&&!recheck&&!supplement)for(let d=start;d<=end;d=shift(d,1))mark.run(account,d);
       const result=empty?'暂无投放数据'+(conflicts?'，保留 '+conflicts+' 条旧记录':''):
         '新增 '+created+'，更新 '+updated+'，相同 '+skipped+'，保留 '+conflicts+' · '+data.metric+live;
       // A repair has its own receipt. Keep the most recent scheduled daily
       // result (including a failure) visible until a new recent run succeeds.
       if(recheck)return {...detailSync.finishRecheck(account,data.recheck,start,[result,...changes].join(' · ')),written:rows.length,created,updated,skipped,conflicts,details};
+      if(supplement)return {...detailSync.supplement(account,data.supplement,start,end,result),written:rows.length,created,updated,skipped,conflicts,details};
       const status=(backfill?'历史补采 · ':'')+start+' 至 '+end+' · '+result;
       if(conflicts>details.length-diagnostics)details.push('另有 '+(conflicts-details.length+diagnostics)+' 条保留记录');
       return {ok:true,settingsQueue:true,...(tracked?{history:history(account,today)}:{}),written:rows.length,created,updated,skipped,conflicts,...log(account,status,details,!backfill)};
