@@ -45,6 +45,34 @@ async function audienceAd(account,day,mode){
       return {account,day};
     }
     if(mode==='check')return ready()||{error:'loading'};
+    // Only a disabled requested date and an adjacent disabled/enabled pair
+    // prove a lower bound. A timeout or a disabled future date proves none.
+    if(mode==='boundary'){
+      checkAccount();
+      const cells=()=>all('td.ovui-date__cell--inview[title]').filter(n=>/^\d{4}-\d\d-\d\d$/.test(n.title));
+      const off=n=>n.classList.contains('ovui-date__cell--disabled')||n.classList.contains('oc-picker-cell-disabled');
+      const requested=cells().filter(n=>n.title===day);
+      if(requested.length!==1||!off(requested[0]))throw Error('calendar');
+      for(let i=0;i<14;i++){
+        checkAccount();
+        const list=cells();
+        if(warning()||busy()||!list.length)throw Error('calendar');
+        const p=list.findIndex(n=>!off(n));
+        if(p>0&&list[p].title>day&&Date.parse(list[p].title)-Date.parse(list[p-1].title)===86400000){
+          const first=list[p].title,previous=list[p-1].title;
+          await pause(350);checkAccount();
+          const again=cells();
+          if(!warning()&&again[p]?.title===first&&!off(again[p])&&again[p-1]?.title===previous&&off(again[p-1]))return {account,day,first,previous};
+          throw Error('calendar');
+        }
+        if(p>=0)throw Error('calendar');
+        const next=all('.ovui-date__header-next-month:not(.ovui-date__header-next-icon--hidden)');
+        if(next.length!==1)throw Error('calendar');
+        const old=list[0].title;
+        next[0].click();await wait(()=>cells()[0]?.title>old,'calendar',1800);
+      }
+      throw Error('calendar');
+    }
     checkAccount();
     await selectReportDates({start:day,end:day},{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause,fieldName});
     let at=0,prev=-1;

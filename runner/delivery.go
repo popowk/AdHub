@@ -112,6 +112,7 @@ type detailTask struct {
     Search bool
     LocalFinance bool
     Channel string
+    Compact bool
     Gaps map[string]int64
 }
 
