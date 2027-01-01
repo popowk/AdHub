@@ -61,6 +61,8 @@ export function detailSyncStore(db,{write,ingest,delivery}){
   const ticket=db.prepare('SELECT * FROM detail_ticket WHERE owner=?');
   const unlock=db.prepare('DELETE FROM detail_ticket WHERE owner=?');
   const fact=db.prepare("SELECT * FROM facts WHERE space='live' AND platform=? AND account=? AND level=? AND day=? AND objectId=?");
+  const videoDays=db.prepare(`SELECT day,count(*) n FROM facts WHERE space='live' AND platform='local'
+    AND level='material' AND account=? AND day BETWEEN ? AND ? GROUP BY day ORDER BY day DESC`);
   const events=db.prepare('SELECT at,message FROM detail_events WHERE owner=? ORDER BY id DESC LIMIT 24');
   function record(owner,message){
     db.prepare('INSERT INTO detail_events(owner,at,message) VALUES(?,?,?)').run(owner,new Date().toISOString(),message);
@@ -187,21 +189,35 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     // failed daily reads. Another failure goes back to single-day retries.
     const burst=kind==='days'&&retryRanges&&first.priority;
     const size=first.attempt&&!burst?1:kind==='days'?30:7,end=first.day;
-    // A supported video report can expose the original project ID per row.
-    // Keep old clients and failed grouped reads on individual filters. A
-    // missing (e.g. deleted) filter entry can still use the ID column.
-    const group=projectColumn&&!ad&&kind==='pairs'&&(!first.attempt||first.reason==='project');
+    let start=shift(end,1-size);
+    const localVideos=projectColumn&&!ad&&kind==='pairs';
+    if(localVideos&&size>1){
+      // One page holds 100 rows. Leave room for videos shared by several
+      // plans. Count the entire date range, even dates with no pending plan.
+      // An oversized single day must still run with the normal page checks.
+      let n=0;
+      for(const v of videoDays.all(owner,start,end)){
+        n+=v.n;
+        if(n>80){start=v.day===end?end:shift(v.day,1);break}
+      }
+    }
+    // The first failure of a paged report can still use project IDs over
+    // a single day. Other failures go back to individual filters unless
+    // the project is no longer in that filter.
+    const split=r=>r.attempt===1&&(r.reason==='pages'||r.reason==='report');
+    const group=localVideos&&(!first.attempt||first.reason==='project'||split(first));
     const selected=[],plansInBatch=new Set([first.plan]);
     for(const item of candidates){
       if(item.day>end)continue;
-      if(item.day<shift(end,1-size))break;
+      if(item.day<start)break;
       // A plan can occupy 24 hourly rows. Keep large lists manageable
       // without splitting a single date across separate reads.
       if(!ad&&kind==='hours'&&selected.length>=20&&item.day!==selected.at(-1).day)break;
       if(burst&&!item.priority)break;
       if(item.attempt&&!first.attempt)continue;
       if(kind==='pairs'&&!ad&&item.plan!==first.plan){
-        if(!group||first.attempt||!plansInBatch.has(item.plan)&&plansInBatch.size>=8)continue;
+        if(!group||first.attempt&&!(split(first)&&split(item)))continue;
+        if(!plansInBatch.has(item.plan)&&plansInBatch.size>=8)continue;
         plansInBatch.add(item.plan);
       }
       if(kind==='days'&&item.day!==shift(end,-selected.length))break;

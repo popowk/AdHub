@@ -556,7 +556,12 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
         try{
           const allVideo=await read('素材',false);
           if(projectInput()?.value===''&&!allVideo.empty&&!headers('素材').includes('项目ID'))basis=allVideo;
-        }catch{checkAccount()}
+        }catch(e){
+          checkAccount();
+          // A grouped report requires the independent basis. Keep its exact
+          // failure so the workbench can schedule a narrower retry.
+          if(detail.projectIds!==undefined)throw e;
+        }
       }
       if(detail.projectIds!==undefined){
         checkAccount();dates();
