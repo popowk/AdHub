@@ -468,20 +468,35 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
       const values=r=>cols.map((i,k)=>number(text(r.cells[i]),k===0));
       const count=Number(clean(sum.cells[0]).match(/^共([\d,]+)条数据$/)?.[1]?.replaceAll(',',''));
       const sizeField=()=>all(pagination+'.ovui-select__input input');
-      if(page===1&&!resized&&count>lines.length&&sizeField().length===1&&/^(10|20|50)条\/页$/.test(sizeField()[0].value)){
+      const shownSize=sizeField().length===1?sizeField()[0].value:'';
+      // Changing dimensions can reset the server to 10 rows but leave the
+      // selector at 100. In that state selecting 100 again doesn't reload.
+      const stale=shownSize==='100条/页'&&[10,20,50].includes(lines.length)&&lines.length<Math.min(count,100);
+      if(page===1&&!resized&&count>lines.length&&(stale||/^(10|20|50)条\/页$/.test(shownSize))){
         resized=true;
-        const field=sizeField()[0];
-        field.click();
-        const options=await wait(()=>{
-          const entries=all('.ovui-option').filter(n=>/^\d+条\/页$/.test(clean(n)));
-          return entries.length&&entries.filter(n=>clean(n)==='100条/页');
-        },'报表分页选项未就绪',2500).catch(()=>[]);
-        if(options.length===1){
+        const resize=async size=>{
+          checkAccount();dates();
+          requireValue(active(name)&&!busy()&&(!applyFilter||single())&&sizeField().length===1,'报表分页条件变化');
+          const field=sizeField()[0];
+          field.click();
+          const options=await wait(()=>{
+            const entries=all('.ovui-option').filter(n=>/^\d+条\/页$/.test(clean(n)));
+            return entries.length&&entries.filter(n=>clean(n)===size+'条/页');
+          },'报表分页选项未就绪',2500).catch(()=>[]);
+          if(options.length!==1){field.blur();return false}
+          checkAccount();dates();
           options[0].click();
-          await wait(()=>!busy()&&sizeField()[0]?.value==='100条/页'&&table()?.rows.length===2+Math.min(count,100),'报表分页大小未生效',8000);
+          await wait(()=>!busy()&&active(name)&&sizeField()[0]?.value===size+'条/页'&&table(name)?.rows.length===2+Math.min(count,size),'报表分页大小未生效',8000);
+          return true;
+        };
+        if(stale){
+          total=count;summary=values(sum);
+          requireValue(await resize(lines.length===20?50:20),'报表分页大小无法重新选择');
+        }
+        if(await resize(100)){
           last='';page=0;continue;
         }
-        field.blur();
+        requireValue(!stale,'报表分页大小未恢复');
       }
       total??=count;
       const checkSum=values(sum);

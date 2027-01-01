@@ -179,6 +179,7 @@ if(location.search.includes('detail=1')){
   const conversion=hidden?'线索留资数(计费时间)':'转化数';
   const select=['消耗(元)','展示次数','点击次数',conversion];
   let fields=hidden?['私信留资数','核销到店人数']:select;
+  let pageSize=100,pageRows=10;
   if(split||hidden){
     const btn=document.createElement('div');btn.className='oc-title';
     btn.innerHTML='数据明细<span class="custom-column-btn"><button>指标</button></span>';
@@ -208,9 +209,27 @@ if(location.search.includes('detail=1')){
       const projectIds=fields.includes('项目ID')?['9000000000000000002','9000000000000000004']:[''];
       const counts=(n,id='')=>visible.map(k=>({'消耗(元)':n,展示次数:3*n,点击次数:n,[conversion]:0,私信留资数:2*n,项目ID:id})[k]);
       line([t.innerText,hour?'时间-小时':'时间-天',...visible]);
-      line(['共'+2*projectIds.length+'条数据','',...counts(hour?2:4)]).className='ovui-t-summary';
-      for(const h of ['08','09'])for(const id of projectIds)line(['演示 ID: '+(hour?'9000000000000000002':'99999'),
-        hour?'2026-10-06 '+h+':00':h==='08'?'2026-10-05':'2026-10-06',...counts(hour||id?1:2,id)]);
+      const n=hour?1:13,joined=projectIds.length===2;
+      line(['共'+2*n*projectIds.length+'条数据','',...counts(hour?2:4*n)]).className='ovui-t-summary';
+      for(let i=0;i<n;i++)for(const h of ['08','09'])for(const id of projectIds){
+        if(joined&&data.rows.length>=pageRows+2)continue;
+        line(['演示 ID: '+(hour?'9000000000000000002':String(99999+i)),
+          hour?'2026-10-06 '+h+':00':h==='08'?'2026-10-05':'2026-10-06',...counts(hour||id?1:2,id)]);
+      }
+      const bar=document.querySelector('.oc-pagination');bar.replaceChildren();
+      if(joined){
+        // The selector reports 100 but the new dimension only loaded 10.
+        bar.innerHTML='<div class="ovui-select__input"><input readonly></div>';
+        const field=bar.querySelector('input');field.value=pageSize+'条/页';
+        field.onclick=()=>{for(const size of [20,100]){
+          const option=document.createElement('div');option.className='ovui-option';
+          option.innerText=size+'条/页';bar.append(option);
+          option.onclick=()=>{
+            if(pageSize===size)return;
+            pageSize=pageRows=size;render(t);
+          };
+        }};
+      }
       document.querySelector('.data-wrap-new').replaceChildren(data);return;
     }
     line([t.innerText,hour?'时间-小时':'时间-天','消耗(元)','展示次数','点击次数','转化数']);
