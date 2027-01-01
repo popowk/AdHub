@@ -118,7 +118,7 @@ async function readCheckedRange(range,load,narrow=false,depth=0){
 async function recentPreview(range,yesterday,load){
   try{return await load(range)}
   catch(err){
-    if(!/重复的日期和对象 ID|翻页期间汇总有变化|明细数量与汇总不符|报表翻页不完整/.test(err.message))throw err;
+    if(!/重复的日期和对象 ID|报表翻页不完整/.test(err.message))throw err;
     const past=await load({start:range.start,end:yesterday});
     const live=await load({start:yesterday,end:range.end});
     if(past.account!==live.account||past.today!==range.end||live.today!==range.end||past.start!==range.start||

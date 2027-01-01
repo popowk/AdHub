@@ -228,4 +228,7 @@ test('preview pagination fallback keeps the entire closed history and a separate
   const r=await run({});assert.equal(r.project[0].cents,58);assert.equal(r.preview.project.cents,47);
   for(const change of [{account:'12347'},{metric:'其他'},{end:range.end},{preview:null}])await assert.rejects(run(change));
   await assert.rejects(recentPreview(range,yesterday,async()=>{throw Error('账户')}),/账户/);
+  let reads=0;
+  await assert.rejects(recentPreview(range,yesterday,async()=>{reads++;throw Error('翻页期间汇总有变化')}),/汇总有变化/);
+  assert.equal(reads,1);
 });
