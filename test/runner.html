@@ -195,6 +195,10 @@ if(location.search.includes('detail=1')){
     btn.querySelector('button').onclick=()=>{
       const d=document.createElement('div');d.className='ovui-modal';document.body.append(d);
       d.innerHTML='<div class="oc-custom-column-modal-body">数据明细<span class="metric-item-checkbox"></span></div><button>确定</button>';
+      if(location.search.includes('slowRestore=1')&&fields.includes('项目ID')){
+        d.hidden=true;
+        setTimeout(()=>d.hidden=false,4100);
+      }
       for(const field of ['私信留资数','核销到店人数',...select,'项目ID']){
         const label=document.createElement('label');label.className='ovui-checkbox';
         label.innerHTML='<input type="checkbox">'+field;label.firstChild.checked=fields.includes(field);

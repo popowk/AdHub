@@ -68,7 +68,14 @@ func launchBrowser(parent context.Context,profile string,hidden bool,work func(c
  path:=chromePath()
  if path==""{return errors.New("未找到 Google Chrome，请先安装到默认位置")}
  opts:=[]chromedp.ExecAllocatorOption{chromedp.ExecPath(path),chromedp.UserDataDir(profile),chromedp.NoFirstRun,chromedp.NoDefaultBrowserCheck,chromedp.WindowSize(1500,940),chromedp.Flag("disable-background-mode",true),chromedp.Flag("disable-session-crashed-bubble",true),chromedp.Flag("remote-debugging-address","127.0.0.1")}
- if hidden{opts=append(opts,chromedp.Flag("headless","new"))}
+ if hidden{
+  // A profile can serve many accounts in a single run. Keep the report
+  // timers responsive until temporary columns have been restored.
+  opts=append(opts,chromedp.Flag("headless","new"),
+   chromedp.Flag("disable-background-timer-throttling",true),
+   chromedp.Flag("disable-backgrounding-occluded-windows",true),
+   chromedp.Flag("disable-renderer-backgrounding",true))
+ }
  alloc,release:=chromedp.NewExecAllocator(parent,opts...);defer release()
  ctx,cancel:=chromedp.NewContext(alloc,chromedp.WithErrorf(func(string,...any){}));defer cancel()
  if err:=chromedp.Run(ctx);err!=nil{return errors.New("无法启动助手专用 Chrome，请检查安装和目录权限")}
