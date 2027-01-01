@@ -158,3 +158,27 @@ func TestExtraScopes(t *testing.T) {
 		t.Fatal("mismatch")
 	}
 }
+
+func TestZeroSpendChartTicket(t *testing.T) {
+	const d = "2026-11-02"
+	task := detailTask{Kind: "chart", Start: d, End: d, Channel: "标准投放", Token: "test",
+		Gaps: map[string]int64{d: 0}, Refs: map[string]audienceRow{d: {Values: map[string]int64{"展示次数": 7}}}}
+	valid := func() bool { return task.validFor(false, "2026-11-04") }
+	if !valid() || task.validFor(true, "2026-11-04") {
+		t.Fatal("chart scope")
+	}
+	task.Channel = "移动端线索获取"
+	if valid() {
+		t.Fatal("unverified channel")
+	}
+	task.Channel = "标准投放"
+	task.Refs[d].Values["展示次数"] = 0
+	if valid() {
+		t.Fatal("inactive day")
+	}
+	task.Refs[d].Values["点击次数"] = 1
+	task.Gaps = map[string]int64{"2026-11-01": 0}
+	if valid() {
+		t.Fatal("missing date accepted as zero")
+	}
+}

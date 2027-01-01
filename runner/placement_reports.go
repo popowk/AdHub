@@ -38,11 +38,17 @@ func validExtra(t detailTask, ad bool, when time.Time) bool {
 	default:
 		return false
 	}
-	if t.Kind != "chart" || len(t.Refs) != len(t.Gaps) || len(t.Refs) > 10 || t.Gaps[t.Start] <= 0 || t.Gaps[t.End] <= 0 {
+	_, first := t.Gaps[t.Start]
+	_, last := t.Gaps[t.End]
+	if t.Kind != "chart" || len(t.Refs) != len(t.Gaps) || len(t.Refs) > 10 || !first || !last {
 		return false
 	}
 	for day, r := range t.Refs {
-		if _, err := time.Parse(time.DateOnly, day); err != nil || day < t.Start || day > t.End || r.Cents <= 0 || r.Cents != t.Gaps[day] {
+		amount, present := t.Gaps[day]
+		if _, err := time.Parse(time.DateOnly, day); err != nil || day < t.Start || day > t.End || !present || r.Cents < 0 || r.Cents != amount {
+			return false
+		}
+		if amount == 0 && (t.Channel != "标准投放" || (r.Values["展示次数"] <= 0 && r.Values["点击次数"] <= 0 && r.Values["转化数"] <= 0)) {
 			return false
 		}
 		for k, v := range r.Values {

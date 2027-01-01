@@ -272,6 +272,9 @@ async function readAudienceScope(account,request){
       const roots=all('.ovui-select').filter(n=>/^展示指标[:：]/.test(label(n)));
       return roots.length===1?all('input',roots[0])[0]:null;
     };
+    if(request.chart)for(let i=0;i<10&&(!area()||!chartField());i++){
+      await pause(200);ensure(guard(day),'filter');
+    }
     if(!area()||!chartField())return;
     const entry=chartField().value;
     const change=async k=>{
@@ -307,7 +310,13 @@ async function readAudienceScope(account,request){
         // labelled amounts twice, and only when they reconcile exactly.
         for(const delay of [38,42,58]){
           const scan=new Map();
-          const el=area();if(!el)break;
+          let el=area();
+          // A metric switch can replace the canvas after the input settles.
+          for(let n=0;!el&&n<6;n++){
+            await pause(150);ensure(guard(day)&&chartField()?.value===k,'filter');
+            el=area();
+          }
+          if(!el)break;
           el.scrollIntoView({block:'center'});await pause(65);
           const r=el.getBoundingClientRect();
           // Margins vary with the axis labels. Scan extra positions on
@@ -334,6 +343,7 @@ async function readAudienceScope(account,request){
         }
       }
     }finally{if(chartField()?.value!==entry)ensure(await change(entry),'columns')}
+    if(!amount&&![...groups.values()].some(r=>Object.values(r.values).some(n=>n>0)))return;
     if(groups.size)return {key:'八大人群',...groups.size<names.length?{sparse:true}:{},rows:[...groups.values()]};
   }
   const read=async day=>{
@@ -384,7 +394,7 @@ async function readAudienceScope(account,request){
     }
     ensure(guard(day),'loading');
     const first=axes.find(a=>a.rows.length);ensure(first,'loading');
-    if(mobile||standard){const extra=await persona(day,first);if(extra)axes.push(extra)}
+    if((mobile||standard)&&first.rows.some(r=>r.cents>0)){const extra=await persona(day,first);if(extra)axes.push(extra)}
     return {day,axes,cents:first.rows.reduce((s,r)=>s+r.cents,0)};
   };
   try{

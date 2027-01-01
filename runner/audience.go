@@ -160,7 +160,7 @@ func adAudienceDay(ctx context.Context, id, day string, zero bool) (audienceDay,
 		result.Empty = true
 		return result, ""
 	}
-	end := time.Now().Add(28 * time.Second)
+	end := time.Now().Add(48 * time.Second)
 	var entries []os.DirEntry
 	for {
 		entries, e = os.ReadDir(tmp)

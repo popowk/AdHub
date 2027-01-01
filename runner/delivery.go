@@ -333,7 +333,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if !a.isAd()&&remaining>155*time.Second{channelDetails=true}
         var audience any="status"
         if remaining>185*time.Second&&audienceBatches<1{audience=true}
-        r,e:=send(map[string]any{"op":"next","extended":true,"extra":!a.isAd()&&remaining>170*time.Second&&extraBatches<2,"liveScopes":true,"audience":audience,"recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements,"channelDetails":channelDetails,"channelVideos":channelDetails})
+        r,e:=send(map[string]any{"op":"next","extended":true,"zeroCharts":true,"extra":!a.isAd()&&remaining>170*time.Second&&extraBatches<2,"liveScopes":true,"audience":audience,"recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements,"channelDetails":channelDetails,"channelVideos":channelDetails})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
 		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task
