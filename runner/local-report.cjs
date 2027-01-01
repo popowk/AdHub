@@ -113,6 +113,21 @@ async function readCheckedRange(range,load,narrow=false,depth=0){
     project:left.project.concat(right.project),video:left.video.concat(right.video)};
 }
 
+// A busy video page may not remain stable across today's and six closed
+// days' pages. Keep the full settled range and independently verify preview.
+async function recentPreview(range,yesterday,load){
+  try{return await load(range)}
+  catch(err){
+    if(!/重复的日期和对象 ID|翻页期间汇总有变化|明细数量与汇总不符|报表翻页不完整/.test(err.message))throw err;
+    const past=await load({start:range.start,end:yesterday});
+    const live=await load({start:yesterday,end:range.end});
+    if(past.account!==live.account||past.today!==range.end||live.today!==range.end||past.start!==range.start||
+      past.end!==yesterday||live.start!==yesterday||live.end!==yesterday||past.empty||!live.preview||
+      !live.metric||past.metric!==live.metric)throw err;
+    return {...past,preview:live.preview};
+  }
+}
+
 // Header cells and values can arrive after the IDs and dates. Do not infer a
 // generic conversion column just because a lead header has not arrived yet.
 function reportFields(labels,cells){
@@ -683,7 +698,7 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
         ...(history?{backfill:true}:{}),empty,metric:project.metric||video.metric,project:project.rows,video:video.rows,
         ...(preview&&!empty?{preview:{project:project.totals,video:video.totals}}:{})};
     };
-    return await (history?readCheckedRange(target,load,narrow):load(target));
+    return await (history?readCheckedRange(target,load,narrow):preview?recentPreview(target,day(-1),load):load(target));
   }catch(e){return {error:((e.level?e.level+'报表 · ':'')+e.message).slice(0,90)}}
 }
-module.exports={localColumns,missingLocalColumns,accountFrom,reportURL,collect,confirmedEmpty,selectReportDates,readCheckedRange,reportFields};
+module.exports={localColumns,missingLocalColumns,accountFrom,reportURL,collect,confirmedEmpty,selectReportDates,readCheckedRange,recentPreview,reportFields};

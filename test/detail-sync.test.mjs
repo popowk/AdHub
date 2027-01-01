@@ -756,3 +756,32 @@ test('after an empty local history only newly ended days are requested and failu
     assert.equal(status().ledger.remaining,1);assert.equal(status().toReview,0);
   }finally{Date.now=original}
 });
+
+const mobileNames=['移动端门店投放','移动端直播投放','移动端内容加热','移动端线索获取','门店全域投放','直播全域投放'];
+test('local attribution follows an independent project check, restricts channel totals and does not change project KPIs',t=>{
+  const {send,commit,status,take,task,proof,date,run,empty,read}=localHistory(t);
+  const next=()=>run({op:'next',localFinance:true,channels:true}).task;
+  const day=shift(date,2);
+  commit(task,[],{...proof,spent:date,cents:101,ledger:'财务流水'});
+  const ledger=take();
+  commit(ledger,[{day:date,cents:101},{day,cents:74}],{...financial,source:'财务流水'});
+  const scan=next();assert.equal(scan.kind,'supplement');
+  send({...empty,start:date,end:day,supplement:scan.token});
+  assert.equal(take(),undefined);assert.equal(status().ledger.channelDue,2);
+  const inspect=next();assert.equal(inspect.kind,'channels');assert.deepEqual(inspect.gaps,{[date]:101,[day]:74});
+  const parts=mobileNames.map(channel=>({channel,total:0,rows:[]}));
+  parts[0]={channel:mobileNames[0],total:101,rows:[{day:date,cents:40},{day,cents:61}]};
+  parts[2]={channel:mobileNames[2],total:61,rows:[{day:date,cents:61}]};
+  const v={platform:'local',parts};
+  for(const bad of [{account:other},{platform:'ad'},{start:day},{parts:parts.slice(1)},{parts:[parts[0],...parts.slice(0,5)]},
+    ...[{channel:'未知'},{total:100},{rows:[{day,cents:40},{day,cents:61}]},{rows:[{day:shift(day,1),cents:101}]}].map(x=>({parts:[{...parts[0],...x},...parts.slice(1)]}))]){
+    assert.throws(()=>commit(inspect,[],{...v,...bad}));
+  }
+  commit(inspect,[],v);assert.throws(()=>commit(inspect,[],v));
+  const l=status().ledger;
+  assert.equal(l.attributed,1);assert.equal(l.channelDue,0);
+  assert.equal(l.rows[0].residual,0);assert.equal(l.rows[1].residual,13);
+  assert.equal(l.rows[0].channels.length,2);
+  assert.equal(next(),undefined);assert.equal(read(planId,'plan',date).totals.cost,0);
+  assert.equal(status().total,0);assert.equal(status().first,'');
+});

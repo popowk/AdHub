@@ -94,6 +94,9 @@ var adReportScript string
 //go:embed financial-history.js
 var financialScript string
 
+//go:embed local-channels.js
+var channelScript string
+
 type detailTask struct {
 	Kind, Start, End, PlanID, Token string
     PlanIDs []string
@@ -102,6 +105,7 @@ type detailTask struct {
     ReportDays map[string]string
     Search bool
     LocalFinance bool
+    Gaps map[string]int64
 }
 
 func (t detailTask) validFor(ad bool,today string) bool {
@@ -126,6 +130,13 @@ func (t detailTask) validRange(ad bool,today string) bool {
 	}
 	if t.Kind=="settings"{return t.validPlans() && end.Sub(start)<=29*24*time.Hour}
     if len(t.PlanIDs)!=0{return false}
+    if t.Kind=="channels"{
+        if ad||!t.LocalFinance||t.PlanID!=""||start.Before(when.AddDate(0,0,-749))||end.Sub(start)>29*24*time.Hour||len(t.Gaps)<1||len(t.Gaps)>30{return false}
+        for d,cents:=range t.Gaps{
+            if _,err:=time.Parse(time.DateOnly,d);err!=nil||d<t.Start||d>t.End||cents<1||cents>100000000000{return false}
+        }
+        return t.Gaps[t.Start]>0&&t.Gaps[t.End]>0
+    }
     if t.Kind=="origin"||t.Kind=="ledger"{
         if t.LocalFinance==ad||t.PlanID!=""||start.Before(when.AddDate(0,0,-3651)){return false}
         if t.Kind=="origin"{return end.Sub(start)==3650*24*time.Hour}
@@ -157,6 +168,7 @@ func detailProblem(msg string) string {
 func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
     if !t.validFor(a.isAd(),today){return nil,"calendar"}
     if t.Kind=="origin"||t.Kind=="ledger"{return readFunding(ctx,a,t)}
+    if t.Kind=="channels"{return readChannels(ctx,a,t)}
     if t.Kind=="settings"{
         page:=querySettings
         if t.Search{page=querySearchSettings}
@@ -165,6 +177,19 @@ func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.Ra
         return addReportFields(ctx,a,today,t,data,reason)
     }
     return readRange(ctx,a,today,t)
+}
+func readChannels(ctx context.Context,a Account,t detailTask)(json.RawMessage,string){
+    if a.isAd()||!a.confirmed(){return nil,"identity"}
+    if openReportDocument(ctx,dataPage(a),"本地推报表")!=nil{return nil,"loading"}
+    query:=map[string]any{"start":t.Start,"end":t.End,"gaps":t.Gaps}
+    script:="(async()=>{"+collector+"\n"+channelScript+"\nreturn placementReport("+quote(a.ID)+","+quote(query)+")})()"
+    var raw json.RawMessage
+    if evaluate(ctx,script,&raw,170*time.Second)!=nil{return nil,"timeout"}
+    var r struct{Account,Platform,Start,End,Kind,Error string;Verified bool}
+    if len(raw)>65536||json.Unmarshal(raw,&r)!=nil{return nil,"report"}
+    if r.Error!=""{return nil,detailProblem(r.Error)}
+    if !r.Verified||r.Account!=a.ID||r.Platform!="local"||r.Kind!=t.Kind||r.Start!=t.Start||r.End!=t.End{return nil,"identity"}
+    return raw,""
 }
 func readFunding(ctx context.Context,a Account,t detailTask)(json.RawMessage,string){
     id:=strings.TrimPrefix(a.ID,"ad:")
@@ -271,7 +296,9 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if settingBatches<2 {
             if end,ok:=ctx.Deadline();ok&&time.Until(end)>45*time.Second{settings=true}
         }
-        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd()})
+        var placements any="status"
+        if !a.isAd()&&remaining>95*time.Second{placements=true}
+        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
 		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task
@@ -280,6 +307,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         data,reason:=readDetail(ctx,a,today,t)
         reread:=false
         retryWindow:=35*time.Second
+        if t.Kind=="channels"{retryWindow=95*time.Second}
         if len(t.ProjectIDs)>0{retryWindow=50*time.Second}
         if time.Until(end)>retryWindow&&t.Kind!="settings"&&retryDetail(reason)&&waitRetry(ctx,1){
             logLine(fmt.Sprintf("重读 %s %s 至 %s · %s",t.Kind,t.Start,t.End,reason))

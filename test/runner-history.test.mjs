@@ -206,3 +206,26 @@ test('local finance matches the outer and embedded account, and counts non-overl
   assert.throws(()=>expense(names.slice(1),at));assert.throws(()=>expense([...names,names[0]],at));
   assert.throws(()=>expense(names,()=>'-'));assert.throws(()=>expense(names,()=>'-1.27'));
 });
+
+test('mobile spend uses raw order IDs locally and rejects duplicate pages or wrong totals',()=>{
+  const script=readFileSync(new URL('../runner/local-channels.js',import.meta.url),'utf8');
+  const [money,dates]=runInNewContext(script+'\n[placementMoney,placementDates]');
+  const rows=[{day:'2026-01-02',id:'12345',cents:72},{day:'2026-01-02',id:'12346',cents:13},{day:'2026-01-01',id:'12345',cents:3}];
+  assert.equal(money('1,232.20'),123220);assert.throws(()=>money('-'));assert.throws(()=>money('1.378'));
+  assert.deepEqual(JSON.parse(JSON.stringify(dates(rows,88,3))),[{day:'2026-01-01',cents:3},{day:'2026-01-02',cents:85}]);
+  assert.throws(()=>dates(rows,88,2));assert.throws(()=>dates(rows,87,3));
+  assert.throws(()=>dates([...rows,rows[0]],160,4));
+});
+test('preview pagination fallback keeps the entire closed history and a separately verified preview',async()=>{
+  const {recentPreview}=await import('../runner/local-report.cjs');
+  const range={start:'2026-12-26',end:'2027-01-01'},yesterday='2026-12-31';
+  const fixture={account:'12345',today:range.end,metric:'转化数',end:yesterday,empty:false};
+  const run=async changes=>recentPreview(range,yesterday,async p=>{
+    if(p===range)throw Error('重复的日期和对象 ID');
+    if(p.start===yesterday)return {...fixture,start:p.start,preview:{project:{cents:47}},project:[],...changes};
+    return {...fixture,start:p.start,project:[{day:range.start,cents:58}]};
+  });
+  const r=await run({});assert.equal(r.project[0].cents,58);assert.equal(r.preview.project.cents,47);
+  for(const change of [{account:'12347'},{metric:'其他'},{end:range.end},{preview:null}])await assert.rejects(run(change));
+  await assert.rejects(recentPreview(range,yesterday,async()=>{throw Error('账户')}),/账户/);
+});
