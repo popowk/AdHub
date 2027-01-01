@@ -648,3 +648,111 @@ test('a completely blank ad project history still checks earlier funding and kee
   assert.equal(status().ledger.checked,759);assert.equal(status().ledger.rows.length,1);
   assert.equal(status().total,0);assert.equal(status().first,'');
 });
+
+const financial={platform:'local',scope:'account'};
+function localHistory(t){
+  const api=paired(t),{s,send,run}=api,today=dayNow(),through=shift(today,-1);
+  const empty={today,historyVersion:1,backfill:true,empty:true,metric:null,project:[],video:[]};
+  const take=()=>run({op:'next',origin:true,localFinance:true}).task;
+  assert.equal(take(),undefined);
+  let history=s.desktop.list()[0].history;
+  while(history.next)history=send({...empty,...history.next}).history;
+  assert.equal(run({op:'next',origin:true,earlyLedger:true}).task,undefined);
+  const task=take();
+  assert.equal(task.kind,'origin');assert.equal(task.localFinance,true);
+  assert.equal(task.start,shift(today,-3651));assert.equal(task.end,through);
+  const proof={...financial,source:'充值记录',empty:true,checkedFrom:task.start};
+  return {...api,take,task,empty,proof,today,through,history};
+}
+test('local financial history checks the paired account and never treats credits as spending',t=>{
+  const {commit,status,task,proof,take,through}=localHistory(t);
+  const credit={...proof,transferred:shift(through,-1100),deposited:shift(through,-900)};
+  for(const bad of [{platform:'ad'},{account:other},{scope:''},{source:'账户信息'},{checkedFrom:through},
+    {transferred:dayNow()},{deposited:shift(task.start,-1)},{funded:through},{empty:false},{spent:through,cents:3}]){
+    assert.throws(()=>commit(task,[],{...credit,...bad}));
+  }
+  commit(task,[],credit);
+  assert.equal(take(),undefined);
+  assert.equal(status().origin.transferred,credit.transferred);assert.equal(status().origin.deposited,credit.deposited);
+  assert.equal(status().origin.spent,undefined);assert.equal(status().first,'');assert.equal(status().ledger,undefined);
+  assert.equal(status().total,0);
+});
+test('local wallet crosses old empty years without extending the project picker or retrying confirmed empty reports',t=>{
+  const {s,commit,status,take,task,proof,history,through,send,empty,read,run}=localHistory(t);
+  const spent=shift(through,-760),funded=shift(through,-40);
+  commit(task,[],{...proof,empty:false,success:true,funded,spent,ledger:'财务流水',cents:9});
+  const v={...financial,source:'财务流水'},paid={day:spent,cents:9};
+  const first=take();assert.equal(first.kind,'ledger');assert.equal(first.start,spent);
+  for(const bad of [{platform:'ad'},{scope:'other'},{source:'充值记录'},{empty:true},{transferred:through}])
+    assert.throws(()=>commit(first,[paid],{...v,...bad}));
+  for(const bad of [[],[paid,paid],[{...paid,cents:8}],[paid,{day:through,cents:9}]])assert.throws(()=>commit(first,bad,{...v,empty:!bad.length}));
+  commit(first,[paid],v);
+  const middle=take();assert.equal(middle.start,shift(first.end,1));
+  commit(middle,[],{...v,empty:true});
+  const last=take();assert.equal(last.start,shift(middle.end,1));assert.equal(last.end,through);
+  commit(last,[{day:through,cents:42}],{...v,transferred:through});
+  assert.equal(status().from,history.from);assert.equal(status().ledger.checked,761);
+  assert.equal(status().ledger.rows.length,2);assert.equal(status().ledger.remaining,1);
+  assert.equal(read(planId,'plan',spent).totals.cost,0);
+  const repair=take();assert.equal(repair.kind,'supplement');assert.equal(repair.start,through);
+  const data={...empty,start:through,end:through,supplement:repair.token};
+  for(const bad of [{supplement:'wrong'},{start:shift(through,-1)},{preview:{}},{empty:false},{recheck:repair.token},{project:[row]}])
+    assert.throws(()=>send({...data,...bad}));
+  assert.equal(send(data).written,0);assert.throws(()=>send(data));
+  assert.equal(take(),undefined);assert.equal(status().ledger.remaining,0);assert.equal(status().ledger.rows[1].compared,true);
+  assert.ok(run({op:'next',localFinance:true}).status.includes('账户流水最早消耗 '+spent));
+  assert.equal(status().total,0);assert.equal(status().first,'');
+  assert.deepEqual(s.desktop.list()[0].history,history);
+});
+test('local gap checks insert only missing IDs on requested dates, keeping projects and wallet totals separate',t=>{
+  const {s,commit,status,take,task,proof,date,send,report,read}=localHistory(t);
+  const matching=shift(date,1),gap=shift(date,3);
+  send(report(1,{project:[{...row,day:date,objectId:planId,conversions:1},{...row,day:matching,objectId:planId}]}));
+  commit(task,[],{...proof,spent:date,ledger:'财务流水',cents:100});
+  const ledger=take();
+  commit(ledger,[{day:date,cents:100},{day:matching,cents:72},{day:gap,cents:72}],{...financial,source:'财务流水'});
+  assert.equal(status().ledger.matched,1);
+  assert.equal(status().ledger.remaining,2);
+  const repair=take();assert.equal(repair.start,date);assert.equal(repair.end,gap);
+  const recorded=s.desktop.list()[0].lastDaily;
+  const data=report(2,{end:gap,backfill:true,supplement:repair.token,
+    project:[{...row,day:date,objectId:planId,conversions:2},{...row,day:date,objectId:other,cents:28},
+      {...row,day:matching,objectId:other},{...row,day:gap,objectId:planId}],
+    video:[{...row,day:date,objectId:materialId,conversions:2},{...row,day:gap,objectId:materialId}]});
+  assert.equal(send(data).created,3);
+  assert.equal(read(planId,'plan',date).totals.conversions,1);
+  assert.equal(read(other,'plan',date).totals.cost,0.28);
+  assert.equal(read(other,'plan',matching).totals.cost,0);
+  assert.equal(read(materialId,'material',gap).totals.cost,0.72);
+  assert.equal(status().ledger.matched,3);assert.equal(status().ledger.rows.length,0);
+  assert.equal(status().total,4);assert.equal(s.desktop.list()[0].lastDaily,recorded);
+  assert.ok(['hours','pairs'].includes(take().kind));
+});
+
+test('after an empty local history only newly ended days are requested and failures retain the search result',t=>{
+  const {s,send,commit,run,status,take,task,proof,today,empty}=localHistory(t);
+  commit(task,[],proof);
+  const original=Date.now,now=original();
+  try{
+    Date.now=()=>now+86400000;
+    const add=()=>send({...empty,today:dayNow(),start:shift(dayNow(),-1),end:shift(dayNow(),-1)});
+    add();
+    const fresh=take();assert.equal(fresh.kind,'ledger');assert.equal(fresh.start,today);assert.equal(fresh.end,today);
+    run({op:'failed',token:fresh.token,reason:'pages'});
+    assert.equal(take(),undefined);assert.equal(status().ledger.checked,0);
+    assert.equal(status().origin.checkedFrom,task.start);
+    s.detailSync.reset(account,false,true);
+    const retry=take();assert.equal(retry.kind,'ledger');
+    commit(retry,[],{...financial,source:'财务流水',empty:true});
+    assert.equal(take(),undefined);
+    Date.now=()=>now+2*86400000;
+    add();
+    const next=take();assert.equal(next.start,shift(today,1));assert.equal(next.start,next.end);
+    commit(next,[{day:next.end,cents:11}],{...financial,source:'财务流水',transferred:next.end});
+    assert.equal(status().ledger.checked,2);assert.equal(status().ledger.first,next.end);
+    assert.equal(status().origin.transferred,next.end);
+    const repair=take();assert.equal(repair.start,next.end);
+    run({op:'failed',token:repair.token,reason:'totals'});
+    assert.equal(status().ledger.remaining,1);assert.equal(status().toReview,0);
+  }finally{Date.now=original}
+});

@@ -45,11 +45,27 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         <span class="${l.status.startsWith('同步失败')?'rp-warning':''}">${e(l.status)}</span>
         ${l.details.map(d=>`<p class="note">${e(d)}</p>`).join('')}</div>`).join('')}</div></details>`;
   }
+  function localFinanceNote(d,earliest){
+    const {origin:o,ledger:l}=d;
+    if(!o)return '';
+    const deposits=[o.funded?'首笔有效充值 '+o.funded:'未查到直接充值',o.transferred&&'首次转入 '+o.transferred,o.deposited&&'首次净存入 '+o.deposited].filter(Boolean);
+    const first=o.spent||l?.first;
+    const money=c=>'¥'+(c/100).toFixed(2);
+    const diffs=l?[...l.rows,...(l.projectOnly||[])].sort((a,b)=>a.day.localeCompare(b.day)):[];
+    return `<p>${earliest?'最早已知消耗 '+e(earliest):'已核对区间内未查到消耗'}${first&&first!==earliest?' · 流水最早消耗 '+e(first):''}</p>
+      <details class="sync-log"><summary>账户财务核对 · ${l?l.count+' 个消耗日，'+l.matched+' 天与项目金额一致':'未查到流水消耗'}${diffs.length?' · 差异 '+diffs.length+' 天':''}</summary>
+        <p>${e(deposits.join(' · '))}。代理商加款可能只显示在财务流水中。</p>
+        <p>首次核对 ${e(o.checkedFrom)} 至 ${e(o.through)}${l?'。逐日流水 '+e(l.from)+' 至 '+e(l.through)+'，已查 '+l.checked+' / '+l.total+' 天':''}。</p>
+        ${l?.remaining?'<p>待补查项目与视频日报 '+l.remaining+' 天。</p>':''}
+        ${diffs.length?`<p>账户消耗与标准投放分开核对，流水金额不会重复计入项目统计。</p><div class="sync-events">${diffs.map(r=>
+          `<div><time>${e(r.day)}</time>流水 ${r.cents?money(r.cents):'未查到'} · 项目 ${r.project?money(r.project):'未查到'}${r.compared?' · 已复查':r.day<d.from?' · 超出报表范围':''}</div>`).join('')}</div>`:''}
+      </details>`;
+  }
   function detailProgress(t){
     const d=t.detailProgress;
     if(!d)return '';
     const complete=d.total>0&&d.hours===d.total&&d.pairs===d.total&&!d.settingsDue;
-    const earliest=[d.first,d.origin?.spent,d.ledger?.rows?.[0]?.day].filter(Boolean).sort()[0];
+    const earliest=[d.first,d.origin?.spent,d.ledger?.first,d.ledger?.rows?.[0]?.day].filter(Boolean).sort()[0];
     const {total=0,kept=0}=t.differences||{};
     const open=(tab,label)=>btn('manage-ocean-differences',label,null,'link','data-account="'+e(t.account)+'" data-tab="'+tab+'"');
     return `<div class="note detail-progress"><strong>明细补采</strong>
@@ -58,7 +74,7 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         ${kept?open('kept','已保留工作台数值（'+kept+'）'):''}</div>`:''}
       ${d.paused?'<p>按已保留的日报，暂停重试 '+d.paused+' 组冲突明细。可在已保留列表恢复。</p>':''}
       ${d.days!=null&&earliest?`<p>最早已知消耗 ${e(earliest)}${d.origin?.funded?' · 首笔有效充值 '+e(d.origin.funded):''}${d.first&&d.first!==earliest?' · 项目日报最早消耗 '+e(d.first):''}</p>`:''}
-      ${d.ledger?`<details class="sync-log"><summary>项目日报之前的账户消耗 · ${d.ledger.rows.length} 个消耗日</summary>
+      ${d.days==null?localFinanceNote(d,earliest):d.ledger?`<details class="sync-log"><summary>项目日报之前的账户消耗 · ${d.ledger.rows.length} 个消耗日</summary>
         <p>财务流水 ${e(d.ledger.from)} 至 ${e(d.ledger.through)}，已查 ${d.ledger.checked} / ${d.ledger.total} 天。单独列示，不计入项目、视频或转化统计。</p>
         <div class="sync-events">${d.ledger.rows.map(r=>`<div><time>${e(r.day)}</time>消耗 ¥${(r.cents/100).toFixed(2)}</div>`).join('')}</div></details>`:''}
       ${d.unavailable?`<details class="sync-log"><summary>平台未提供素材关联 · ${d.unavailableDays.length} 天，${d.unavailable} 组</summary>

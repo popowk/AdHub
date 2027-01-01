@@ -3,7 +3,7 @@ import {check,dayNow,date,digest,num,shift,span} from './domain.mjs';
 
 import {meaningfulSettings} from './delivery.mjs';
 
-const labels={origin:'首投核对',ledger:'早期账户消耗',settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
+const labels={origin:'首投核对',ledger:'账户消耗',supplement:'流水缺日补采',settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
 const reasons={conversion:'转化列未加载',ambiguous:'转化列重复',values:'指标数值未加载',project:'报表中未匹配到该项目',
   range:'平台限制分日查询跨度',unavailable:'管理列表未显示该计划',incomplete:'项目可见，但未读取到可核对的设置',reviewed:'日报差异已处理，待重新核对明细',
   settingsDate:'管理页未开放历史日期',platform:'平台提示报表加载失败',
@@ -78,13 +78,14 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     const {platform,account}=accountOf(owner),through=lastDay(),ad=platform==='ad';
     const facts=base.all(platform,account,through).filter(r=>valid(r.plan));
     const map=new Map(rows.all(owner).map(r=>[[r.kind,r.day,r.plan].join('/'),r]));
-    const receipt=ad&&map.get('origin//');
+    const receipt=map.get('origin//');
     const origin=receipt?.stamp?JSON.parse(receipt.stamp):null;
-    const from=[shift(through,-748),origin?.funded,origin?.spent,ad&&facts.at(-1)?.day].filter(Boolean).sort()[0];
+    const floor=shift(through,-748);
+    const from=ad?[floor,origin?.funded,origin?.spent,facts.at(-1)?.day].filter(Boolean).sort()[0]:floor;
     const status={total:0,hours:0,pairs:0,waiting:0,paused:0,expired:0,unavailable:0,unavailableDays:[],from,through,events:events.all(owner)};
     const kept=new Set(db.prepare("SELECT day,objectId FROM desktop_differences WHERE owner=? AND kept=1 AND level='plan'")
       .all(owner).map(r=>r.day+'/'+r.objectId));
-    const pending={days:[],hours:[],pairs:[],settings:[],origin:[],ledger:[]},reviews=new Map();
+    const pending={days:[],hours:[],pairs:[],settings:[],origin:[],ledger:[],supplement:[]},reviews=new Map();
     status.ready=0;status.nextRetry=null;status.issues=[];
     const now=Date.now();
     function consider(kind,r){
@@ -107,7 +108,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         if(status.issues.length<12)status.issues.push({day:r.day,kind,plan:r.plan,attempt:prev.attempt,issue,due:prev.due>now?new Date(prev.due).toISOString():null});
         if(prev.due>now)status.nextRetry=Math.min(status.nextRetry??Infinity,prev.due);
         else status.ready++;
-        if(kind!=='settings'&&!ad&&needsReview(prev.reason)){
+        if((kind==='hours'||kind==='pairs')&&!ad&&needsReview(prev.reason)){
           const prior=map.get('recheck/'+r.day+'/');
           // Pre-review receipts contain only a log message. Request one
           // fresh report to populate the comparison, then resume cooldown.
@@ -140,10 +141,10 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       status.settingsDue++;
       consider('settings',{day:p.day,plan:p.plan,refresh:!!p.config,needsFields:!p.reported&&!p.config,search:!!p.search});
     }
+    status.first=facts.findLast(r=>r.cents>0)?.day||'';
+    if(origin)status.origin=origin;
     if(ad){
       status.days=0;status.dayCount=span(from,through);
-      status.first=facts.findLast(r=>r.cents>0)?.day||'';
-      if(origin)status.origin=origin;
       for(let day=through;day>=from;day=shift(day,-1))consider('days',{day,plan:''});
       // Only ask once after the standard history has been checked. Do not
       // assume that funding is spend, or move the local product's date cap.
@@ -165,6 +166,46 @@ export function detailSyncStore(db,{write,ingest,delivery}){
           }else if(status.days===status.dayCount)consider('ledger',{day,end,plan:''});
         }
       }
+    }else{
+      const covered=db.prepare('SELECT count(*) n FROM desktop_coverage WHERE account=? AND day BETWEEN ? AND ?').get(account,from,through).n===749;
+      if(!origin&&covered)consider('origin',{day:'',plan:''});
+      if(origin){
+        // The search has already proved all days preceding the first spend
+        // empty. Continue from the first unverified day on inactive accounts.
+        const first=origin.spent||shift(origin.through,1);
+        if(first<=through){
+          const ledger=status.ledger={from:first,through,checked:0,total:span(first,through),rows:[],matched:0,count:0,remaining:0};
+          const totals=new Map();
+          for(const r of facts)if(r.cents)totals.set(r.day,(totals.get(r.day)||0)+r.cents);
+          for(let day=first;day<=through;){
+            const prior=map.get('ledger/'+day+'/'),saved=prior?.stamp&&JSON.parse(prior.stamp);
+            const end=saved?saved.end:[through,shift(day,364)].sort()[0];
+            if(!saved){
+              if(covered)consider('ledger',{day,end,plan:''});
+            }else{
+              ledger.checked+=span(day,end);
+              for(const r of saved.rows){
+                ledger.first??=r.day;
+                ledger.count++;
+                const project=totals.get(r.day)||0;
+                totals.delete(r.day);
+                if(project===r.cents){ledger.matched++;continue}
+                const gap={...r,project};
+                ledger.rows.push(gap);
+                // Reopen only dates with missing spend and an accessible
+                // report. A verified empty project report is a valid result.
+                if(r.day<floor||project>=r.cents)continue;
+                const stamp=String(r.cents)+'/'+project;
+                if(map.get('supplement/'+r.day+'/')?.stamp===stamp){gap.compared=true;continue}
+                ledger.remaining++;
+                if(covered)consider('supplement',{day:r.day,plan:'',stamp});
+              }
+            }
+            day=shift(end,1);
+          }
+          if(ledger.checked===ledger.total)ledger.projectOnly=[...totals].filter(([d])=>d>=origin.checkedFrom).map(([day,project])=>({day,project}));
+        }
+      }
     }
     if(status.nextRetry)status.nextRetry=new Date(status.nextRetry).toISOString();
     status.toReview=reviews.size;
@@ -175,22 +216,31 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     db.prepare('INSERT OR REPLACE INTO detail_ticket VALUES(?,?,?,?)').run(owner,task.token,JSON.stringify(spec),Date.now()+300000);
     return {ok:true,status:'待查'+labels[task.kind],task};
   }
-  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin,earlyLedger){
+  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin,earlyLedger,localFinance){
     const {status,pending,ad,reviews}=inspect(owner);
-    if(ad&&origin){
+    const enabled=ad||localFinance;
+    if(enabled&&origin){
       // Upgrade a receipt made by an earlier runner without losing its
       // confirmed dates if the longer search is interrupted.
-      const extend=earlyLedger&&status.origin&&!status.origin.checkedFrom;
+      const extend=ad&&earlyLedger&&status.origin&&!status.origin.checkedFrom;
       const end=status.through,start=shift(end,-3650);
       if(extend){
         const prev=db.prepare("SELECT * FROM detail_state WHERE owner=? AND kind='origin' AND day='' AND plan=''").get(owner);
         if(prev.due<=Date.now())pending.origin.push({day:'',plan:'',attempt:prev.attempt,saved:prev.stamp});
       }
-      if(pending.origin.length)return reserve(owner,{kind:'origin',start,end,planId:'',earlyLedger,token:randomUUID()},pending.origin);
+      if(pending.origin.length)return reserve(owner,{kind:'origin',start,end,planId:'',earlyLedger:earlyLedger||!ad,localFinance:!ad,token:randomUUID()},pending.origin);
     }
-    if(ad&&origin&&pending.ledger.length){
+    if(enabled&&origin&&pending.ledger.length){
       const item=pending.ledger[0];
-      return reserve(owner,{kind:'ledger',start:item.day,end:item.end,planId:'',token:randomUUID()},[item]);
+      return reserve(owner,{kind:'ledger',start:item.day,end:item.end,planId:'',localFinance:!ad,token:randomUUID()},[item]);
+    }
+    if(!ad&&localFinance&&pending.supplement.length){
+      const [head]=pending.supplement,items=[head];
+      for(const item of pending.supplement.slice(1)){
+        if(head.attempt||item.attempt||span(head.day,item.day)>30)break;
+        items.push(item);
+      }
+      return reserve(owner,{kind:'supplement',start:head.day,end:items.at(-1).day,planId:'',localFinance:true,token:randomUUID()},items);
     }
     // A catch-up run can finish the daily ledger before requesting the
     // hourly and creative details generated by each newly covered day.
@@ -226,13 +276,16 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     });
     if(!kinds.length){
       if(dailyOnly)return {ok:true,status:status.days===status.dayCount?'项目日报已核对':'项目日报待重试',pending:status.dayCount-status.days};
-      const financial=ad&&((status.ledger&&status.ledger.checked<status.ledger.total)||status.issues.some(r=>r.kind==='origin'));
+      const financial=enabled&&(pending.origin.length||status.ledger&&(status.ledger.checked<status.ledger.total||status.ledger.remaining)||status.issues.some(r=>r.kind==='origin'));
       const count=2*status.total-status.hours-status.pairs-status.paused-status.unavailable+(ad?status.dayCount-status.days:0)+Number(!!financial);
       const due=settings===true||settings==='status'?status.settingsDue:0;
       const note=due?'设置待补或刷新 '+due+' 个计划':'';
       const paused=status.paused?'保留工作台日报，暂停核对 '+status.paused+' 组':'';
       const unavailable=status.unavailable?'两张素材报表复核均为空，停止自动重试 '+status.unavailable+' 组':'';
-      return {ok:true,status:[count?'明细待重试 '+count+' 组':'',note,paused,unavailable].filter(Boolean).join(' · ')||'可查明细已核对',
+      const spent=status.origin?.spent||status.ledger?.first;
+      const wallet=!ad&&localFinance&&spent&&spent!==status.first?'账户流水最早消耗 '+spent:'';
+      const summary=[count?'明细待重试 '+count+' 组':'',note,paused,unavailable].filter(Boolean).join(' · ')||'可查明细已核对';
+      return {ok:true,status:[summary,wallet].filter(Boolean).join(' · '),
         pending:count+due,settingsOnly:count===0&&due>0&&status.paused===0};
     }
     const kind=kinds[0],candidates=pending[kind],first=firstOf(kind);
@@ -289,7 +342,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       return;
     }
     unlock.run(owner);
-    db.prepare("DELETE FROM detail_state WHERE owner=? AND (attempt>0 OR kind='days' OR reason='archiveEmpty')").run(owner);
+    db.prepare("DELETE FROM detail_state WHERE owner=? AND (attempt>0 OR kind IN ('days','supplement') OR reason='archiveEmpty')").run(owner);
     if(remove){
       db.prepare('DELETE FROM detail_events WHERE owner=?').run(owner);
       db.prepare('DELETE FROM detail_state WHERE owner=?').run(owner);
@@ -339,9 +392,26 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     db.prepare("UPDATE detail_state SET due=0 WHERE owner=? AND day=? AND kind IN ('hours','pairs') AND reason IN ('totals','daily')").run(owner,day);
     return record(owner,'复核日报 · '+day+' · '+summary);
   }
+  function supplement(owner,token,start,end,summary){
+    const t=ticket.get(owner);
+    check(db.isTransaction&&t&&token===t.token&&t.expires>Date.now(),'流水补采任务已失效，请重新领取');
+    const spec=JSON.parse(t.spec);
+    check(!owner.startsWith('ad:')&&spec.localFinance&&spec.kind==='supplement'&&spec.start===start&&spec.end===end&&
+      start>=shift(lastDay(),-748)&&end<=lastDay()&&span(start,end)<=30,'流水补采账户或日期不符');
+    const totals=db.prepare("SELECT coalesce(sum(cents),0) n FROM facts WHERE space='live' AND platform='local' AND account=? AND level='plan' AND day=?");
+    for(const r of spec.items){
+      const [amount,before]=r.stamp.split('/');
+      const n=totals.get(owner,r.day).n;
+      if(summary===undefined)check(String(n)===before,'补采期间日报已变化，请重新领取');
+      else save.run(owner,'supplement',r.day,'',amount+'/'+n,0,0,'');
+    }
+    if(summary===undefined)return new Set(spec.items.map(r=>r.day));
+    unlock.run(owner);
+    return record(owner,'流水缺日补采 · '+start+' 至 '+end+' · '+summary);
+  }
   function call(owner,input){
     check(owner&&owner===input.account&&valid(accountOf(owner).account),'桌面授权与账户不一致');
-    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true,input.earlyLedger===true);
+    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true,input.earlyLedger===true,input.localFinance===true);
     const t=ticket.get(owner);
     check(t&&t.token===input.token&&t.expires>Date.now(),'明细任务已失效，请重新领取');
     const spec=JSON.parse(t.spec),{kind,start,end,planId,items}=spec;
@@ -360,11 +430,19 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         const minutes=retryDelay(Math.min(...items.map(r=>r.attempt))+1)/60000;
         return record(owner,title+' · '+reasons[reason]+'，'+minutes+' 分钟后可重试');
       }
+      const localProof=v=>spec.localFinance===true&&v?.platform==='local'&&v.scope==='account';
+      function credits(v,proof){
+        if(ad)return;
+        for(const k of ['transferred','deposited'])if(v[k]!==undefined){
+          check(date(v[k])>=start&&v[k]<=end,'流水入账日期不符');
+          if(!proof[k]||v[k]<proof[k])proof[k]=v[k];
+        }
+      }
       if(kind==='ledger'){
         const v=input.report;
-        check(ad&&input.op==='commit'&&v?.verified===true&&v.account===account&&v.kind===kind&&v.start===start&&v.end===end&&
+        check((ad||localProof(v))&&input.op==='commit'&&v?.verified===true&&v.account===account&&v.kind===kind&&v.start===start&&v.end===end&&
           v.source==='财务流水'&&end<=lastDay()&&span(start,end)<=365&&Array.isArray(v.rows)&&v.rows.length<=span(start,end)&&
-          (v.rows.length||v.empty===true),'账户消耗与任务不符');
+          (v.rows.length?v.empty!==true:v.empty===true),'账户消耗与任务不符');
         let prior='';
         const entries=v.rows.map(r=>{
           check(date(r?.day)>=start&&r.day<=end&&r.day>prior&&num(r.cents,'消耗')>0,'账户消耗日期或数值不符');
@@ -373,29 +451,32 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         });
         const receipt=db.prepare("SELECT stamp FROM detail_state WHERE owner=? AND kind='origin' AND day='' AND plan=''").get(owner);
         const proof=receipt?.stamp&&JSON.parse(receipt.stamp);
-        check(proof?.funded||proof?.spent,'首投依据缺失');
+        check(ad?proof?.funded||proof?.spent:proof?.checkedFrom&&start>=(proof.spent||shift(proof.through,1)),'首投依据缺失');
         if(proof.spent&&proof.spent>=start&&proof.spent<=end)
           check(entries.some(r=>r.day===proof.spent&&r.cents===proof.cents),'首笔实际消耗与流水不符');
+        credits(v,proof);
+        if(!ad&&receipt.stamp!==JSON.stringify(proof))save.run(owner,'origin','','',JSON.stringify(proof),0,0,'');
         save.run(owner,kind,start,'',JSON.stringify({end,rows:entries}),0,0,'');
         return record(owner,title+' · 核对 '+span(start,end)+' 天，记录 '+entries.length+' 个消耗日，独立于项目统计');
       }
       if(kind==='origin'){
         const v=input.report;
-        check(ad&&input.op==='commit'&&v?.verified===true&&v.account===account&&v.kind===kind&&v.start===start&&v.end===end&&
+        check((ad||localProof(v))&&input.op==='commit'&&v?.verified===true&&v.account===account&&v.kind===kind&&v.start===start&&v.end===end&&
           v.source==='充值记录'&&end<=lastDay(),'首投核对账户或日期不符');
         const proof={from:start,through:end};
+        credits(v,proof);
         if(spec.earlyLedger||v.checkedFrom!==undefined){
           check(v.checkedFrom===start,'财务流水起始日与任务不符');
           proof.checkedFrom=start;
         }
         if(v.funded){
-          check(date(v.funded)>=start&&v.funded<=end&&v.success===true,'首笔有效充值日期不符');
+          check(date(v.funded)>=start&&v.funded<=end&&v.success===true&&v.empty!==true,'首笔有效充值日期不符');
           proof.funded=v.funded;
         }else check(v.empty===true,'充值记录未核对');
         if(v.spent){
           check(v.ledger==='财务流水'&&date(v.spent)>=start&&v.spent<=end&&num(v.cents,'消耗')>0,'首笔实际消耗未核对');
           proof.spent=v.spent;proof.cents=Number(v.cents);
-        }
+        }else check(v.cents===undefined&&v.ledger===undefined,'财务流水缺少消耗日期');
         if(items[0].saved){
           const prior=JSON.parse(items[0].saved);
           check((!prior.spent||proof.spent<=prior.spent)&&(!prior.funded||proof.funded<=prior.funded),'未能复核已有首投日期');
@@ -596,5 +677,5 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         (c.different?'，同日有差额 '+c.different+' 组':'')+(errors.length?'，待重试 '+errors.length+' 组 · '+errors.slice(0,2).join('；'):''));
     });
   }
-  return {call,status:owner=>inspect(owner).status,reset,reviewed,checkRecheck,finishRecheck,reportFields:delivery.reportFields};
+  return {call,status:owner=>inspect(owner).status,reset,reviewed,checkRecheck,finishRecheck,supplement,reportFields:delivery.reportFields};
 }

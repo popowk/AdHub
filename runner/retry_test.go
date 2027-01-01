@@ -20,10 +20,22 @@ func TestHistoryAndFallbackScope(t *testing.T) {
     if v.validRange(true,today){t.Fatal("out of range")}
     v=detailTask{Kind:"ledger",Start:"2021-01-01",End:"2021-12-31"}
     if !v.validRange(true,today)||v.validRange(false,today){t.Fatal("ledger scope")}
+    v.LocalFinance=true
+    if v.validRange(true,today)||!v.validRange(false,today){t.Fatal("local ledger scope")}
     v.End="2022-01-01"
+    if v.validRange(false,today){t.Fatal("over a year")}
+    v.LocalFinance=false
     if v.validRange(true,today){t.Fatal("over a year")}
     v=detailTask{Kind:"origin",Start:"2017-01-02",End:"2026-12-31"}
     if !v.validRange(true,today)||v.validRange(false,today){t.Fatal("history scope")}
+    v.LocalFinance=true
+    if v.validRange(true,today)||!v.validRange(false,today){t.Fatal("local history scope")}
+    v.Kind="supplement"
+    if v.validRange(false,today){t.Fatal("finance cannot extend local project dates")}
+    v.Start="2026-12-02"
+    if !v.validRange(false,today)||v.validRange(true,today){t.Fatal("local supplement")}
+    v.Start="2026-12-01"
+    if v.validRange(false,today){t.Fatal("supplement over 30 days")}
 }
 
 func TestBoundedRetryAndRedactedReceipt(t *testing.T) {
