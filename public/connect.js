@@ -52,13 +52,19 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
     const first=o.spent||l?.first;
     const money=c=>'¥'+(c/100).toFixed(2);
     const diffs=l?[...l.rows,...(l.projectOnly||[])].sort((a,b)=>a.day.localeCompare(b.day)):[];
+    const totals=new Map();
+    for(const r of diffs)for(const c of r.channels||[])totals.set(c.channel,(totals.get(c.channel)||0)+c.cents);
+    const channels=items=>items.map(x=>e(x.channel)+' '+money(x.cents)).join(' · ');
+    const remaining=diffs.filter(x=>x.residual!==0).length;
     return `<p>${earliest?'最早已知消耗 '+e(earliest):'已核对区间内未查到消耗'}${first&&first!==earliest?' · 流水最早消耗 '+e(first):''}</p>
-      <details class="sync-log"><summary>账户财务核对 · ${l?l.count+' 个消耗日，'+l.matched+' 天与项目金额一致':'未查到流水消耗'}${diffs.length?' · 差异 '+diffs.length+' 天':''}</summary>
+      <details class="sync-log"><summary>账户财务核对 · ${l?l.count+' 个消耗日，'+l.matched+' 天与项目金额一致':'未查到流水消耗'}${l?.attributed?' · 另有 '+l.attributed+' 天经分渠道核对一致':''}${remaining?' · 待核对差额 '+remaining+' 天':''}</summary>
         <p>${e(deposits.join(' · '))}。代理商加款可能只显示在财务流水中。</p>
         <p>首次核对 ${e(o.checkedFrom)} 至 ${e(o.through)}${l?'。逐日流水 '+e(l.from)+' 至 '+e(l.through)+'，已查 '+l.checked+' / '+l.total+' 天':''}。</p>
         ${l?.remaining?'<p>待补查项目与视频日报 '+l.remaining+' 天。</p>':''}
+        ${l?.channelDue?'<p>待查移动端及全域投放 '+l.channelDue+' 天。</p>':''}
+        ${totals.size?'<p>标准投放以外的消耗<br>'+channels(Array.from(totals,([channel,cents])=>({channel,cents})))+'</p>':''}
         ${diffs.length?`<p>账户消耗与标准投放分开核对，流水金额不会重复计入项目统计。</p><div class="sync-events">${diffs.map(r=>
-          `<div><time>${e(r.day)}</time>流水 ${r.cents?money(r.cents):'未查到'} · 项目 ${r.project?money(r.project):'未查到'}${r.compared?' · 已复查':r.day<d.from?' · 超出报表范围':''}</div>`).join('')}</div>`:''}
+          `<div><time>${e(r.day)}</time>流水 ${r.cents?money(r.cents):'未查到'} · 项目 ${r.project?money(r.project):'未查到'}${r.channels?(r.residual?' · 剩余差额 '+money(r.residual):' · 合计一致')+'<p>'+channels(r.channels)+'</p>':r.compared?' · 已复查':r.day<d.from?' · 超出报表范围':''}</div>`).join('')}</div>`:''}
       </details>`;
   }
   function detailProgress(t){

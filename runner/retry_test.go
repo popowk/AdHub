@@ -131,3 +131,13 @@ func TestBusyReceiptRetriesOnlyBeforeWrites(t *testing.T){
         }else if err==nil||calls!=1{t.Fatal(mode,calls,err)}
     }
 }
+
+func TestChannelTaskRange(t *testing.T){
+ d:="2027-01-01"
+ task:=detailTask{Kind:"channels",LocalFinance:true,Token:"t",Start:"2026-12-02",End:"2026-12-31",Gaps:map[string]int64{"2026-12-02":21,"2026-12-31":1}}
+ if !task.validFor(false,d)||task.validFor(true,d){t.Fatal("product")}
+ task.Gaps[task.End]=0
+ if task.validFor(false,d){t.Fatal("empty")}
+ task.Gaps[task.End]=2;task.Gaps["2026-11-04"]=22
+ if task.validFor(false,d){t.Fatal("range")}
+}

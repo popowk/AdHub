@@ -206,3 +206,54 @@ test('local finance matches the outer and embedded account, and counts non-overl
   assert.throws(()=>expense(names.slice(1),at));assert.throws(()=>expense([...names,names[0]],at));
   assert.throws(()=>expense(names,()=>'-'));assert.throws(()=>expense(names,()=>'-1.27'));
 });
+
+test('mobile spend uses raw order IDs locally and rejects duplicate pages or wrong totals',()=>{
+  const script=readFileSync(new URL('../runner/local-channels.js',import.meta.url),'utf8');
+  const [money,dates]=runInNewContext(script+'\n[placementMoney,placementDates]');
+  const rows=[{day:'2026-01-02',id:'12345',cents:72},{day:'2026-01-02',id:'12346',cents:13},{day:'2026-01-01',id:'12345',cents:3}];
+  assert.equal(money('1,232.20'),123220);assert.throws(()=>money('-'));assert.throws(()=>money('1.378'));
+  assert.deepEqual(JSON.parse(JSON.stringify(dates(rows,88,3))),[{day:'2026-01-01',cents:3},{day:'2026-01-02',cents:85}]);
+  assert.throws(()=>dates(rows,88,2));assert.throws(()=>dates(rows,87,3));
+  assert.throws(()=>dates([...rows,rows[0]],160,4));
+});
+test('preview pagination fallback keeps the entire closed history and a separately verified preview',async()=>{
+  const {recentPreview}=await import('../runner/local-report.cjs');
+  const range={start:'2026-12-26',end:'2027-01-01'},yesterday='2026-12-31';
+  const fixture={account:'12345',today:range.end,metric:'转化数',end:yesterday,empty:false};
+  const run=async changes=>recentPreview(range,yesterday,async p=>{
+    if(p===range)throw Error('重复的日期和对象 ID');
+    if(p.start===yesterday)return {...fixture,start:p.start,preview:{project:{cents:47}},project:[],...changes};
+    return {...fixture,start:p.start,project:[{day:range.start,cents:58}]};
+  });
+  const r=await run({});assert.equal(r.project[0].cents,58);assert.equal(r.preview.project.cents,47);
+  for(const change of [{account:'12347'},{metric:'其他'},{end:range.end},{preview:null}])await assert.rejects(run(change));
+  await assert.rejects(recentPreview(range,yesterday,async()=>{throw Error('账户')}),/账户/);
+  let reads=0;
+  await assert.rejects(recentPreview(range,yesterday,async()=>{reads++;throw Error('翻页期间汇总有变化')}),/汇总有变化/);
+  assert.equal(reads,1);
+});
+
+test('channel pagination discards repeated orders, checks disjoint subranges and reconciles the original total',async()=>{
+  const code=readFileSync(new URL('../runner/local-channels.js',import.meta.url),'utf8');
+  const read=runInNewContext(code+'\nplacementWindow');
+  const range={start:'2024-02-28',end:'2024-03-01'};
+  const collect=async v=>{
+    if(v.start!==v.end)throw Error('重复的日期和对象 ID');
+    return [{day:v.start,cents:31}];
+  };
+  const result=await read(range,93,async v=>v.start===v.end?31:62,collect);
+  assert.equal(result.map(r=>r.day).join(),'2024-02-28,2024-02-29,2024-03-01');
+  await assert.rejects(read(range,97,async v=>v.start===v.end?31:62,collect),/合计/);
+  await assert.rejects(read(range,93,async()=>31,async()=>{throw Error('身份')}),/身份/);
+});
+
+test('one-day mobile summary requires the selected day, row count, table sum and independent card amount',()=>{
+  const code=readFileSync(new URL('../runner/local-channels.js',import.meta.url),'utf8');
+  const dates=runInNewContext(code+'\nplacementDates'),day='2026-05-16';
+  const rows=[{day,id:'12345',cents:42},{day,id:'12345',cents:11}];
+  assert.throws(()=>dates(rows,53,2),/重复/);
+  assert.throws(()=>dates(rows,53,1,day),/合计/);
+  assert.throws(()=>dates(rows,55,2,day),/合计/);
+  assert.throws(()=>dates(rows,53,2,'2026-05-15'),/日期/);
+  assert.deepEqual(JSON.parse(JSON.stringify(dates(rows,53,2,day))),[{day,cents:53}]);
+});
