@@ -52,11 +52,12 @@ func TestRunner(t *testing.T){
   if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',true)})()",&r,50000000000);e!=nil||len(r.Project)!=2||len(r.Video)!=2||r.Preview.Project.Cents!=441||r.Preview.Video.Cents!=441{t.Fatalf("read %v %v",e,r)}
   var prior struct{Account,Start,End,Error string; Empty,Backfill bool; Project,Video []any}
   if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',false,{start:'2026-09-01',end:'2026-09-30'})})()",&prior,30000000000);e!=nil||!prior.Empty||!prior.Backfill||prior.Start!="2026-09-01"||prior.End!="2026-09-30"||prior.Account!=id||prior.Project==nil||prior.Video==nil||len(prior.Project)+len(prior.Video)!=0{t.Fatalf("history %v %v",e,prior)}
-  if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?large=1&advid="+id);e!=nil{return e}
+  if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?large=1&duplicate=1&advid="+id);e!=nil{return e}
   var big struct{Project,Video []projectRow;Error string}
   if e:=evaluate(ctx,"(async()=>{"+collector+"\nreturn collect('"+id+"','2026-10-07',true)})()",&big,20000000000);e!=nil||big.Error!=""||len(big.Project)!=117||len(big.Video)!=99||big.Project[116].ObjectID!="900116"{t.Fatalf("large report %v %s %d/%d",e,big.Error,len(big.Project),len(big.Video))}
   var pageSize string
   if e:=evaluate(ctx,"document.querySelector('.oc-pagination input').value",&pageSize,2000000000);e!=nil||pageSize!="100条/页"{t.Fatal("large pages",e,pageSize)}
+  if e:=evaluate(ctx,"document.body.dataset.sorted",&pageSize,2000000000);e!=nil||pageSize!="0"{t.Fatal("sort restore",e,pageSize)}
   for _,bad:=range []string{"0","1"}{
    if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?columns=1&bad="+bad+"&advid="+id);e!=nil{return e}
    var custom struct{Error,Metric string;Project []struct{Conversions int}}
@@ -75,6 +76,22 @@ func TestRunner(t *testing.T){
    if e:=evaluate(ctx,code,&r,20000000000);e!=nil||!r.Verified||r.Error!=""||len(r.Rows)!=2{t.Fatalf("detail %s %v %+v",kind,e,r)}
    if kind=="hours"&&r.Rows[1].Bucket!="09"||kind=="pairs"&&(r.Rows[0].MaterialID!="9000000000000000003"||r.Rows[0].PlanID!="9000000000000000002"){t.Fatal("detail scope",r)}
   }
+  for _,fixture:=range []string{"hidden","split"}{
+   if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?detail=1&"+fixture+"=1&advid="+id);e!=nil{return e}
+   var r struct{Verified bool;Error,Dimension string;Videos []struct{ObjectID string};Rows []struct{PlanID,MaterialID,Bucket string}}
+   opts:=map[string]any{"start":"2026-10-01","end":"2026-10-06","mode":"hours","asBatch":true,"includeVideos":true}
+   restored:="私信留资数,核销到店人数"
+   if fixture=="split"{
+    opts["mode"]="pairs";opts["planId"]="";opts["projectIds"]=[]string{"9000000000000000002","9000000000000000004"}
+    restored="消耗(元),展示次数,点击次数,转化数"
+   }
+   code:="(async()=>{"+collector+"\nreturn collect("+quote(id)+",'2026-12-07',false,null,"+quote(opts)+")})()"
+   if e:=evaluate(ctx,code,&r,20000000000);e!=nil||!r.Verified||r.Error!=""{t.Fatalf("%s %v %+v",fixture,e,r)}
+   if fixture=="hidden"&&(len(r.Rows)!=2||r.Rows[1].Bucket!="09"){t.Fatal(r)}
+   if fixture=="split"&&(r.Dimension!="项目ID"||len(r.Videos)!=2||len(r.Rows)!=4||r.Rows[0].PlanID==r.Rows[1].PlanID||r.Rows[0].MaterialID!="99999"){t.Fatal(r)}
+   var seen string
+   if e:=evaluate(ctx,"document.body.dataset.saved",&seen,2000000000);e!=nil||seen!=restored{t.Fatal("restored columns",e,seen)}
+  }
   if e:=nav(ctx,srv.URL+"/lamp/pc/cdp_promotion/promote-manage/project?isOC=1&advid="+id);e!=nil{return e}
   var conf []configuration
   settings:="(async()=>{"+strings.ReplaceAll(settingScript,"https://localads.chengzijianzhan.cn",srv.URL)+"\nreturn readSettings("+quote(id)+",['9000000000000000002'],true)})()"
@@ -83,6 +100,10 @@ func TestRunner(t *testing.T){
   legacy:="(async()=>{"+strings.ReplaceAll(settingScript,"https://localads.chengzijianzhan.cn",srv.URL)+"\nconst rows=await readSettings("+quote(id)+",['9000000000000000002'],false,false,null,{},true);return window.edited?[]:rows})()"
   conf=nil
   if e:=evaluate(ctx,legacy,&conf,20000000000);e!=nil||len(conf)!=1||conf[0].Fields["项目预算"]!="58.00 元"||conf[0].Fields["预算类型"]!="按日预算"||conf[0].Fields["付费方式"]!="oCPM"||conf[0].Fields["项目出价"]!=""{t.Fatal("legacy search list",e,conf)}
+  if e:=nav(ctx,srv.URL+"/lamp/pc/cdp_promotion/promote-manage/project?isOC=0&marketingGoal=2&advid="+id);e!=nil{return e}
+  live:=strings.Replace(legacy,"null,{},true)","null,{},false,true)",1)
+  conf=nil
+  if e:=evaluate(ctx,live,&conf,20000000000);e!=nil||len(conf)!=1||conf[0].Fields["项目预算"]!="58.00 元"{t.Fatal("live list",e,conf)}
   a.Active=true
   choice,err:=choose(ctx,[]Account{a},"",Config{},true,true)
   if err!=nil||choice.Op!="run"||len(choice.IDs)!=1||choice.IDs[0]!=id{t.Fatalf("account selection %v %v",choice,err)}

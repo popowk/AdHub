@@ -301,7 +301,11 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
     const boxes=()=>Array.from(dialog.querySelectorAll('.metric-item-checkbox label.ovui-checkbox'));
     const input=b=>b.querySelector('input[type=checkbox]');
     const selected=()=>boxes().filter(b=>input(b)?.checked).map(clean);
-    const original=labels.filter(k=>boxes().some(b=>clean(b)===k));
+    const shown=labels.filter(k=>boxes().some(b=>clean(b)===k));
+    // The hourly report omits a daily-only counter even while it remains
+    // checked in the shared configuration. Preserve it on both transitions.
+    if(!restore)state.hidden=hourly&&selected().includes('核销到店人数')&&!shown.includes('核销到店人数');
+    const original=state.hidden?shown.concat('核销到店人数'):shown;
     const matches=expected=>{
       const current=selected();
       return expected.length===current.length&&new Set(current).size===current.length&&current.every(k=>expected.includes(k));
@@ -323,8 +327,46 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
     ok[0].click();
     state.applied=true;
     await wait(()=>!visible(dialog)&&!busy()&&active(name)&&(restore?unchanged():
-      expanded.every(k=>headers(name).includes(k))),'报表指标切换未生效',8500);
+      shown.concat(add).every(k=>headers(name).includes(k))),'报表指标切换未生效',8500);
     guard();
+  }
+  // Equal spend (especially zero) can change the order of rows at a page
+  // boundary. Re-read the entire table in one different order. No row from
+  // the rejected attempt may survive, and the same count and sum checks run.
+  async function checkedPages(name,applyFilter,allowColumns,byPlan=false){
+    const load=()=>readPages(name,applyFilter,allowColumns,byPlan);
+    try{return await load()}
+    catch(e){
+      if(e.message!=='重复的日期和对象 ID')throw e;
+      const activeSort='.ovui-th__sorter-up--active,.ovui-th__sorter-down--active';
+      const column=()=>{
+        const cells=Array.from(table(name)?.rows[0].cells||[]).filter(n=>clean(n)==='展示次数');
+        const arrows=cells.length===1&&cells[0].querySelectorAll('.ovui-th__column-sorter .ovui-th__sorter-up');
+        return arrows?.length===1&&visible(arrows[0])?arrows[0]:null;
+      };
+      const order=()=>{
+        const arrow=column(),sorted=table(name)?.rows[0].querySelectorAll(activeSort);
+        if(!arrow||!sorted)return null;
+        if(!sorted.length)return '';
+        if(sorted.length!==1||!arrow.closest('.ovui-th__column-sorter').contains(sorted[0]))return null;
+        return sorted[0].classList.contains('ovui-th__sorter-up--active')?'up':'down';
+      };
+      const before=order();
+      if(before===null)throw e;
+      const turn=async()=>{
+        checkAccount();dates();
+        const prior=order();
+        requireValue(prior!==null&&active(name)&&!busy()&&(!applyFilter||single()),'报表排序条件已变化');
+        column().click();
+        await pause(900);
+        await wait(()=>!busy()&&active(name)&&order()!==null&&order()!==prior,'报表排序未就绪',4500);
+      };
+      try{await turn();return await load()}
+      finally{
+        for(let i=0;i<2&&order()!==before;i++)await turn();
+        requireValue(order()===before,'报表排序未恢复');
+      }
+    }
   }
   const read=async (name,applyFilter=filtered,preferred)=>{
     checkAccount();
@@ -339,7 +381,7 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
         await filterPlan(detail.planId);
       }
     }
-    try{return await readPages(name,applyFilter,true)}
+    try{return await checkedPages(name,applyFilter,true)}
     catch(e){
       if(e.message!==name+'报表 · 转化列未加载'&&e.message!==name+'报表 · 报表基础指标列未就绪')throw e;
       const labels=headers(name),add=missingLocalColumns(labels,dateLabel,preferred);
@@ -347,13 +389,13 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
       const state={};
       try{
         await changeColumns(name,labels,add,false,state);
-        return await readPages(name,applyFilter,false);
+        return await checkedPages(name,applyFilter,false);
       }finally{
-        if(state.applied)await changeColumns(name,labels,add,true);
+        if(state.applied)await changeColumns(name,labels,add,true,state);
       }
     }
   };
-  const readPages=async (name,applyFilter,allowColumns)=>{
+  const readPages=async (name,applyFilter,allowColumns,byPlan=false)=>{
     const video=name==='素材';
     const rows=[],seen=new Set();
     let total,summary,metric,last='',range,resized=false;
@@ -402,7 +444,8 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
         const ids=Array.from(n.rows).slice(2).map(r=>text(r.cells[0]).match(/ID[:：]\s*(\d+)\s*$/i)?.[1]);
         if(col<0||ids.some(id=>!id)){snapshot='';return}
         if(hourly&&Array.from(n.rows).slice(2).some(r=>!/^\d{4}-\d\d-\d\d\s+\d\d:00$/.test(text(r.cells[col])))){snapshot='';return}
-        const key=JSON.stringify(ids.map((id,i)=>[id,text(n.rows[i+2].cells[col])]));
+        const pid=byPlan?Array.from(n.rows[0].cells,clean).indexOf('项目ID'):-1;
+        const key=JSON.stringify(ids.map((id,i)=>[id,text(n.rows[i+2].cells[col]),pid<0?'':clean(n.rows[i+2].cells[pid])]));
         if(key===last)return;
         const current=key+JSON.stringify(schema)+n.innerText;
         if(current!==snapshot){snapshot=current;settledAt=Date.now();return}
@@ -451,10 +494,13 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
         const bucket=hourly?stamp.match(/^\d{4}-\d\d-\d\d\s+([01]\d|2[0-3]):00$/)?.[1]:undefined;
         requireValue(!hourly||bucket,'分时小时格式不符');
         requireValue(id&&/^\d{4}-\d\d-\d\d$/.test(day)&&day>=range.start&&day<=range.end,'缺少原始 ID 或日期');
-        requireValue(!seen.has(stamp+'/'+id),'重复的日期和对象 ID');
-        seen.add(stamp+'/'+id);
+        const ix=labels.indexOf('项目ID'),projectID=byPlan&&ix>=0?clean(r.cells[ix]):'';
+        if(byPlan)requireValue(ix>=0&&ix===labels.lastIndexOf('项目ID')&&/^[1-9]\d{4,24}$/.test(projectID),'项目ID格式未核实');
+        const rowKey=stamp+'/'+id+'/'+projectID;
+        requireValue(!seen.has(rowKey),'重复的日期和对象 ID');
+        seen.add(rowKey);
         const [cents,impressions,clicks,conversions]=values(r);
-        rows.push({objectId:id,...(!video&&!detail?reportFields(labels,r.cells):{}),...(hourly?{bucket}:{}),name:label.replace(/\s*ID[:：]\s*\d+\s*$/i,'').replace(/\s*新版$/,'').trim().slice(0,140)||id,
+        rows.push({objectId:id,...(byPlan?{planId:projectID}:{}),...(!video&&!detail?reportFields(labels,r.cells):{}),...(hourly?{bucket}:{}),name:label.replace(/\s*ID[:：]\s*\d+\s*$/i,'').replace(/\s*新版$/,'').trim().slice(0,140)||id,
           day,cents,impressions,clicks,conversions});
       }
       if(rows.length>=total)break;
@@ -509,8 +555,29 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
         // for the many videos that already have a daily on the server.
         try{
           const allVideo=await read('素材',false);
-          if(projectInput()&&projectInput().value===''&&!allVideo.empty)basis=allVideo;
+          if(projectInput()?.value===''&&!allVideo.empty&&!headers('素材').includes('项目ID'))basis=allVideo;
         }catch{checkAccount()}
+      }
+      if(detail.projectIds!==undefined){
+        checkAccount();dates();
+        const ids=detail.projectIds;
+        requireValue(filtered&&detail.asBatch&&detail.includeVideos&&detail.planId===''&&
+          Array.isArray(ids)&&ids.length>=1&&ids.length<=8&&new Set(ids).size===ids.length&&
+          ids.every(id=>typeof id==='string'&&/^[1-9]\d{4,24}$/.test(id)),'项目范围不符');
+        requireValue(basis?.rows?.length&&active('素材')&&projectInput()?.value==='','未匹配原始素材报表');
+        const labels=headers('素材'),add=['项目ID',...missingLocalColumns(labels,dateLabel,basis.metric)],state={};
+        try{
+          await changeColumns('素材',labels,add,false,state);
+          const joined=await checkedPages('素材',false,false,true);
+          checkAccount();dates();
+          requireValue(active('素材')&&joined.metric===basis.metric&&projectInput()?.value===''&&joined.rows.length,'项目维度未加载');
+          const rows=joined.rows.filter(r=>ids.includes(r.planId)).map(({name,objectId,...other})=>({...other,materialId:objectId}));
+          requireValue(rows.length>0,'未找到项目对应素材');
+          return {account,start:joined.start,end:joined.end,kind:'pairs',metric:joined.metric,planId:'',
+            dimension:'项目ID',verified:true,videos:basis.rows,rows};
+        }finally{
+          if(state.applied)await changeColumns('素材',labels,add,true,state);
+        }
       }
       const result=await read(hourly?'项目':'素材');
       checkAccount();

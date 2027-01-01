@@ -16,7 +16,8 @@ function splitLegacyCosts(fields){
 }
 
 // Read-only list filters and the detail drawer. No campaign editing controls.
-async function readSettings(account,ids,modern,ad=false,period=null,issues={},searchTab=false){
+async function readSettings(account,ids,modern,ad=false,period=null,issues={},searchTab=false,live=false){
+  if(live&&(ad||searchTab))return [];
   if(!Array.isArray(ids)||!ids.length||ids.length>8||ids.some(id=>typeof id!=='string'||!/^[1-9]\d{4,24}$/.test(id)))return [];
   const text=n=>n?.innerText?.trim()||'';
   const visible=n=>n?.getClientRects().length&&getComputedStyle(n).visibility!=='hidden';
@@ -37,6 +38,9 @@ async function readSettings(account,ids,modern,ad=false,period=null,issues={},se
         tabs.length===1&&text(tabs[0])===(modern?'通投':'搜索');
     }
     const edition=all('.version-select button .version-text'),active=all('.overview-type-tabs.ovui-tabs__tab--active');
+    const types=all('.project-type-tabs .type-tab.active'),goals=url.searchParams.getAll('marketingGoal');
+    if(live&&(goals.length!==1||goals[0]!=='2'||types.length!==1||text(types[0])!=='直播间'))return false;
+    if(!live&&(goals.includes('2')||types.some(n=>text(n)==='直播间')))return false;
     return url.origin==='https://localads.chengzijianzhan.cn'&&url.pathname==='/lamp/pc/cdp_promotion/promote-manage/project'+(searchTab?'/search':'')&&
       url.searchParams.getAll('advid').length===1&&url.searchParams.get('advid')===account&&
       url.searchParams.getAll('isOC').length===1&&url.searchParams.get('isOC')===(modern?'1':'0')&&
@@ -102,6 +106,8 @@ async function readSettings(account,ids,modern,ad=false,period=null,issues={},se
   const archived='不限(包含已删除)';
   const option='.ovui-cascader-panel li.ovui-cascader-panel__selection-item .ovui-cascader-panel__item-label';
   const choices=()=>all(option).filter(n=>!n.closest('table,form,.info-drawer,[role=dialog],[aria-disabled=true]')&&normalized(text(n))===archived);
+  // Some accounts paint the empty state before the actual filter loads.
+  if(!ad&&all('.project-type-tabs').length)await wait(()=>cleanPage()&&statusFilter().length,12);
   const filters=statusFilter();
   if(cleanPage()&&filters.length===1&&filters[0].value==='不限'&&!all('.ovui-cascader-panel').length){
     const input=filters[0];

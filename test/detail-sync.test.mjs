@@ -37,6 +37,45 @@ test('local historical detail remains eligible after daily import, validates tic
   assert.equal(status().pairs,1);assert.equal(status().hours,1);
   assert.equal(read().totals.cost,0.72);
 });
+test('local batch verifies original project IDs and shared video daily before committing',t=>{
+  const {s,next,commit,run,read,status}=open(t);
+  s.importRows([daily,{...daily,objectId:other}]);
+  commit(next(),[{...row,bucket:'09'},{...row,planId:other,bucket:'09'}]);
+  const task=run({op:'next',projectColumn:true}).task;
+  assert.equal(task.planId,'');assert.deepEqual(task.projectIds.sort(),[planId,other]);
+  const edges=[{...row,materialId},{...row,planId:other,materialId}];
+  const video={...row,objectId:materialId,cents:144,clicks:8,impressions:60,name:'V'};
+  const extra={dimension:'项目ID',videos:[video]};
+  assert.throws(()=>commit(task,edges),/独立/);
+  assert.throws(()=>commit(task,edges,{...extra,dimension:'名称'}),/独立/);
+  assert.throws(()=>commit(task,[{...edges[0],planId:'54321'}],extra),/指定计划/);
+  assert.throws(()=>commit(task,[...edges,edges[0]],extra),/重复/);
+  assert.throws(()=>commit(task,edges,{...extra,videos:[{...video,clicks:7}]}),/超出/);
+  assert.throws(()=>commit(task,edges,{...extra,videos:[{...video,objectId:'56789'}]}),/超出/);
+  assert.equal(status().pairs,0);
+  commit(task,edges,extra);
+  assert.equal(status().pairs,2);assert.equal(next(),undefined);
+  const material=read(materialId,'material');
+  assert.equal(material.totals.cost,1.44);
+  assert.deepEqual(material.delivery.related.map(x=>x.objectId).sort(),[planId,other]);
+});
+test('a failed batch uses individual filters and only a missing project switches to the ID column',t=>{
+  const {s,owner,next,commit,run}=open(t);
+  s.importRows([daily,{...daily,objectId:other}]);
+  commit(next(),[{...row,bucket:'09'},{...row,planId:other,bucket:'09'}]);
+  const take=()=>run({op:'next',projectColumn:true}).task;
+  const fail=(task,reason)=>{
+    run({op:'failed',token:task.token,reason});
+    s.detailSync.reset(owner,false,true);
+  };
+  const batch=take();assert.equal(batch.projectIds.length,2);fail(batch,'columns');
+  const one=take();assert.ok(one.planId);assert.equal(one.projectIds,undefined);
+  commit(one,[{...row,planId:one.planId,materialId}],{videos:[{...row,objectId:materialId}]});
+  const last=take();fail(last,'project');
+  const retry=take();assert.deepEqual(retry.projectIds,[last.planId]);
+  commit(retry,[{...row,planId:last.planId,materialId:'34567'}],{dimension:'项目ID',videos:[{...row,objectId:'34567'}]});
+  assert.equal(next(),undefined);
+});
 test('retry a missing detail independently, never use one filtered local report as an account video total',t=>{
   const {s,owner,run,next,commit,status,read}=open(t);
   s.importRows([daily]);
