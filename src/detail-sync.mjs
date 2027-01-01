@@ -8,7 +8,7 @@ import {meaningfulSettings} from './delivery.mjs';
 
 const videoChannel='账户视频分析';
 const labels={audience:'人群分析',channelVideos:videoChannel,origin:'首投核对',ledger:'账户消耗',supplement:'流水缺日补采',channels:'移动端与全域投放',channelDetails:'移动端和全域明细',settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
-const reasons={audienceEmpty:'人群报表为空，待复核',conversion:'转化列未加载',ambiguous:'转化列重复',values:'指标数值未加载',project:'报表中未匹配到该项目',
+const reasons={audiencePart:'人群报表仅覆盖部分消耗，待复核',audienceEmpty:'人群报表为空，待复核',conversion:'转化列未加载',ambiguous:'转化列重复',values:'指标数值未加载',project:'报表中未匹配到该项目',
   range:'平台限制分日查询跨度',unavailable:'管理列表未显示该计划',incomplete:'项目可见，但未读取到可核对的设置',reviewed:'日报差异已处理，待重新核对明细',
   settingsDate:'管理页未开放历史日期',platform:'平台提示报表加载失败',
   rejected:'工作台未通过明细校验',settings:'未读到计划设置',identity:'账户未通过核对',calendar:'日期未通过核对',columns:'报表字段或口径异常',pages:'翻页不完整',
@@ -517,22 +517,24 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         check(input.op==='commit','人群任务操作无效');
         const fresh=inspect(owner).pending.audience;
         check(items.every(r=>fresh.some(v=>v.plan===r.plan&&v.day===r.day&&v.stamp===r.stamp)),'人群日报有变化，请重新领取');
-        const reports=verifyAudience(input.report,spec,owner);
-        let n=0,empty=0,confirm=0;
-        for(const {target:r,axes,count} of reports){
-          if(!count){
+        const reports=verifyAudience(input.report,spec,owner,audiences.confirmedCost);
+        let n=0,empty=0,partial=0,confirm=0;
+        for(const {target:r,axes,count,cents,partial:part} of reports){
+          if(!count||part){
             // An empty report needs a second independent ticket for that
             // exact channel and day. A failed read cannot confirm an empty.
             const before=db.prepare("SELECT reason,stamp FROM detail_state WHERE owner=? AND kind='audience' AND day=? AND plan=?").get(owner,r.day,r.plan);
-            if(before?.reason!=='audienceEmpty'||before.stamp!==r.stamp){
-              done({...r,saved:r.stamp},'audienceEmpty');confirm++;continue;
+            const why=part?'audiencePart':'audienceEmpty';
+            const proof=part?r.stamp+'/'+digest(axes.map(a=>[a.key,a.rows.map(v=>[v.bucket,v.cents]).sort()]).sort()):r.stamp;
+            if(before?.reason!==why||before.stamp!==proof){
+              done({...r,saved:proof},why);confirm++;continue;
             }
-            empty++;
+            if(part)partial++;else empty++;
           }
-          audiences.persist(owner,r,axes||[],count||0);
+          audiences.persist(owner,r,axes||[],count||0,cents||0);
           done(r,'');n+=count||0;
         }
-        return record(owner,title+' · 读取 '+n+' 条'+(empty?'，复核查空 '+empty+' 天':'')+(confirm?'，待复核空报表 '+confirm+' 天':''));
+        return record(owner,title+' · 读取 '+n+' 条'+(empty?'，复核查空 '+empty+' 天':'')+(partial?'，复核部分覆盖 '+partial+' 天':'')+(confirm?'，待复核 '+confirm+' 天':''));
       }
       if(kind==='channelVideos'){
         const v=input.report;

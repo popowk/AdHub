@@ -1,4 +1,4 @@
-import {check,date,digest,num,pick,ratio,shift,word,windowDays,dayNow} from './domain.mjs';
+import {check,date,num,pick,ratio,shift,word,windowDays,dayNow} from './domain.mjs';
 import {visible} from './subjects.mjs';
 
 export const localAxes=['性别','年龄','省份','城市','区县','平台','网络'];
@@ -25,7 +25,7 @@ const goals={
 const integer=(v,k)=>{check(typeof v==='number','指标必须是数字');return num(v,k)};
 const only=(v,fields)=>check(v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>fields.includes(k)),'人群字段不符');
 const total=(items,f)=>items.reduce((s,r)=>s+f(r),0);
-export function verifyAudience(input,task,owner){
+export function verifyAudience(input,task,owner,confirmedCost=()=>false){
   const ad=owner.startsWith('ad:'),account=ad?owner.slice(3):owner;
   const {channel,items}=task;
   check(input?.verified===true&&input.kind==='audience'&&input.account===account&&input.platform===(ad?'ad':'local')&&
@@ -42,7 +42,8 @@ export function verifyAudience(input,task,owner){
     }
     const extra=!ad&&(channel==='标准投放'||channel.startsWith('移动端'))&&v.axes.some(a=>a?.key==='八大人群');
     const expected=extra?[...keys,'八大人群']:keys;
-    check(cents>0&&cents===target.gap&&v.axes.length===expected.length,'人群消耗或维度未对齐');
+    const partial=!ad&&channel!=='标准投放'&&cents>0&&cents<target.gap&&confirmedCost(owner,channel,target,cents);
+    check(cents>0&&(cents===target.gap||partial)&&v.axes.length===expected.length,'人群消耗或维度未对齐');
     const kinds=new Set();
     let count=0;
     const axes=v.axes.map(a=>{
@@ -72,7 +73,8 @@ export function verifyAudience(input,task,owner){
       return {key,rows};
     });
     check(count>0,'全部人群分组为空');
-    return {target,axes,count};
+    if(partial)check(axes.filter(a=>a.rows.length&&a.key!=='八大人群').length>=3,'部分覆盖的可核对维度不足');
+    return {target,axes,count,cents,partial};
   });
 }
 
@@ -81,11 +83,20 @@ const std=ad=>ad?'巨量广告':'标准投放';
 const basis=r=>[r.gap,r.impressions,r.clicks,r.conversions].join('/');
 export function audienceStore(db){
   db.exec(`CREATE TABLE IF NOT EXISTS audience_reports(
-    owner TEXT,day TEXT,channel TEXT,basis TEXT,rows INTEGER,report TEXT,
+    owner TEXT,day TEXT,channel TEXT,basis TEXT,rows INTEGER,covered INTEGER,report TEXT,
     PRIMARY KEY(owner,day,channel)) STRICT`);
-  const stored=db.prepare('SELECT day,channel,basis,rows FROM audience_reports WHERE owner=?');
-  const save=db.prepare('INSERT OR REPLACE INTO audience_reports VALUES(?,?,?,?,?,?)');
-  const reports=db.prepare('SELECT day,channel,basis,report FROM audience_reports WHERE owner=? AND channel=? AND day BETWEEN ? AND ? ORDER BY day');
+  const stored=db.prepare('SELECT day,channel,basis,rows,covered FROM audience_reports WHERE owner=?');
+  const save=db.prepare('INSERT OR REPLACE INTO audience_reports VALUES(?,?,?,?,?,?,?)');
+  const reports=db.prepare('SELECT day,channel,basis,covered,report FROM audience_reports WHERE owner=? AND channel=? AND day BETWEEN ? AND ? ORDER BY day');
+  const channelDay=db.prepare('SELECT report FROM channel_details WHERE owner=? AND day=? AND channel=?');
+  // Some local reports include only a subset of plans. Require independent
+  // support from the reconciled plan amounts. We cannot infer plan identity.
+  function confirmedCost(owner,channel,r,cents){
+    const src=channelDay.get(owner,r.day,channel);
+    if(!src)return false;
+    const active=JSON.parse(src.report).daily.filter(v=>v.cents>0);
+    return active.length>=2&&total(active,v=>v.cents)===r.gap&&active.some(v=>v.cents===cents||v.cents===r.gap-cents);
+  }
   // Derive the eligible set independently of task flags, including historical
   // accounts that completed their ordinary daily backfill on an older client.
   function targets(facts,ledger,ad){
@@ -103,16 +114,16 @@ export function audienceStore(db){
   }
   function progress(owner,items,map,status,consider){
     const done=new Map(stored.all(owner).map(r=>[rowKey(r.day,r.channel),r]));
-    const v=status.audience={total:items.length,done:0,empty:0,rows:0};
+    const v=status.audience={total:items.length,done:0,empty:0,partial:0,rows:0};
     for(const r of items){
       const prev=map.get('audience/'+r.day+'/'+r.plan),receipt=done.get(rowKey(r.day,r.plan));
       if(receipt?.basis===r.stamp&&prev?.stamp===r.stamp&&!prev.attempt){
-        v.done++;v.rows+=receipt.rows;if(!receipt.rows)v.empty++;
+        v.done++;v.rows+=receipt.rows;if(!receipt.rows)v.empty++;else if(receipt.covered<r.gap)v.partial++;
       }else consider('audience',r);
     }
   }
-  function persist(owner,r,axes,count){
-    save.run(owner,r.day,r.plan,r.stamp,count,JSON.stringify(axes));
+  function persist(owner,r,axes,count,cents){
+    save.run(owner,r.day,r.plan,r.stamp,count,cents,JSON.stringify(axes));
   }
   function read(q,inspect){
     check(!q.space||q.space==='live','人群报表仅提供正式数据');
@@ -138,7 +149,7 @@ export function audienceStore(db){
     const dimension=pick(q.dimension||'性别',dimensions,'受众维度');
     const metrics=goals[channel],goal=metrics.length?pick(q.goal||metrics[0],metrics,'转化口径'):null;
     const days=[],by=new Map();
-    const coverage={total:0,checked:0,present:0,empty:0,unavailable:0,pending:0,baseCents:0,matchedCents:0};
+    const coverage={total:0,checked:0,present:0,empty:0,partial:0,unavailable:0,pending:0,baseCents:0,matchedCents:0};
     for(const o of list){
       const eligible=o.items.filter(v=>v.plan===channel&&v.day>=start&&v.day<=end);
       if(!eligible.length)continue;
@@ -151,7 +162,8 @@ export function audienceStore(db){
         coverage.checked++;
         if(data.length&&!set){d.status='unavailable';coverage.unavailable++;continue}
         if(!set?.rows.length){d.status='empty';coverage.empty++;continue}
-        coverage.present++;coverage.matchedCents+=r.gap;d.status='present';d.rows=set.rows.length;
+        coverage.present++;coverage.matchedCents+=record.covered;d.status='present';d.rows=set.rows.length;
+        if(record.covered<r.gap){coverage.partial++;d.status='partial';d.covered=record.covered}
         for(const v of set.rows){
           if(!by.has(v.bucket))by.set(v.bucket,{bucket:v.bucket,cents:0,rows:0,values:{},n:{}});
           const v1=by.get(v.bucket);
@@ -174,7 +186,7 @@ export function audienceStore(db){
     const clicks=items.length&&items.every(r=>r.clicks!=null)?total(items,r=>r.clicks):null;
     const cost=coverage.matchedCents/100;
     const totals={cost,conversions,clicks,cpa:conversions?ratio(cost,conversions):null,cvr:conversions!=null?ratio(conversions,clicks,100):null};
-    coverage.comparable=!!coverage.total&&coverage.present===coverage.total&&!!goal&&conversions!=null;
+    coverage.comparable=!!coverage.total&&coverage.present===coverage.total&&!coverage.partial&&!!goal&&conversions!=null;
     // A single small bucket or a missing metric is not an efficiency signal.
     const insights=[];
     if(coverage.comparable&&conversions>=10&&items.length>1){
@@ -186,5 +198,5 @@ export function audienceStore(db){
     return {query:{platform,account:q.account||'',start,end,channel,dimension,goal},options,dimensions,metrics,coverage,totals,days,items,insights,
       note:'同一笔消耗按单一维度拆分，不能与其他维度或日报相加。仅在指标齐全且有点击时计算点击转化率。金额字段的原始值按分保存。'};
   }
-  return {targets,progress,persist,read};
+  return {targets,progress,persist,read,confirmedCost};
 }

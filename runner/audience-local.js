@@ -25,9 +25,10 @@ async function localAudience(account,request){
   const scope=standard?['标准投放']:mobile?['移动端投放',channel.slice(3)]:['全域投放',channel];
   const radio=k=>all('.ovui-radio-group .ovui-radio-item').filter(n=>label(n)===k&&!n.closest('a,form,table,[role=dialog]'));
   const selected=k=>radio(k).length===1&&radio(k)[0].classList.contains('ovui-radio-item--checked');
+  let restoring=false;
   const guard=(day,dialog=false)=>{
     checkAccount();ensure(scope.every(selected),'filter');
-    ensure(!warning(),'platform');
+    if(!restoring)ensure(!warning(),'platform');
     if(day)ensure(readDate('开始时间')===day&&readDate('结束时间')===day,'calendar');
     if(!dialog)ensure(!all('.ovui-modal').length,'filter');
     if(standard){
@@ -62,7 +63,7 @@ async function localAudience(account,request){
   let original,added=[],applied=false,entryDay,initial;
   const same=(arr,expect)=>arr.length===expect.length&&new Set(arr).size===arr.length&&arr.every(k=>expect.includes(k));
   async function columns(restore){
-    ensure(guard(null)&&controls().length===1,'columns');
+    await wait(()=>guard(null)&&controls().length===1,'columns',4800);
     const button=controls()[0];(button.querySelector('button')||button).click();
     const dlg=await wait(()=>{
       const list=all('.ovui-modal');
@@ -104,7 +105,7 @@ async function localAudience(account,request){
     all('.oc-empty .oc-msg').some(n=>label(n)==='暂无数据'&&!n.closest('.oc-chart-base')&&
       field()&&(field().compareDocumentPosition(n)&Node.DOCUMENT_POSITION_FOLLOWING));
   async function axis(name,day){
-    ensure(guard(day)&&field(),'filter');
+    await wait(()=>guard(day)&&field(),'filter',4600);
     if(field().value===name)return;
     field().click();
     const opts=await wait(()=>{
@@ -112,7 +113,8 @@ async function localAudience(account,request){
       return dimensions.every(k=>list.some(n=>label(n)===k))&&list;
     },'filter',2400);
     const choice=opts.filter(n=>label(n)===name);
-    ensure(choice.length===1&&guard(day),'filter');
+    ensure(choice.length===1,'filter');
+    await wait(()=>guard(day)&&choice[0].isConnected,'filter',3000);
     choice[0].click();await pause(150);
     await wait(()=>guard(day)&&field()?.value===name&&(header()[0]===name||noRows()),'columns',4200);
   }
@@ -158,6 +160,7 @@ async function localAudience(account,request){
   };
   async function table(day,key){
     await axis(key,day);
+    await wait(()=>guard(day)&&field()?.value===key,'filter',4000);
     if(noRows()){
       await pause(720);
       ensure(guard(day)&&field()?.value===key,'filter');
@@ -177,7 +180,7 @@ async function localAudience(account,request){
         if(current===previous)return;
         if(!at||current!==last){last=current;at=Date.now();return}
         if(Date.now()-at>=130)return v;
-      },'pages',4800);
+      },'pages',8000);
       const {cols,sums,lines,count,cost}=pageData;
       if(!resized&&page===1&&count>lines.length){
         resized=true;
@@ -229,14 +232,22 @@ async function localAudience(account,request){
     const entry=chartField().value;
     const change=async k=>{
       ensure(guard(day)&&chartField(),'filter');
-      if(chartField().value===k)return;
+      if(chartField().value===k)return true;
       chartField().click();
       const el=await wait(()=>{
-        const n=all('.ovui-option').filter(v=>label(v)===k&&!v.closest('table,form,a,[role=dialog]'));
-        return n.length===1&&n[0];
+        const opts=all('.ovui-option').filter(v=>!v.closest('table,form,a,[role=dialog]'));
+        if(!opts.length)return;
+        return {matches:opts.filter(v=>label(v)===k&&!v.classList.contains('ovui-option--disabled'))};
       },'columns',2200);
-      ensure(guard(day),'filter');el.click();await pause(400);
+      await wait(()=>guard(day)&&chartField(),'filter',3000);
+      if(el.matches.length!==1){
+        chartField().click();
+        await wait(()=>!all('.ovui-option').length,'filter',2500);
+        return false;
+      }
+      ensure(el.matches[0].isConnected,'filter');el.matches[0].click();await pause(400);
       await wait(()=>guard(day)&&chartField()?.value===k,'filter',3000);
+      return true;
     };
     const amount=ref.rows.reduce((n,v)=>n+v.cents,0);
     const groups=new Map();
@@ -246,7 +257,7 @@ async function localAudience(account,request){
         if(!k||k!=='消耗(元)'&&!ref.rows.every(v=>Number.isInteger(v.values[k])))continue;
         const money=k==='消耗(元)',expected=money?amount:ref.rows.reduce((n,v)=>n+v.values[k],0);
         if(!money&&groups.size!==names.length)break;
-        await change(k);
+        if(!await change(k))continue;
         const values=new Map();
         for(const delay of [55,120]){
           const el=area();if(!el)break;
@@ -268,7 +279,7 @@ async function localAudience(account,request){
           else groups.get(bucket).values[k]=n;
         }
       }
-    }finally{if(chartField()?.value!==entry)await change(entry)}
+    }finally{if(chartField()?.value!==entry)ensure(await change(entry),'columns')}
     if(groups.size===names.length)return {key:'八大人群',rows:[...groups.values()]};
   }
   const read=async day=>{
@@ -328,16 +339,30 @@ async function localAudience(account,request){
       await wait(()=>selected(k)&&!busy(),'filter');
     }
     try{
-      for(const day of days)output.days.push(await read(day));
+      for(const day of days){
+        ensure(Date.now()-began<92000,'loading');
+        const item=await read(day);
+        ensure(item.empty||(item.cents===gaps[day]||!standard&&item.cents>0&&item.cents<gaps[day])&&item.axes.every(a=>a.empty||a.rows.reduce((sum,r)=>sum+r.cents,0)===item.cents),'totals');
+        output.days.push(item);
+      }
     }finally{
       if(applied||initial){
         checkAccount();
-        if(initial&&field()&&field().value!==initial)await axis(initial,null);
-        if(applied&&!header().length){
-          await selectReportDates({start:entryDay,end:entryDay},{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause,fieldName});
-          await wait(()=>guard(entryDay)&&header().length,'loading');
+        // Changing the breakdown can briefly restart table loading. A
+        // failing selector must never skip restoring saved metric choices.
+        restoring=true;
+        try{
+          if(initial&&field()&&field().value!==initial)await axis(initial,null);
+        }finally{
+          if(applied){
+            await wait(()=>guard(null)&&field(),'loading',6000);
+            if(!header().length&&!controls().length){
+              await selectReportDates({start:entryDay,end:entryDay},{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause,fieldName});
+              await wait(()=>guard(entryDay)&&header().length,'loading');
+            }
+            await columns(true);
+          }
         }
-        if(applied)await columns(true);
       }
     }
     output.verified=true;return output;

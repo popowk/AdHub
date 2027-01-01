@@ -153,7 +153,7 @@ func adAudienceDay(ctx context.Context, id, day string) (audienceDay, string) {
 		result.Empty = true
 		return result, ""
 	}
-	end := time.Now().Add(16 * time.Second)
+	end := time.Now().Add(28 * time.Second)
 	var entries []os.DirEntry
 	for {
 		entries, e = os.ReadDir(tmp)
@@ -191,6 +191,16 @@ func adAudienceDay(ctx context.Context, id, day string) (audienceDay, string) {
 		axis, e := readAdAudienceAxis(filepath.Join(tmp, v.Name()))
 		if e != nil || keys[axis.Key] {
 			return result, "columns"
+		}
+		var sum int64
+		for _, row := range axis.Rows {
+			if row.Cents < 0 || row.Cents > result.Cents-sum {
+				return result, "totals"
+			}
+			sum += row.Cents
+		}
+		if sum != result.Cents {
+			return result, "totals"
 		}
 		keys[axis.Key] = true
 		result.Axes = append(result.Axes, axis)
@@ -278,7 +288,9 @@ func readAudience(ctx context.Context, a Account, t detailTask) (json.RawMessage
 		return nil, "identity"
 	}
 	for _, d := range out.Days {
-		if t.Gaps[d.Day] <= 0 || !d.Empty && d.Cents != t.Gaps[d.Day] {
+		// A local channel's audience can cover just part of the spend.
+		// The server checks it against the plan report on two separate reads.
+		if t.Gaps[d.Day] <= 0 || !d.Empty && (d.Cents < 1 || d.Cents > t.Gaps[d.Day] || t.Channel == "标准投放" && d.Cents != t.Gaps[d.Day]) {
 			return nil, "totals"
 		}
 	}

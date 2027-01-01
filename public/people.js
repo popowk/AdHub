@@ -24,9 +24,9 @@ export function peoplePage({state:s,data,heading,filters,selectField,refresh,ren
     if(a[k]==null||b[k]==null)return (a[k]==null)-(b[k]==null);
     return (k==='cpa'?1:-1)*(a[k]-b[k])||b.cost-a.cost;
   });
-  const detail=()=>`<details class="panel pad pp-days"><summary>核对进度　${c.checked} / ${c.total} 个账户投放日 · 查空 ${c.empty} · 未提供完整分组 ${c.unavailable} · 待补 ${c.pending}</summary>
+  const detail=()=>`<details class="panel pad pp-days"><summary>核对进度　${c.checked} / ${c.total} 个账户投放日 · 部分覆盖 ${c.partial} · 查空 ${c.empty} · 未提供完整分组 ${c.unavailable} · 待补 ${c.pending}</summary>
     <div class="pp-log">${days.map(d=>`<div><time>${d.day}</time><span>尾号 ${e(d.account.slice(-4))}</span><b>${currency(d.cents/100)}</b>
-      ${badge(d.status==='present'?'good':d.status==='empty'?'':'medium',d.rows?d.rows+' 组':reasons[d.status])}</div>`).join('')}</div></details>`;
+      ${badge(d.status==='present'?'good':d.status==='empty'?'':'medium',d.status==='partial'?'已覆盖 '+currency(d.covered/100):d.rows?d.rows+' 组':reasons[d.status])}</div>`).join('')}</div></details>`;
   function page(){
     const header=heading('按实际投放结果查看受众，每次只统计一种分组。',filters());
     const select=selectField('投放渠道','people-channel',Object.fromEntries(options.map(r=>[r.channel,r.channel+' · '+r.count+' 组'])),q.channel);
@@ -42,7 +42,7 @@ export function peoplePage({state:s,data,heading,filters,selectField,refresh,ren
     const top=items.slice(0,8),max=top[0].share||1;
     const chart=top.map(r=>`<div class="pp-bar"><span title="${e(r.bucket)}">${e(r.bucket)}</span><div><i style="width:${Math.min(100,100*r.share/max)}%"></i></div><b>${pct(r.share)}</b></div>`).join('');
     const notes=insights.slice(0,4).map(v=>`<p>${badge(v.kind==='low'?'good':'medium',v.kind==='low'?'成本较低':'优先核对')} <strong>${e(v.bucket)}</strong> · ${currency(v.cost)} 消耗，${v.conversions} 次${e(goal)}${v.cpa==null?'':'，单次 '+currency(v.cpa)}</p>`).join('');
-    const hint=c.pending||c.empty||c.unavailable?'当前分布仅涵盖有明细的投放日。查空和待补的数据不按零计算。':
+    const hint=c.partial?'有 '+c.partial+' 个账户投放日只提供了部分消耗的人群分组。占比按有明细的金额计算，未覆盖部分不推算，暂停成本对比。':c.pending||c.empty||c.unavailable?'当前分布仅涵盖有明细的投放日。查空和待补的数据不按零计算。':
       !q.goal?'此渠道展示互动和播放等原始指标，未提供独立转化列。':
       t.conversions==null?'部分分组缺少当前指标。为避免低估，不展示整体转化和转化成本。':
       t.conversions<10?'当前样本不足 10 次转化，暂不筛选高低成本人群。':!notes?'当前没有达到对比条件的高低成本分组。':'仅比较消耗占比至少 10% 的已知分组。低成本组需有至少 5 次转化，成本差距超过均值的 30%。';
@@ -51,7 +51,7 @@ export function peoplePage({state:s,data,heading,filters,selectField,refresh,ren
       <section class="panel rp-kpis">${stat('分组消耗',currency(t.cost),'渠道日报 '+currency(c.baseCents/100))}
        ${stat(q.goal||'分组数',q.goal?count(t.conversions):count(items.length),q.goal?'点击转化率 '+pct(t.cvr):q.dimension)}
        ${stat('单次转化成本',currency(t.cpa),q.goal||'无独立转化列')}
-       ${stat('明细覆盖',c.present+' / '+c.total,'按账户投放日统计')}</section>
+       ${stat('明细覆盖',c.present+' / '+c.total,c.partial?'其中 '+c.partial+' 个仅部分覆盖':'按账户投放日统计')}</section>
       <div class="pp-grid"><section class="panel pad"><h2>${e(q.dimension)}消耗占比${top.length<items.length?' · 前 8 组':''}</h2>${chart}</section>
       <section class="panel pad pp-insights"><h2>分组观察</h2>${notes}<p class="note">${hint}</p><p class="note">未知分组保留在总额中。仅在点击和转化均有记录时计算点击转化率。</p></section></div>
       <section class="panel"><div class="between wrap list-h"><div><h2>人群明细</h2><small class="pp-swipe">左右滑动查看全部指标</small></div>${selectField('排序','people-sort',{cost:'消耗从高到低',conversions:'转化从高到低',cpa:'成本从低到高'},s.peopleSort)}</div>
@@ -80,8 +80,8 @@ export function peoplePage({state:s,data,heading,filters,selectField,refresh,ren
     if(act==='people-csv'){
       const fields=[...new Set(items.flatMap(v=>Object.keys(v.values)))];
       download('AdHub-人群-'+q.channel+'-'+q.dimension+'-'+q.end+'.csv',[
-        ['开始','结束','平台','账户','渠道',q.dimension,'消耗(元)','占比(%)','转化口径','点击转化率(%)','转化成本(元)','有明细日','应核对日',...fields],
-        ...records().map(v=>[q.start,q.end,q.platform,q.account||'全部',q.channel,v.bucket,v.cost,v.share,q.goal,v.cvr,v.cpa,c.present,c.total,
+        ['开始','结束','平台','账户','渠道',q.dimension,'消耗(元)','占比(%)','转化口径','点击转化率(%)','转化成本(元)','有明细日','应核对日','部分覆盖日','有明细消耗(元)','渠道消耗(元)',...fields],
+        ...records().map(v=>[q.start,q.end,q.platform,q.account||'全部',q.channel,v.bucket,v.cost,v.share,q.goal,v.cvr,v.cpa,c.present,c.total,c.partial,c.matchedCents/100,c.baseCents/100,
           ...fields.map(k=>k.endsWith('(元)')&&v.values[k]!=null?v.values[k]/100:v.values[k])])]);
     }
   }
