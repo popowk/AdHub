@@ -16,7 +16,7 @@ export async function checkClients(db,origin,token,fixtures=false){
     }));
     for(const c of [local,remote]){
       const {tools}=await c.listTools();
-      assert.deepEqual(tools.map(x=>x.name).sort(),['get_adjustments','get_allocation','get_analysis','get_assets','get_catalog','get_cpa_breakdown','get_creative_review','get_data_quality','get_experiments','get_goals','get_insights','get_report','get_review','get_sales_review','get_strategies','get_strategy_effects','list_review_tasks','list_suggestions','submit_suggestions']);
+      assert.deepEqual(tools.map(x=>x.name).sort(),['get_adjustments','get_allocation','get_analysis','get_assets','get_audience','get_catalog','get_cpa_breakdown','get_creative_review','get_data_quality','get_experiments','get_goals','get_insights','get_report','get_review','get_sales_review','get_strategies','get_strategy_effects','list_review_tasks','list_suggestions','submit_suggestions']);
     }
     const read=async(c,name,args={})=>{
       const response=await c.callTool({name,arguments:args});

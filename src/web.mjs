@@ -29,7 +29,7 @@ export function createWeb(shared,updates){
   let {local,password,token}=validateAccess(shared,env);
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','delivery.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','webhooks.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','delivery.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','people.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','webhooks.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   // Keep every icon available synchronously, even with no-store responses.
@@ -123,6 +123,7 @@ export function createWeb(shared,updates){
       }
       if(get)return await store.scoped(q.subject,async()=>{
         const space=spaceOf(q.space);
+        if(path==='/api/audience')return ok(store.detailSync.audience(q));
         if(path==='/api/analysis')return ok(store.analysis.read(q,true));
         if(path==='/api/desktop/placement')return ok(store.detailSync.placement(q));
         if(path==='/api/desktop/differences')return ok(store.desktop.differences.list(q));
