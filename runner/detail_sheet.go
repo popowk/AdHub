@@ -237,18 +237,28 @@ func readDetailSheet(path string, meta detailSheet) ([]detailLine, error) {
 		seen[key] = true
 		rows = append(rows, r)
 	}
-	if data || len(rows) != meta.Count {
+	if data || len(rows) != meta.Count || !matchDetailTotals(meta, sums) {
 		return nil, bad
 	}
+	return rows, nil
+}
+
+func matchDetailTotals(meta detailSheet, sums [4]int64) bool {
+	if len(meta.Totals) != 4 {
+		return false
+	}
 	for i, sum := range sums {
+		if meta.Totals[i] < 0 || meta.Totals[i] > 9007199254740991 {
+			return false
+		}
 		delta := sum - meta.Totals[i]
 		limit := int64(0)
 		if i == 0 {
-			limit = int64(len(rows) / 2)
+			limit = int64(meta.Count / 2)
 		}
 		if delta > limit || delta < -limit {
-			return nil, bad
+			return false
 		}
 	}
-	return rows, nil
+	return true
 }
