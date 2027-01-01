@@ -785,3 +785,54 @@ test('local attribution follows an independent project check, restricts channel 
   assert.equal(next(),undefined);assert.equal(read(planId,'plan',date).totals.cost,0);
   assert.equal(status().total,0);assert.equal(status().first,'');
 });
+
+test('mobile and all-domain detail tickets are scoped, transactional, and only issued after daily reconciliation',t=>{
+  const {send,commit,status,take,task,proof,date,run,empty,read,s}=localHistory(t);
+  const last=shift(date,1),next=()=>run({op:'next',localFinance:true,channels:true,channelDetails:true}).task;
+  commit(task,[],{...proof,spent:date,cents:120,ledger:'财务流水'});
+  commit(take(),[{day:date,cents:120},{day:last,cents:120}],{...financial,source:'财务流水'});
+  send({...empty,start:date,end:last,supplement:next().token});
+  const parts=mobileNames.map(channel=>({channel,total:0,rows:[]}));
+  for(const [i,cents] of [[2,40],[4,80]])parts[i]={...parts[i],total:cents*2,rows:[date,last].map(day=>({day,cents}))};
+  commit(next(),[],{platform:'local',parts});
+  assert.equal(status().ledger.detailCount,4);
+  for(const opts of [{channels:true},{channelDetails:true},{channels:true,channelDetails:'status'}]){
+    assert.equal(run({op:'next',localFinance:true,...opts}).task,undefined);
+  }
+  const first=next();
+  assert.equal(first.channel,mobileNames[2]);assert.deepEqual(first.gaps,{[date]:40,[last]:40});
+  const order={id:planId,cents:20,values:{播放量:1}};
+  const days=[date,last].map(day=>({day,cents:40,daily:[order,order],hours:[0,0].map(hour=>({...order,hour})),media:[]}));
+  const upload={days,platform:'local'};
+  for(const bad of [{days:[]},{account:other},{channel:mobileNames[4]},{platform:'ad'},{days:days.toReversed()},
+    ...[{cents:20},{daily:[order]},{media:[order]},{hours:[{...order,hour:24}]},{hours:[{...order,hour:0,cents:40}]},
+    {daily:[order,{...order,id:other}]},{daily:[order,{...order,values:{目标:1}}]},
+    {daily:[order,{...order,name:'unexpected'}]}].map(v=>({days:[days[0],{...days[1],...v}]}))]){
+    assert.throws(()=>commit(first,[],{...upload,...bad}));
+    assert.equal(status().ledger.detailDone,0);
+  }
+  commit(first,[],upload);assert.throws(()=>commit(first,[],upload));
+  assert.equal(status().ledger.detailDone,2);
+  const q={account,day:date,channel:first.channel};
+  assert.equal(s.detailSync.placement(q).hours.length,2);
+  assert.throws(()=>s.detailSync.placement({...q,account:other}));
+  s.desktop.link({op:'pair',account:other,merchant:'87654',merchantName:'乙',accountName:'乙',fingerprint:'e'.repeat(64)});
+  assert.throws(()=>s.scoped('87654',()=>s.detailSync.placement(q)),/主体/);
+  const second=next();
+  assert.equal(second.channel,mobileNames[4]);
+  const plan={id:planId,cents:80,values:{'全域成交金额(元)':5000,全域成交订单数:2}};
+  const creative={...plan,id:materialId,type:'短视频',cents:60};
+  const otherSales={type:'其他素材',values:{'全域成交金额(元)':300,全域成交订单数:1}};
+  const global=[date,last].map(day=>({day,cents:80,daily:[plan],hours:[{...plan,hour:12}],media:[creative,otherSales]}));
+  for(const media of [[{...creative,id:undefined}],[{...creative,type:'未知'}],[creative,creative],[{...otherSales,cents:0}]]){
+    assert.throws(()=>commit(second,[],{platform:'local',days:[global[0],{...global[1],media}]}));
+  }
+  commit(second,[],{platform:'local',days:global});
+  assert.equal(next(),undefined);assert.equal(status().ledger.detailDone,4);
+  const summary=status().ledger.rows[0].channels[1].detail;
+  assert.equal(summary.mediaCents,60);assert.equal(summary.totals.全域成交订单数,2);
+  assert.equal(s.detailSync.placement({...q,channel:second.channel}).media[1].cents,undefined);
+  assert.equal(read(planId,'plan',date).totals.cost,0);
+  assert.equal(status().total,0);
+  s.desktop.link({op:'rescan',account});assert.throws(()=>s.detailSync.placement(q));
+});

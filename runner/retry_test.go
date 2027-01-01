@@ -141,3 +141,15 @@ func TestChannelTaskRange(t *testing.T){
  task.Gaps[task.End]=2;task.Gaps["2026-11-04"]=22
  if task.validFor(false,d){t.Fatal("range")}
 }
+
+func TestLocalChannelDetails(t *testing.T){
+ d:="2027-01-01"
+ task:=detailTask{Kind:"channelDetails",Channel:"直播全域投放",LocalFinance:true,Token:"t",Start:"2026-12-25",End:"2026-12-31",Gaps:map[string]int64{"2026-12-25":55,"2026-12-31":11}}
+ if !task.validFor(false,d)||task.validFor(true,d){t.Fatal("product")}
+ for _,key:=range []string{"","unknown","计划"}{
+    bad:=task;bad.Channel=key
+    if bad.validFor(false,d){t.Fatal("channel")}
+ }
+ task.Start="2026-12-24";task.Gaps[task.Start]=30
+ if task.validFor(false,d){t.Fatal("range")}
+}

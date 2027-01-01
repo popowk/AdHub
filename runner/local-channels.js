@@ -175,6 +175,12 @@ async function placementReport(account,request){
     parts.push({channel,total,rows});
   }
   try{
+    if(request.kind==='channelDetails'){
+      const days=await placementDetail(request,{all,text,clean,ensure,wait,busy,readDate,card,stable,guard,open,
+        choose,tabs,active,checkAccount,pause});
+      checkAccount();
+      return {account,start,end,kind:request.kind,channel:request.channel,platform:'local',verified:true,days};
+    }
     await open('移动端','mobile');
     for(const name of ['门店投放','直播投放','内容加热','线索获取']){
       tab='';checkAccount();
