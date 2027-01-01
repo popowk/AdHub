@@ -113,6 +113,7 @@ export function verifyAudience(input,task,owner,confirmedCost=()=>false){
     }
     check(v.sources===undefined,'非直播任务包含多余筛选');
     if(v.empty===true){
+      check(!ad||target.gap>0,'巨量广告零消耗活动须核对下载明细');
       check(!v.axes.length&&cents===0,'空人群报表包含明细');
       return {target,empty:true};
     }
@@ -174,6 +175,9 @@ export function audienceStore(db){
     if(first)v.firstAvailable=first;
     for(const r of items){
       const prev=map.get('audience/'+r.day+'/'+r.plan),receipt=done.get(rowKey(r.day,r.plan));
+      // A blank spend portrait in 0.6.40 did not prove the exports empty.
+      // Accept existing reconciled rows. Require an export for other active days.
+      if(r.plan==='巨量广告'&&!r.gap&&!(receipt?.rows&&receipt.basis===r.stamp))r.stamp+='/xlsx';
       if(r.plan==='移动端直播投放'||r.plan==='直播全域投放'){
         // Revisit only incomplete legacy reports. A new live receipt is tied
         // to the author mix even when a correction leaves total spend intact.

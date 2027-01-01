@@ -82,7 +82,11 @@ async function audienceAd(account,day,mode){
       if(!at||v.cents!==prev){prev=v.cents;at=Date.now()}
       return Date.now()-at>=450&&v;
     },'loading');
-    if(report.empty)return report;
+    // The spend portrait can be blank while its eight exports still have
+    // impressions. A zero-spend ticket must check the files themselves.
+    if(mode==='downloadZero'){
+      if(report.cents!==0)throw Error('loading');
+    }else if(report.empty)return report;
     const buttons=all('.oc-audience-download.download button').filter(n=>!n.closest('form,table,a')&&!n.disabled);
     if(buttons.length!==1||all('.ovui-modal').length)throw Error('columns');
     buttons[0].click();

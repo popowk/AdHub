@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openStore} from '../src/store.mjs';
 import {dayNow,shift} from '../src/domain.mjs';
-import {adAxes,localAxes} from '../src/audience.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {adAxes,localAxes,audienceStore} from '../src/audience.mjs';
 import {rpc} from '../src/protocol.mjs';
 
 const account='1234567',day=shift(dayNow(),-2),channel='标准投放';
@@ -12,11 +13,11 @@ const report=(ads=false)=>({account,platform:ads?'ad':'local',kind:'audience',ch
     {bucket:'A',cents:600,values:{展示次数:50,点击次数:15,转化数:2}},
     {bucket:'B',cents:400,values:{展示次数:50,点击次数:15,转化数:10}}
   ]}))}]});
-function fixture(t,ads=false){
+function fixture(t,ads=false,cost=raw.cost){
   const s=openStore(':memory:'),owner=ads?'ad:'+account:account;
   t.after(()=>s.close());
   s.desktop.link({op:'pair',account:owner,merchant:ads?'ad:品牌':'98765',merchantName:'品牌',accountName:'账户',fingerprint:'f'.repeat(64)});
-  s.importRows([{...raw,platform:ads?'ad':'local'}]);
+  s.importRows([{...raw,cost,platform:ads?'ad':'local'}]);
   const run=body=>s.detailSync.call(owner,{account:owner,...body});
   const take=()=>run({op:'audience',channel:ads?'巨量广告':channel,days:[day]}).task;
   const commit=(token,report)=>run({op:'commit',token,report});
@@ -108,4 +109,41 @@ test('the ad calendar closes only older missing audience dates, with adjacent ve
   assert.equal(res.totals.cost,10);assert.equal(s.detailSync.status(owner).audience.expired,1);
   s.detailSync.reset(owner);
   assert.ok(claim(closed));
+});
+
+test('zero-spend ad activity requires eight reconciled exports even when the portrait is empty',t=>{
+  const {run,commit,read}=fixture(t,true,0);
+  const channel='巨量广告',take=()=>run({op:'audience',channel,days:[day],extended:true}).task;
+  const {token,zero}=take();
+  assert.equal(zero,true);
+  const r=report(true);
+  assert.throws(()=>commit(token,{...r,days:[{day,cents:0,axes:[],empty:true}]}),/下载明细/);
+  const d=r.days[0];d.cents=0;
+  for(const a of d.axes)for(const v of a.rows)v.cents=0;
+  d.axes[7].rows[0].values.展示次数--;
+  assert.throws(()=>commit(token,r),/活动未对齐/);
+  d.axes[7].rows[0].values.展示次数++;
+  commit(token,r);
+  assert.equal(read({channel}).coverage.present,1);
+  assert.equal(take(),undefined);
+});
+
+test('only legacy blanks on active zero spend ad days are reopened',t=>{
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  db.exec('CREATE TABLE channel_details(owner,day,channel,report)');
+  const a=audienceStore(db),owner='ad:'+account;
+  const target=()=>a.targets([{...raw,cents:0}],null,true)[0];
+  const original=target(),key='audience/'+day+'/'+original.plan;
+  const inspect=(stamp)=>{
+    const item=target(),status={},pending=[];
+    a.progress(owner,[item],new Map([[key,{stamp,attempt:0}]]),status,(kind,r)=>pending.push(r));
+    return {pending,done:status.audience.done};
+  };
+  a.persist(owner,original,[],0,0);
+  const [retry]=inspect(original.stamp).pending;
+  assert.notEqual(retry.stamp,original.stamp);
+  for(const r of [retry,original]){
+    a.persist(owner,r,[{key:'性别',rows:[{bucket:'A',cents:0}]}],1,0);
+    assert.deepEqual(inspect(r.stamp),{pending:[],done:1});
+  }
 });
