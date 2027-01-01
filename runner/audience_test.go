@@ -90,3 +90,33 @@ func TestCompactAudienceRows(t *testing.T) {
 		t.Fatal(data)
 	}
 }
+
+func TestLiveReportScopes(t *testing.T) {
+	day, today := "2026-01-04", "2027-01-01"
+	q := detailTask{Kind: "audience", Token: "x", Start: day, End: day, Channel: "直播全域投放", Gaps: map[string]int64{day: 39}}
+	set := func(m map[string]int64) bool {
+		q.Scopes = map[string]map[string]int64{day: m}
+		return q.validFor(false, today)
+	}
+	if !set(map[string]int64{"34567": 1, "45678": 38}) || set(map[string]int64{"34567": 39, "45678": 1}) ||
+		set(map[string]int64{"name": 39}) || set(map[string]int64{}) || set(map[string]int64{"34567": 39, "45678": 0}) {
+		t.Fatal("wrong author totals")
+	}
+	q.Channel = "移动端直播投放"
+	if !set(map[string]int64{"直播全域商品购买": 0, "非直播全域商品购买": 0}) || set(map[string]int64{"直播全域商品购买": 0}) ||
+		set(map[string]int64{"直播全域商品购买": 1, "非直播全域商品购买": 0}) {
+		t.Fatal("targets")
+	}
+	q.Channel = "标准投放"
+	if set(map[string]int64{"34567": 39}) {
+		t.Fatal("wrong channel")
+	}
+	d := audienceDay{Day: day, Cents: 39, Sources: map[string]int64{"34567": 39}, Axes: []audienceAxis{
+		{Key: "城市", Scope: "34567", Rows: []audienceRow{{Bucket: "A", Cents: 39, Values: map[string]int64{"全域成交订单数": 0}}}},
+		{Key: "网络", Scope: "34567", Rows: []audienceRow{}, Empty: true},
+	}}
+	raw := string(compactAudience("123456", "直播全域投放", []audienceDay{d}))
+	if strings.Count(raw, `"scope":"34567"`) != 2 || !strings.Contains(raw, `"sources":{"34567":39}`) {
+		t.Fatal("missing scope")
+	}
+}

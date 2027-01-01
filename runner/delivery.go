@@ -112,6 +112,8 @@ type detailTask struct {
     Search bool
     LocalFinance bool
     Channel string
+    LiveMedia bool
+    Scopes map[string]map[string]int64
     Compact bool
     Gaps map[string]int64
 }
@@ -138,6 +140,8 @@ func (t detailTask) validRange(ad bool,today string) bool {
 	}
 	if t.Kind=="settings"{return t.validPlans() && end.Sub(start)<=29*24*time.Hour}
     if len(t.PlanIDs)!=0{return false}
+    if t.LiveMedia&&(t.Kind!="channelDetails"||t.Channel!="直播全域投放"){return false}
+    if t.Kind!="audience"&&len(t.Scopes)>0{return false}
     if t.Kind=="audience"{return end.Sub(start)<=30*24*time.Hour&&validAudience(t,ad,when)}
     if t.Kind!="channelDetails"&&t.Channel!=""{return false}
     if t.Kind=="channels"||t.Kind=="channelDetails"||t.Kind=="channelVideos"{
@@ -200,7 +204,7 @@ func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.Ra
 func readChannels(ctx context.Context,a Account,t detailTask)(json.RawMessage,string){
     if a.isAd()||!a.confirmed(){return nil,"identity"}
     if openReportDocument(ctx,dataPage(a),"本地推报表")!=nil{return nil,"loading"}
-    query:=map[string]any{"start":t.Start,"end":t.End,"gaps":t.Gaps,"kind":t.Kind,"channel":t.Channel}
+    query:=map[string]any{"start":t.Start,"end":t.End,"gaps":t.Gaps,"kind":t.Kind,"channel":t.Channel,"liveMedia":t.LiveMedia}
     script:="(async()=>{"+collector+"\n"+channelScript+"\n"+placementScript+"\n"+placementVideoScript+"\nreturn placementReport("+quote(a.ID)+","+quote(query)+")})()"
     var raw json.RawMessage
     if evaluate(ctx,script,&raw,170*time.Second)!=nil{return nil,"timeout"}
@@ -323,7 +327,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if !a.isAd()&&remaining>155*time.Second{channelDetails=true}
         var audience any="status"
         if remaining>185*time.Second&&audienceBatches<1{audience=true}
-        r,e:=send(map[string]any{"op":"next","audience":audience,"recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements,"channelDetails":channelDetails,"channelVideos":channelDetails})
+        r,e:=send(map[string]any{"op":"next","liveScopes":true,"audience":audience,"recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements,"channelDetails":channelDetails,"channelVideos":channelDetails})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
 		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task

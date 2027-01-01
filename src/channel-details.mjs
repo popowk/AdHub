@@ -23,8 +23,9 @@ const object=value=>{
 const sum=(rows,k)=>rows.reduce((v,r)=>v+(k?r.values[k]:r.cents) ,0);
 const keys=(r,allowed)=>check(r&&typeof r==='object'&&!Array.isArray(r)&&Object.keys(r).every(k=>allowed.includes(k)),'渠道明细字段不符');
 
-export function verifyPlacement(day,channel,cents){
-  keys(day,['day','cents','daily','hours','media']);
+export function verifyPlacement(day,channel,cents,liveMedia=false){
+  keys(day,['day','cents','daily','hours','media',...liveMedia?['authors']:[]]);
+  check(!liveMedia||channel==='直播全域投放','素材渠道不符');
   const mobile=channel.startsWith('移动端'),aggregate=channel==='移动端门店投放',live=channel==='直播全域投放';
   const types=['直播间画面','短视频','图文','团购卡','搜索霸屏素材','其他素材'].slice(live?0:1);
   const required=channel==='移动端线索获取'?leads:aggregate?short:channel==='移动端内容加热'?['播放量']:sales;
@@ -40,7 +41,7 @@ export function verifyPlacement(day,channel,cents){
       }else check(row.type===undefined,'报表维度不符');
       if(aggregate)check(row.id===undefined,'移动端门店报表无订单维度');
       else if(row.id!==undefined||!media||['直播间画面','短视频','图文'].includes(row.type))out.id=object(row.id);
-      if(live&&!media)out.author=object(row.author);
+      if(live&&(!media||liveMedia))out.author=object(row.author);
       else check(row.author===undefined,'抖音号维度不符');
       if(hourly)out.hour=num(row.hour,'小时',23);
       else check(row.hour===undefined,'分日记录出现小时');
@@ -52,7 +53,7 @@ export function verifyPlacement(day,channel,cents){
       out.values=Object.fromEntries(Object.entries(row.values).map(([k,n])=>[k,num(n,k)]));
       // Some mobile orders display the same ID. Keep each source row,
       // and reconcile the group as a whole without inferring a join.
-      const key=[out.type,out.id,out.hour].join('/');
+      const key=[out.type,out.author,out.id,out.hour].join('/');
       if((!mobile||aggregate)&&(!media||out.id))check(!seen.has(key),'渠道明细对象重复');
       seen.add(key);
       return out;
@@ -74,6 +75,17 @@ export function verifyPlacement(day,channel,cents){
   const summary={daily:daily.length,hours:hours.length,media:media.length,
     mediaCents:media.reduce((s,r)=>s+(r.cents||0),0),repeated:daily.length>groups.size,
     totals:Object.fromEntries(metrics.filter(k=>!k.endsWith('人数')||daily.length===1).map(k=>[k,sum(daily,k)]))};
+  if(liveMedia){
+    const authors=new Set(daily.filter(v=>v.cents).map(v=>v.author));
+    check(Array.isArray(day.authors)&&authors.size===day.authors.length&&new Set(day.authors).size===authors.size&&
+      day.authors.every(v=>authors.has(v))&&media.every(v=>authors.has(v.author)),'素材抖音号与直播间不符');
+    for(const author of authors){
+      const belongs=v=>v.author===author;
+      const spend=media.filter(belongs).reduce((s,r)=>s+(r.cents||0),0);
+      check(spend<=sum(daily.filter(belongs)),'抖音号素材消耗超出直播间日报');
+    }
+    summary.liveMedia=true;
+  }
   return {summary,report:{daily,hours,media}};
 }
 

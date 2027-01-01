@@ -881,3 +881,76 @@ test('partial local audience data requires plan support and independent matching
   assert.equal(coverage.partial,1);assert.equal(coverage.comparable,false);assert.deepEqual(insights,[]);
   assert.equal(days[0].status,'partial');assert.equal(days[0].covered,25);
 });
+
+function liveHistory(t,index){
+  const api=localHistory(t);
+  const {send,commit,take,task,proof,date,run,empty,s}=api;
+  const next=liveScopes=>run({op:'next',localFinance:true,channels:true,channelDetails:true,liveScopes}).task;
+  commit(task,[],{...proof,spent:date,cents:40,ledger:'财务流水'});
+  commit(take(),[{day:date,cents:40}],{...financial,source:'财务流水'});
+  send({...empty,start:date,end:date,supplement:next().token});
+  const parts=mobileNames.map(channel=>({channel,total:0,rows:[]}));
+  const channel=mobileNames[index];
+  parts[index]={channel,total:40,rows:[{day:date,cents:40}]};
+  commit(next(),[],{platform:'local',parts});
+  const daily=[planId,other].map((id,i)=>({id,...index===5?{author:id}:{},cents:i?15:25,values:{'全域成交金额(元)':0,全域成交订单数:0}}));
+  const line={day:date,cents:40,daily,hours:daily.map(v=>({...v,hour:7})),media:[]};
+  const view=(query={})=>s.detailSync.audience({account,channel,start:date,end:date,...query});
+  const claim=()=>run({op:'audience',channel,days:[date],liveScopes:true}).task;
+  return {...api,next,channel,line,view,claim};
+}
+const sourceAxes=(scope,cents,metric,orders)=>['性别','年龄','省份','城市','区县','平台','网络'].map(key=>
+  key==='区县'&&cents===15?{key,scope,rows:[],empty:true}:{key,scope,fields:[metric],rows:[['其他',cents,orders]]});
+
+test('mobile live targets share one daily budget but keep separate denominators and metrics',t=>{
+  const {date,line,next,claim,commit,view,run,channel}=liveHistory(t,1);
+  commit(next(true),[],{platform:'local',days:[line]});
+  assert.equal(run({op:'audience',channel,days:[date]}).task,undefined);
+  const task=claim(),a='非直播全域商品购买',b='直播全域商品购买';
+  assert.deepEqual(task.scopes[date],{[a]:0,[b]:0});
+  const d={day:date,cents:40,sources:{[a]:25,[b]:15},axes:[...sourceAxes(a,25,'直播间成交订单数',0),...sourceAxes(b,15,'全域成交订单数',3)]};
+  const send=v=>commit(task,[],{platform:'local',days:[v]});
+  assert.throws(()=>send({...d,cents:0,axes:[],empty:true,sources:{[a]:0}}));
+  for(const patch of [{sources:{[a]:40}},{sources:{[a]:15,[b]:25}},{axes:d.axes.slice(7)},{axes:[...d.axes,...d.axes.slice(0,1)]},
+      {axes:d.axes.map(x=>({...x,scope:a}))},{axes:[...d.axes.slice(0,7),...sourceAxes(b,15,'直播间成交订单数',1)]},{empty:true}]){
+    assert.throws(()=>send({...d,...patch}));
+  }
+  send(d);
+  assert.equal(claim(),undefined);
+  const both=view();
+  assert.equal(both.totals.cost,0.40);assert.equal(both.mixed,true);assert.equal(both.totals.conversions,null);
+  assert.equal(both.items.length,1);assert.equal(both.coverage.comparable,false);
+  assert.equal(view({target:a}).totals.conversions,0);assert.equal(view({target:b}).totals.conversions,3);
+  assert.equal(view({target:b}).totals.cpa,0.05);
+  const district=view({dimension:'区县'});
+  assert.equal(district.coverage.partial,1);assert.equal(district.coverage.matchedCents,25);
+  assert.equal(view({target:b,dimension:'区县'}).coverage.empty,1);
+  assert.throws(()=>view({target:'其他'}));
+});
+
+test('live media repair preserves verified days and hours, validates every author and is idempotent',t=>{
+  const {date,line,next,claim,commit,view,channel,s,owner,run}=liveHistory(t,5);
+  const push=(task,d)=>commit(task,[],{platform:'local',days:[d]});
+  push(next(false),line);
+  assert.equal(next(false),undefined);
+  let repair=next(true);assert.equal(repair.liveMedia,true);
+  run({op:'failed',token:repair.token,reason:'loading'});
+  assert.equal(s.detailSync.placement({account,day:date,channel}).hours.length,2);
+  s.detailSync.reset(owner,false,true);
+  repair=next(true);assert.ok(repair.liveMedia);
+  const media=line.daily.map(({author,cents,values})=>({author,id:materialId,type:'短视频',cents,values}));
+  const d={...line,authors:[planId,other],media};
+  for(const patch of [{authors:[other]},{media:media.map(v=>({...v,author:materialId}))},
+    {hours:d.hours.map(v=>({...v,hour:8}))},{media:media.map(v=>({...v,cents:26}))}])assert.throws(()=>push(repair,{...d,...patch}));
+  push(repair,d);
+  assert.equal(next(true),undefined);
+  assert.deepEqual(s.detailSync.placement({account,day:date,channel}).media,media);
+  const ticket=claim(),sources={[planId]:25,[other]:15};
+  assert.deepEqual(ticket.scopes[date],sources);
+  const axes=Object.entries(sources).flatMap(([k,n])=>sourceAxes(k,n,'全域成交订单数',2));
+  assert.throws(()=>push(ticket,{day:date,cents:40,axes,sources:{[planId]:15,[other]:25}}));
+  push(ticket,{day:date,cents:40,axes,sources});
+  assert.equal(claim(),undefined);assert.equal(view().totals.conversions,4);
+  assert.equal(view().totals.cost,0.4);
+  assert.equal(view({dimension:'区县'}).coverage.partial,1);
+});

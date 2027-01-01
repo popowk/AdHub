@@ -1,6 +1,39 @@
 // Local Ads publishes one breakdown at a time and no date column. Bind
 // every page to a single day, then restore the user's report column choices.
 async function localAudience(account,request){
+  if(!request.scopes)return readAudienceScope(account,request);
+  // The mobile UI shows two mutually exclusive purchase targets. Desktop
+  // live shows just one author. Neither default represents the account.
+  const {channel,gaps,scopes}=request;
+  const sources=new Map(),days=[];
+  for(const [day,cents] of Object.entries(gaps)){
+    if(!scopes[day]||!Object.keys(scopes[day]).length)return {error:'filter'};
+    days.push({day,cents:0,axes:[],sources:{}});
+    for(const [scope,amount] of Object.entries(scopes[day])){
+      if(!sources.has(scope))sources.set(scope,{});
+      sources.get(scope)[day]=amount||cents;
+    }
+  }
+  const began=Date.now();
+  for(const [scope,batch] of sources){
+    const data=await readAudienceScope(account,{channel,gaps:batch,scope,began});
+    if(data.error)return data;
+    for(const item of data.days){
+      const target=days.find(r=>r.day===item.day);
+      if(!target||Object.hasOwn(target.sources,scope)||!item.empty&&scopes[item.day][scope]&&item.cents!==scopes[item.day][scope])return {error:'totals'};
+      target.sources[scope]=item.cents;
+      target.cents+=item.cents;
+      target.axes.push(...item.axes.map(a=>({...a,scope})));
+    }
+  }
+  for(const d of days){
+    if(!d.cents&&!d.axes.length)d.empty=true;
+    if(Object.keys(d.sources).length!==Object.keys(scopes[d.day]).length||!d.empty&&d.cents!==gaps[d.day])return {error:'totals'};
+  }
+  return {verified:true,kind:'audience',platform:'local',account,channel,days};
+}
+
+async function readAudienceScope(account,request){
   const all=(s,root=document)=>[...root.querySelectorAll(s)].filter(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden');
   const text=n=>n?.innerText?.trim()||'',label=n=>text(n).replace(/\s/g,'').replace(/（/g,'(').replace(/）/g,')');
   const pause=ms=>new Promise(r=>setTimeout(r,ms));
@@ -25,9 +58,14 @@ async function localAudience(account,request){
   const scope=standard?['标准投放']:mobile?['移动端投放',channel.slice(3)]:['全域投放',channel];
   const radio=k=>all('.ovui-radio-group .ovui-radio-item').filter(n=>label(n)===k&&!n.closest('a,form,table,[role=dialog]'));
   const selected=k=>radio(k).length===1&&radio(k)[0].classList.contains('ovui-radio-item--checked');
+  const wanted=request.scope,mobileLive=channel==='移动端直播投放';
+  const filter=wanted&&liveReportFilter(channel==='直播全域投放',wanted,{
+    all,label,text,checkAccount,ready:()=>scope.every(selected),busy,wait,ensure,pause
+  });
   let restoring=false;
   const guard=(day,dialog=false)=>{
     checkAccount();ensure(scope.every(selected),'filter');
+    if(filter)ensure(filter.matches(),'filter');
     if(!restoring)ensure(!warning(),'platform');
     if(day)ensure(readDate('开始时间')===day&&readDate('结束时间')===day,'calendar');
     if(!dialog)ensure(!all('.ovui-modal').length,'filter');
@@ -40,7 +78,7 @@ async function localAudience(account,request){
   };
   const days=Object.keys(gaps).sort().reverse();
   const output={kind:'audience',channel,account,platform:'local',days:[]};
-  const began=Date.now();
+  const began=request.began||Date.now();
   const dimensions=['城市','性别','年龄','省份','区县','平台','网络'];
   const field=()=>{
     const s=all('.ovui-select').filter(n=>/^数据类型[:：]/.test(label(n))&&!n.closest('a,form,table,[role=dialog]'));
@@ -59,7 +97,8 @@ async function localAudience(account,request){
     门店全域投放:['全域成交订单数','全域成交金额(元)','全域成单人数'],
     直播全域投放:['全域成交订单数','全域成交金额(元)','全域直播间曝光次数','全域直播间观看次数']
   };
-  const measures=plans[channel];
+  const fullMobile=mobileLive&&wanted==='直播全域商品购买';
+  const measures=plans[fullMobile?'直播全域投放':channel];
   let original,added=[],applied=false,entryDay,initial;
   const same=(arr,expect)=>arr.length===expect.length&&new Set(arr).size===arr.length&&arr.every(k=>expect.includes(k));
   async function columns(restore){
@@ -142,8 +181,12 @@ async function localAudience(account,request){
     return true;
   }
   const jump=async(page,day)=>{
-    const opts=all('.oc-pagination .ovui-page-turner__item').filter(n=>label(n)===String(page)&&!n.className.includes('disabled'));
-    ensure(opts.length===1&&guard(day),'pages');opts[0].click();await pause(160);
+    const button=await wait(()=>{
+      if(!guard(day))return;
+      const opts=all('.oc-pagination .ovui-page-turner__item').filter(n=>label(n)===String(page)&&!n.className.includes('disabled'));
+      return opts.length===1&&opts[0];
+    },'pages',3500);
+    button.click();await pause(180);
   };
   const headCheck=(day,key,page)=>{
     if(!guard(day)||field()?.value!==key||pg()!==page)return;
@@ -155,7 +198,8 @@ async function localAudience(account,request){
     const count=Number(sums[0]?.match(/^共([\d,]+)条数据$/)?.[1]?.replaceAll(',',''));
     if(!(count>0&&count<=8000&&cost>=1))return;
     const lines=all('table.ovui-table tbody tr').filter(n=>n.cells.length===cols.length);
-    if(!lines.length)return;
+    const size=parseInt(all('.oc-pagination .ovui-select input').find(n=>/^\d+条\/页$/.test(n.value))?.value);
+    if(!lines.length||size&&lines.length!==Math.min(size,count-(page-1)*size))return;
     return {cols,sums,cost,count,lines:lines.map(n=>Array.from(n.cells,label))};
   };
   async function table(day,key){
@@ -251,7 +295,7 @@ async function localAudience(account,request){
     };
     const amount=ref.rows.reduce((n,v)=>n+v.cents,0);
     const groups=new Map();
-    const target=standard?'转化数':channel==='移动端线索获取'?'私信留资数':channel==='移动端门店投放'?'短视频图文成交订单数':channel==='移动端直播投放'?'直播间成交订单数':'';
+    const target=standard?'转化数':channel==='移动端线索获取'?'私信留资数':channel==='移动端门店投放'?'短视频图文成交订单数':mobileLive?(fullMobile?'全域成交订单数':'直播间成交订单数'):'';
     try{
       for(const k of ['消耗(元)','点击次数',target]){
         if(!k||k!=='消耗(元)'&&!ref.rows.every(v=>Number.isInteger(v.values[k])))continue;
@@ -339,31 +383,36 @@ async function localAudience(account,request){
       await wait(()=>selected(k)&&!busy(),'filter');
     }
     try{
-      for(const day of days){
-        ensure(Date.now()-began<92000,'loading');
-        const item=await read(day);
-        ensure(item.empty||(item.cents===gaps[day]||!standard&&item.cents>0&&item.cents<gaps[day])&&item.axes.every(a=>a.empty||a.rows.reduce((sum,r)=>sum+r.cents,0)===item.cents),'totals');
-        output.days.push(item);
-      }
-    }finally{
-      if(applied||initial){
-        checkAccount();
-        // Changing the breakdown can briefly restart table loading. A
-        // failing selector must never skip restoring saved metric choices.
-        restoring=true;
-        try{
-          if(initial&&field()&&field().value!==initial)await axis(initial,null);
-        }finally{
-          if(applied){
-            await wait(()=>guard(null)&&field(),'loading',6000);
-            if(!header().length&&!controls().length){
-              await selectReportDates({start:entryDay,end:entryDay},{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause,fieldName});
-              await wait(()=>guard(entryDay)&&header().length,'loading');
+      if(filter)await filter.apply();
+      try{
+        for(const day of days){
+          ensure(Date.now()-began<92000,'loading');
+          const item=await read(day);
+          ensure(item.empty||(item.cents===gaps[day]||!standard&&item.cents>0&&item.cents<gaps[day])&&item.axes.every(a=>a.empty||a.rows.reduce((sum,r)=>sum+r.cents,0)===item.cents),'totals');
+          output.days.push(item);
+        }
+      }finally{
+        if(applied||initial){
+          checkAccount();
+          // Changing the breakdown can briefly restart table loading. A
+          // failing selector must never skip restoring saved metric choices.
+          restoring=true;
+          try{
+            if(initial&&field()&&field().value!==initial)await axis(initial,null);
+          }finally{
+            if(applied){
+              await wait(()=>guard(null)&&field(),'loading',6000);
+              if(!header().length&&!controls().length){
+                await selectReportDates({start:entryDay,end:entryDay},{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause,fieldName});
+                await wait(()=>guard(entryDay)&&header().length,'loading');
+              }
+              await columns(true);
             }
-            await columns(true);
           }
         }
       }
+    }finally{
+      if(filter)await filter.restore();
     }
     output.verified=true;return output;
   }catch(e){
