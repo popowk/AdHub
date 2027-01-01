@@ -77,7 +77,7 @@ async function readAudienceScope(account,request){
     return !busy();
   };
   const days=Object.keys(gaps).sort().reverse();
-  const output={kind:'audience',channel,account,platform:'local',days:[]};
+  const output={kind:request.chart?'chart':'audience',channel,account,platform:'local',days:[]};
   const began=request.began||Date.now();
   const dimensions=['城市','性别','年龄','省份','区县','平台','网络'];
   const field=()=>{
@@ -289,7 +289,7 @@ async function readAudienceScope(account,request){
         await wait(()=>!all('.ovui-option').length,'filter',2500);
         return false;
       }
-      ensure(el.matches[0].isConnected,'filter');el.matches[0].click();await pause(400);
+      ensure(el.matches[0].isConnected,'filter');el.matches[0].click();await pause(330);
       await wait(()=>guard(day)&&chartField()?.value===k,'filter',3000);
       return true;
     };
@@ -297,34 +297,44 @@ async function readAudienceScope(account,request){
     const groups=new Map();
     const target=standard?'转化数':channel==='移动端线索获取'?'私信留资数':channel==='移动端门店投放'?'短视频图文成交订单数':mobileLive?(fullMobile?'全域成交订单数':'直播间成交订单数'):'';
     try{
-      for(const k of ['消耗(元)','点击次数',target]){
+      for(const k of ['消耗(元)','点击次数',target,...standard?['展示次数']:[]]){
         if(!k||k!=='消耗(元)'&&!ref.rows.every(v=>Number.isInteger(v.values[k])))continue;
         const money=k==='消耗(元)',expected=money?amount:ref.rows.reduce((n,v)=>n+v.values[k],0);
-        if(!money&&groups.size!==names.length)break;
+        if(!money&&!groups.size)break;
         if(!await change(k))continue;
-        const values=new Map();
-        for(const delay of [55,120]){
+        let values,prior;
+        // Sparse charts can omit whole categories. Accept only the same
+        // labelled amounts twice, and only when they reconcile exactly.
+        for(const delay of [38,42,58]){
+          const scan=new Map();
           const el=area();if(!el)break;
-          el.scrollIntoView({block:'center'});await pause(90);
+          el.scrollIntoView({block:'center'});await pause(65);
           const r=el.getBoundingClientRect();
-          for(let i=1;i<=9;i++){
-            el.dispatchEvent(new MouseEvent('mousemove',{clientX:r.left+r.width*i/10,clientY:r.top+r.height*.58,bubbles:true}));
+          // Margins vary with the axis labels. Scan extra positions on
+          // retry, always matching the tooltip label and control total.
+          const steps=delay===38?12:delay===42?17:25;
+          for(let i=0;i<steps;i++){
+            el.dispatchEvent(new MouseEvent('mousemove',{clientX:r.left+r.width*(.05+.93*(i+.5)/steps),clientY:r.top+r.height*.58,bubbles:true}));
             await pause(delay);
-            const tips=all('.lightcharts-tooltip').map(n=>text(n).split('\n').map(s=>s.trim())).filter(v=>v.length===5&&names.includes(v[0])&&v[1]===(money?'消耗':k)&&v[3]==='占比');
-            if(tips.length===1&&/^[\d,.]+$/.test(tips[0][2]))values.set(tips[0][0],metric(tips[0][2],money));
+            const tips=all('.lightcharts-tooltip').map(n=>text(n).split('\n').map(s=>s.trim())).filter(v=>names.includes(v[0])&&v[1]===(money?'消耗':k)&&(v.length===5&&v[3]==='占比'||v.length===3&&/^0(?:\.00)?$/.test(v[2])));
+            if(tips.length===1&&/^[\d,.]+$/.test(tips[0][2]))scan.set(tips[0][0],metric(tips[0][2],money));
           }
           el.dispatchEvent(new MouseEvent('mouseout',{bubbles:true}));
-          if(values.size===names.length&&[...values.values()].reduce((a,b)=>a+b,0)===expected)break;
+          if(!scan.size||[...scan.values()].reduce((a,b)=>a+b,0)!==expected)continue;
+          if(!money&&(scan.size!==groups.size||[...scan.keys()].some(name=>!groups.has(name))))continue;
+          const signature=JSON.stringify([...scan].sort());
+          if(scan.size===names.length||request.chart&&signature===prior){values=scan;break}
+          prior=signature;
         }
         ensure(guard(day)&&chartField()?.value===k,'filter');
-        if(values.size!==names.length||[...values.values()].reduce((a,b)=>a+b,0)!==expected)continue;
+        if(!values)continue;
         for(const [bucket,n] of values){
           if(money)groups.set(bucket,{bucket,cents:n,values:{}});
           else groups.get(bucket).values[k]=n;
         }
       }
     }finally{if(chartField()?.value!==entry)ensure(await change(entry),'columns')}
-    if(groups.size===names.length)return {key:'八大人群',rows:[...groups.values()]};
+    if(groups.size)return {key:'八大人群',...groups.size<names.length?{sparse:true}:{},rows:[...groups.values()]};
   }
   const read=async day=>{
     const select=()=>selectReportDates({start:day,end:day},{all,click:n=>n.click(),wait,checkAccount,readDate,busy,pause,fieldName});
@@ -349,6 +359,20 @@ async function readAudienceScope(account,request){
         if(guard(day)&&noRows())return {day,cents:0,empty:true,axes:[]};
       }
     }
+    if(request.chart){
+      const ref=request.refs?.[day];
+      ensure(ref&&ref.cents===gaps[day]&&guard(day),'totals');
+      const cols=header(),line=all('table.ovui-table tr.ovui-t-summary');
+      ensure(line.length===1&&cols.includes('消耗(元)'),'columns');
+      const sums=Array.from(line[0].cells,label);
+      ensure(metric(sums[cols.indexOf('消耗(元)')],true)===ref.cents,'totals');
+      for(const key of ['展示次数','点击次数']){
+        if(cols.includes(key)&&ref.values[key]!=null)ensure(metric(sums[cols.indexOf(key)])===ref.values[key],'totals');
+      }
+      const extra=await persona(day,{rows:[ref]});
+      ensure(guard(day),'loading');
+      return {day,cents:ref.cents,axes:extra?[extra]:[]};
+    }
     if(!original){
       entryDay=day;initial=field().value;
       await columns(false);
@@ -364,7 +388,7 @@ async function readAudienceScope(account,request){
     return {day,axes,cents:first.rows.reduce((s,r)=>s+r.cents,0)};
   };
   try{
-    ensure(measures&&days.length&&days.length<=8,'filter');
+    ensure(measures&&days.length&&days.length<=(request.chart?16:8),'filter');
     if(!here()){
       const menu=await wait(()=>{
         if(!owned()||location.pathname!=='/lamp/pc/data2/standard')return;

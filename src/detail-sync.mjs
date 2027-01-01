@@ -1,3 +1,4 @@
+import {insightStore} from './placement-reports.mjs';
 import {audienceStore,verifyAudience} from './audience.mjs';
 import {randomUUID} from 'node:crypto';
 import {check,dayNow,date,digest,num,shift,span} from './domain.mjs';
@@ -7,8 +8,8 @@ import {visible} from './subjects.mjs';
 import {meaningfulSettings} from './delivery.mjs';
 
 const videoChannel='账户视频分析';
-const labels={audience:'人群分析',channelVideos:videoChannel,origin:'首投核对',ledger:'账户消耗',supplement:'流水缺日补采',channels:'移动端与全域投放',channelDetails:'移动端和全域明细',settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
-const reasons={audiencePart:'人群报表仅覆盖部分消耗，待复核',audienceEmpty:'人群报表为空，待复核',conversion:'转化列未加载',ambiguous:'转化列重复',values:'指标数值未加载',project:'报表中未匹配到该项目',
+const labels={chart:'八大人群',insights:'投放分析',audience:'人群分析',channelVideos:videoChannel,origin:'首投核对',ledger:'账户消耗',supplement:'流水缺日补采',channels:'移动端与全域投放',channelDetails:'移动端和全域明细',settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
+const reasons={chartMissing:'图表没有可核对的完整分组，待单日复查',audiencePart:'人群报表仅覆盖部分消耗，待复核',audienceEmpty:'人群报表为空，待复核',conversion:'转化列未加载',ambiguous:'转化列重复',values:'指标数值未加载',project:'报表中未匹配到该项目',
   range:'平台限制分日查询跨度',unavailable:'管理列表未显示该计划',incomplete:'项目可见，但未读取到可核对的设置',reviewed:'日报差异已处理，待重新核对明细',
   settingsDate:'管理页未开放历史日期',platform:'平台提示报表加载失败',
   rejected:'工作台未通过明细校验',settings:'未读到计划设置',identity:'账户未通过核对',calendar:'日期未通过核对',columns:'报表字段或口径异常',pages:'翻页不完整',
@@ -51,7 +52,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     id INTEGER PRIMARY KEY,owner TEXT,at TEXT,message TEXT) STRICT;
     CREATE INDEX IF NOT EXISTS detail_event_owner ON detail_events(owner,id);
     CREATE INDEX IF NOT EXISTS hourly_review ON breakdowns(space,dimension,level,platform,account,objectId,day);`);
-  const audiences=audienceStore(db);
+  const audiences=audienceStore(db),analysisReports=insightStore(db);
   const base=db.prepare(`SELECT f.day,f.objectId plan,f.cents,f.impressions,f.clicks,f.conversions,
     EXISTS(SELECT 1 FROM breakdowns b WHERE b.space='live' AND b.level='plan' AND b.dimension='hour' AND
       b.platform=f.platform AND b.account=f.account AND b.day=f.day AND b.objectId=f.objectId) hours,
@@ -94,7 +95,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     const status={total:0,hours:0,pairs:0,waiting:0,paused:0,expired:0,unavailable:0,unavailableDays:[],from,through,events:events.all(owner)};
     const kept=new Set(db.prepare("SELECT day,objectId FROM desktop_differences WHERE owner=? AND kept=1 AND level='plan'")
       .all(owner).map(r=>r.day+'/'+r.objectId));
-    const pending={audience:[],days:[],hours:[],pairs:[],settings:[],origin:[],ledger:[],supplement:[],channels:[],channelDetails:[],channelVideos:[]},reviews=new Map();
+    const pending={chart:[],insights:[],audience:[],days:[],hours:[],pairs:[],settings:[],origin:[],ledger:[],supplement:[],channels:[],channelDetails:[],channelVideos:[]},reviews=new Map();
     status.ready=0;status.nextRetry=null;status.issues=[];
     const now=Date.now();
     function consider(kind,r){
@@ -259,6 +260,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     }
     const audienceTargets=audiences.targets(facts,status.ledger,ad);
     audiences.progress(owner,audienceTargets,map,status,consider);
+    if(!ad)analysisReports.progress(audienceTargets,map,status,consider,floor);
     if(status.nextRetry)status.nextRetry=new Date(status.nextRetry).toISOString();
     status.toReview=reviews.size;
     return {status,pending,ad,facts,reviews,audienceTargets};
@@ -268,21 +270,41 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     db.prepare('INSERT OR REPLACE INTO detail_ticket VALUES(?,?,?,?)').run(owner,task.token,JSON.stringify(spec),Date.now()+300000);
     return {ok:true,status:'待查'+labels[task.kind],task};
   }
-  function requestAudience(owner,queue,filter,liveScopes=false){
+  function requestAudience(owner,queue,filter,liveScopes=false,extended=false){
     let list=liveScopes?queue:queue.filter(v=>!v.scopes);
+    if(!extended)list=list.filter(r=>r.gap>0);
     if(filter){
       check(Array.isArray(filter.days)&&filter.days.length&&filter.days.length<=4,'人群补采范围无效');
       list=list.filter(r=>r.plan===filter.channel&&filter.days.includes(r.day));
     }
     if(!list.length)return {ok:true,status:'当前没有可领取的人群日期'};
     const first=list[0],cap=first.scopes?(first.plan==='移动端直播投放'?1:3):owner.startsWith('ad:')?3:4;
-    const items=list.filter(r=>r.plan===first.plan&&Math.abs(Date.parse(first.day)-Date.parse(r.day))<=30*86400000&&
+    const items=list.filter(r=>r.plan===first.plan&&!!r.gap===!!first.gap&&Math.abs(Date.parse(first.day)-Date.parse(r.day))<=30*86400000&&
       (r===first||!r.attempt&&!first.attempt)).slice(0,cap).sort((a,b)=>a.day.localeCompare(b.day));
-    return reserve(owner,{kind:'audience',compact:true,start:items[0].day,end:items.at(-1).day,channel:first.plan,
+    return reserve(owner,{kind:'audience',compact:true,...!first.gap?{zero:true}:{},start:items[0].day,end:items.at(-1).day,channel:first.plan,
       ...first.scopes?{scopes:Object.fromEntries(items.map(r=>[r.day,r.scopes]))}:{},
       gaps:Object.fromEntries(items.map(r=>[r.day,r.gap])),token:randomUUID()},items);
   }
-  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin,earlyLedger,localFinance,placements,details,videos,audience,liveScopes){
+  function requestExtra(owner,pending,filter){
+    const kind=filter?.kind||(pending.chart.length?'chart':'insights');
+    check(kind==='chart'||kind==='insights','不支持的分析任务');
+    let list=pending[kind];
+    if(filter){
+      check(Array.isArray(filter.days)&&filter.days.length>0&&filter.days.length<=30,'投放分析日期无效');
+      list=list.filter(r=>r.plan===filter.channel&&filter.days.includes(r.day));
+    }
+    if(!list.length)return {ok:true,status:'当前没有可领取的分析任务'};
+    const first=list.sort((a,b)=>Number(b.priority)-Number(a.priority)||a.attempt-b.attempt||b.day.localeCompare(a.day))[0];
+    const items=list.filter(r=>r===first||!first.attempt&&!r.attempt&&r.plan===first.plan&&r.day<=first.day&&r.day>=shift(first.day,-29))
+      .slice(0,kind==='chart'?(first.plan==='移动端直播投放'?1:10):30).reverse();
+    const task={kind,start:items[0].day,end:first.day,channel:first.plan,token:randomUUID()};
+    if(kind==='chart'){
+      task.refs=analysisReports.refs(owner,items);
+      task.gaps=Object.fromEntries(items.map(r=>[r.day,r.gap]));
+    }
+    return reserve(owner,task,items);
+  }
+  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin,earlyLedger,localFinance,placements,details,videos,audience,liveScopes,extended,more){
     const {status,pending,ad,reviews}=inspect(owner);
     const enabled=ad||localFinance;
     if(enabled&&origin){
@@ -358,17 +380,19 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     });
     if(!kinds.length){
       if(dailyOnly)return {ok:true,status:status.days===status.dayCount?'项目日报已核对':'项目日报待重试',pending:status.dayCount-status.days};
-      if(audience===true&&pending.audience.some(v=>liveScopes||!v.scopes))return requestAudience(owner,pending.audience,null,liveScopes);
+      if(audience===true&&pending.audience.some(v=>(extended||v.gap>0)&&(liveScopes||!v.scopes)))return requestAudience(owner,pending.audience,null,liveScopes,extended);
+      if(more&&extended&&!ad&&(pending.chart.length||pending.insights.length))return requestExtra(owner,pending);
+      const extraDue=extended&&!ad?Object.values(status.extra).reduce((n,x)=>n+x.total-x.done,0):0;
       const people=audience?status.audience.total-status.audience.done-status.audience.expired:0;
       const financial=enabled&&(pending.origin.length||status.ledger&&(status.ledger.checked<status.ledger.total||status.ledger.remaining||placements&&status.ledger.channelDue||details&&status.ledger.detailDone<status.ledger.detailCount||videos&&status.ledger.videoDone<status.ledger.videoCount)||status.issues.some(r=>r.kind==='origin'));
-      const count=people+2*status.total-status.hours-status.pairs-status.paused-status.unavailable+(ad?status.dayCount-status.days:0)+Number(!!financial);
+      const count=people+extraDue+2*status.total-status.hours-status.pairs-status.paused-status.unavailable+(ad?status.dayCount-status.days:0)+Number(!!financial);
       const due=settings===true||settings==='status'?status.settingsDue:0;
       const note=due?'设置待补或刷新 '+due+' 个计划':'';
       const paused=status.paused?'保留工作台日报，暂停核对 '+status.paused+' 组':'';
       const unavailable=status.unavailable?'两张素材报表复核均为空，停止自动重试 '+status.unavailable+' 组':'';
       const spent=status.origin?.spent||status.ledger?.first;
       const wallet=!ad&&localFinance&&spent&&spent!==status.first?'账户流水最早消耗 '+spent:'';
-      const summary=[people?'人群待补 '+people+' 组':'',count>people?'明细待重试 '+(count-people)+' 组':'',note,paused,unavailable].filter(Boolean).join(' · ')||'可查明细已核对';
+      const summary=[extraDue?'投放分析待补 '+extraDue+' 组':'',people?'人群待补 '+people+' 组':'',count>people+extraDue?'明细待重试 '+(count-people-extraDue)+' 组':'',note,paused,unavailable].filter(Boolean).join(' · ')||'可查明细已核对';
       return {ok:true,status:[summary,wallet].filter(Boolean).join(' · '),
         pending:count+due,settingsOnly:count===0&&due>0&&status.paused===0};
     }
@@ -428,6 +452,8 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     unlock.run(owner);
     const floor=shift(lastDay(),-748);
     db.prepare("DELETE FROM detail_state WHERE owner=? AND (attempt>0 OR kind='days' OR (kind IN ('supplement','channels','channelDetails','channelVideos') AND day>=?) OR reason='archiveEmpty')").run(owner,floor);
+    db.prepare("DELETE FROM detail_state WHERE owner=? AND kind IN ('chart','insights') AND day>=?").run(owner,floor);
+    db.prepare('DELETE FROM insight_reports WHERE owner=? AND (day>=? OR ?)').run(owner,floor,Number(remove));
     db.prepare('DELETE FROM channel_details WHERE owner=? AND (day>=? OR ?)').run(owner,floor,Number(remove));
     db.prepare("DELETE FROM detail_state WHERE owner=? AND kind='audienceFloor'").run(owner);
     db.prepare('DELETE FROM audience_reports WHERE owner=? AND (day>=? OR ?)').run(owner,floor,Number(remove));
@@ -500,8 +526,9 @@ export function detailSyncStore(db,{write,ingest,delivery}){
   }
   function call(owner,input){
     check(owner&&owner===input.account&&valid(accountOf(owner).account),'桌面授权与账户不一致');
-    if(input.op==='audience')return requestAudience(owner,inspect(owner).pending.audience,input,input.liveScopes===true);
-    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true,input.earlyLedger===true,input.localFinance===true,input.channels===true||input.channels==='status'&&'status',input.channelDetails===true||input.channelDetails==='status'&&'status',input.channelVideos===true||input.channelVideos==='status'&&'status',input.audience===true||input.audience==='status'&&'status',input.liveScopes===true);
+    if(input.op==='extra')return requestExtra(owner,inspect(owner).pending,input);
+    if(input.op==='audience')return requestAudience(owner,inspect(owner).pending.audience,input,input.liveScopes===true,input.extended===true);
+    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true,input.earlyLedger===true,input.localFinance===true,input.channels===true||input.channels==='status'&&'status',input.channelDetails===true||input.channelDetails==='status'&&'status',input.channelVideos===true||input.channelVideos==='status'&&'status',input.audience===true||input.audience==='status'&&'status',input.liveScopes===true,input.extended===true,input.extra===true);
     const t=ticket.get(owner);
     check(t&&t.token===input.token&&t.expires>Date.now(),'明细任务已失效，请重新领取');
     const spec=JSON.parse(t.spec),{kind,start,end,planId,items}=spec;
@@ -509,16 +536,22 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     const title=labels[kind]+(spec.channel?' · '+spec.channel:'')+' · '+start+(start===end?'':' 至 '+end)+(planId?' · 计划 '+planId:'')+(input.reread===true?' · 已重读':'');
     return write(()=>{
       unlock.run(owner);
-      const done=(r,reason)=>{
+      const done=(r,reason,receipt)=>{
         const attempt=reason?r.attempt+1:0;
         save.run(owner,kind,kind==='settings'?'':r.day,r.plan,reason?(r.saved||''):kind==='settings'?String(Date.now()):r.stamp,attempt,
-          reason?Date.now()+retryDelay(attempt):0,reason||'');
+          reason?Date.now()+retryDelay(attempt):0,reason||receipt||'');
       };
       if(input.op==='failed'){
         const reason=typeof input.reason==='string'&&input.reason!=='bothEmpty'&&Object.hasOwn(reasons,input.reason)?input.reason:'report';
         for(const item of items)done(item,reason);
         const minutes=retryDelay(Math.min(...items.map(r=>r.attempt))+1)/60000;
         return record(owner,title+' · '+reasons[reason]+'，'+minutes+' 分钟后可重试');
+      }
+      if(kind==='chart'||kind==='insights'){
+        check(!ad&&input.op==='commit','分析任务操作无效');
+        const fresh=inspect(owner).pending[kind];
+        check(items.every(r=>fresh.some(f=>f.day===r.day&&f.plan===r.plan&&f.stamp===r.stamp)),'分析期间数据已变化');
+        return record(owner,title+analysisReports.commit(owner,spec,input.report,done));
       }
       if(kind==='audience'){
         check(input.op==='commit','人群任务操作无效');
@@ -550,6 +583,10 @@ export function detailSyncStore(db,{write,ingest,delivery}){
             if(part)partial++;else empty++;
           }
           audiences.persist(owner,r,axes||[],count||0,cents||0);
+          if(!ad&&(r.plan==='标准投放'||r.plan.startsWith('移动端'))){
+            if(axes?.some(a=>a.key==='八大人群'&&(r.plan!=='标准投放'||['展示次数','点击次数','转化数'].every(k=>a.rows.every(v=>v.values[k]!=null))))||!count)save.run(owner,'chart',r.day,r.plan,r.stamp,0,0,count?'':'empty');
+            else db.prepare("DELETE FROM detail_state WHERE owner=? AND day=? AND kind='chart' AND plan=?").run(owner,r.day,r.plan);
+          }
           done(r,'');n+=count||0;
         }
         return record(owner,title+' · 读取 '+n+' 条'+(empty?'，复核查空 '+empty+' 天':'')+(partial?'，复核部分覆盖 '+partial+' 天':'')+(confirm?'，待复核 '+confirm+' 天':''));
@@ -892,5 +929,5 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     check(data,'请刷新核对进度');
     return {day,channel,cents:videos?target.cents:part.cents,...JSON.parse(data.report)};
   }
-  return {call,placement,audience:q=>audiences.read(q,inspect),status:owner=>inspect(owner).status,reset,reviewed,checkRecheck,finishRecheck,supplement,reportFields:delivery.reportFields};
+  return {call,placement,insights:q=>analysisReports.read(q,inspect),audience:q=>audiences.read(q,inspect),status:owner=>inspect(owner).status,reset,reviewed,checkRecheck,finishRecheck,supplement,reportFields:delivery.reportFields};
 }

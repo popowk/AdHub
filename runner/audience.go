@@ -215,9 +215,10 @@ func adAudienceDay(ctx context.Context, id, day string) (audienceDay, string) {
 //go:embed audience-local.js
 var localAudienceJS string
 
+func hasGap(t detailTask, d string) bool { _, ok := t.Gaps[d]; return ok }
 func validAudience(t detailTask, ad bool, today time.Time) bool {
 	if t.PlanID != "" || t.Search || len(t.PlanIDs) > 0 || len(t.ProjectIDs) > 0 || len(t.FallbackDays) > 0 || len(t.ReportDays) > 0 ||
-		len(t.Gaps) < 1 || len(t.Gaps) > 4 || t.Gaps[t.Start] < 1 || t.Gaps[t.End] < 1 {
+		len(t.Gaps) < 1 || len(t.Gaps) > 4 || !hasGap(t, t.Start) || !hasGap(t, t.End) {
 		return false
 	}
 	if ad {
@@ -259,7 +260,7 @@ func validAudience(t detailTask, ad bool, today time.Time) bool {
 	}
 	for day, cents := range t.Gaps {
 		d, e := time.Parse(time.DateOnly, day)
-		if e != nil || !d.Before(today) || d.Before(today.AddDate(0, 0, -3651)) || day < t.Start || day > t.End || cents < 1 || cents > 100000000000 {
+		if e != nil || !d.Before(today) || d.Before(today.AddDate(0, 0, -3651)) || day < t.Start || day > t.End || cents < 0 || (cents == 0) != t.Zero || t.Zero && t.Channel != "标准投放" && !ad || cents > 100000000000 {
 			return false
 		}
 	}
@@ -347,7 +348,7 @@ func readAudience(ctx context.Context, a Account, t detailTask) (json.RawMessage
 		}
 		// A local channel's audience can cover just part of the spend.
 		// The server checks it against the plan report on two separate reads.
-		if t.Gaps[d.Day] <= 0 || !d.Empty && (d.Cents < 1 || d.Cents > t.Gaps[d.Day] || t.Channel == "标准投放" && d.Cents != t.Gaps[d.Day]) {
+		if !hasGap(t, d.Day) || !d.Empty && (d.Cents < 0 || !t.Zero && d.Cents == 0 || d.Cents > t.Gaps[d.Day] || t.Channel == "标准投放" && d.Cents != t.Gaps[d.Day]) {
 			return nil, "totals"
 		}
 	}

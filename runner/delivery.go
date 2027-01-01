@@ -115,6 +115,8 @@ type detailTask struct {
     LiveMedia bool
     Scopes map[string]map[string]int64
     Compact bool
+    Zero bool
+    Refs map[string]audienceRow
     Gaps map[string]int64
 }
 
@@ -142,6 +144,8 @@ func (t detailTask) validRange(ad bool,today string) bool {
     if len(t.PlanIDs)!=0{return false}
     if t.LiveMedia&&(t.Kind!="channelDetails"||t.Channel!="直播全域投放"){return false}
     if t.Kind!="audience"&&len(t.Scopes)>0{return false}
+    if t.Kind=="insights"||t.Kind=="chart"{return validExtra(t,ad,when)}
+    if t.Kind!="audience"&&t.Zero||t.Refs!=nil{return false}
     if t.Kind=="audience"{return end.Sub(start)<=30*24*time.Hour&&validAudience(t,ad,when)}
     if t.Kind!="channelDetails"&&t.Channel!=""{return false}
     if t.Kind=="channels"||t.Kind=="channelDetails"||t.Kind=="channelVideos"{
@@ -189,6 +193,7 @@ func detailProblem(msg string) string {
 // left over from another report must never determine the next report.
 func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
     if !t.validFor(a.isAd(),today){return nil,"calendar"}
+    if t.Kind=="insights"||t.Kind=="chart"{return readExtra(ctx,a,t)}
     if t.Kind=="audience"{return readAudience(ctx,a,t)}
     if t.Kind=="origin"||t.Kind=="ledger"{return readFunding(ctx,a,t)}
     if t.Kind=="channels"||t.Kind=="channelDetails"||t.Kind=="channelVideos"{return readChannels(ctx,a,t)}
@@ -312,6 +317,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
 		return postReport(key,[]byte(quote(body)),"detail-sync")
 	}
 	count,repairs,settingBatches,audienceBatches:=0,0,0,0
+    extraBatches:=0
 	for i:=0;i<16 && ctx.Err()==nil;i++{
 		// Leave time to restore the original sort and any temporary columns.
 		end,_:=ctx.Deadline()
@@ -327,16 +333,18 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if !a.isAd()&&remaining>155*time.Second{channelDetails=true}
         var audience any="status"
         if remaining>185*time.Second&&audienceBatches<1{audience=true}
-        r,e:=send(map[string]any{"op":"next","liveScopes":true,"audience":audience,"recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements,"channelDetails":channelDetails,"channelVideos":channelDetails})
+        r,e:=send(map[string]any{"op":"next","extended":true,"extra":!a.isAd()&&remaining>170*time.Second&&extraBatches<2,"liveScopes":true,"audience":audience,"recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements,"channelDetails":channelDetails,"channelVideos":channelDetails})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
 		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task
         if t.Kind=="recheck"{repairs++}
         if t.Kind=="settings"{settingBatches++}
         if t.Kind=="audience"{audienceBatches++}
+        if t.Kind=="chart"||t.Kind=="insights"{extraBatches++}
         data,reason:=readDetail(ctx,a,today,t)
         reread:=false
         retryWindow:=35*time.Second
+        if t.Kind=="chart"||t.Kind=="insights"{retryWindow=170*time.Second}
         if t.Kind=="channels"{retryWindow=95*time.Second}
         if t.Kind=="channelDetails"||t.Kind=="channelVideos"{retryWindow=155*time.Second}
         if len(t.ProjectIDs)>0{retryWindow=50*time.Second}

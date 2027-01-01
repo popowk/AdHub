@@ -781,7 +781,7 @@ document.addEventListener('change',ev=>{
     state.reportWeek=week?{...week,rankPage:0,rankSearch:''}:null;
     state.rankSearch='';state.rankPage=0;
     state.splitTarget='';state.lifeStage='';
-    if(state.route==='people')Object.assign(state,peopleReset);
+    if(state.route==='people')Object.assign(state,peopleReset,{peopleReport:id==='platform'?peopleReset.peopleReport:state.peopleReport});
     state[id]=value;
     if(id==='level')resetDates();
   }else return;

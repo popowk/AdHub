@@ -120,3 +120,37 @@ func TestLiveReportScopes(t *testing.T) {
 		t.Fatal("missing scope")
 	}
 }
+
+func TestExtraScopes(t *testing.T) {
+	d, now := "2026-12-30", "2027-01-01"
+	r := detailTask{Kind: "audience", Start: d, End: d, Token: "r", Gaps: map[string]int64{d: 0}, Channel: "标准投放", Zero: true}
+	if !r.validFor(false, now) || r.validFor(true, now) {
+		t.Fatal("zero")
+	}
+	r.Channel = "巨量广告"
+	if !r.validFor(true, now) {
+		t.Fatal("ad zero")
+	}
+	r.Channel = "移动端线索获取"
+	if r.validFor(false, now) {
+		t.Fatal("misplaced zero")
+	}
+	for _, ch := range []string{"投放单元", "门店分析", "关键词", "搜索词"} {
+		a := detailTask{Kind: "insights", Start: d, End: d, Channel: ch, Token: "x"}
+		if !a.validFor(false, now) || a.validFor(true, now) {
+			t.Fatal(ch)
+		}
+		a.Start = "2026-11-30"
+		if a.validFor(false, now) {
+			t.Fatal("long report")
+		}
+	}
+	a := detailTask{Kind: "chart", Channel: "标准投放", Start: d, End: d, Token: "x", Refs: map[string]audienceRow{d: {Cents: 9}}, Gaps: map[string]int64{d: 9}}
+	if !a.validFor(false, now) || a.validFor(true, now) {
+		t.Fatal("chart")
+	}
+	a.Gaps[d] = 10
+	if a.validFor(false, now) {
+		t.Fatal("mismatch")
+	}
+}

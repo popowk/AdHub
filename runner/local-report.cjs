@@ -671,6 +671,21 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
       await wait(()=>all('input.ovui-input').some(n=>n.value==='分日')&&!busy(),'分日未就绪');
       await pause(600);
     }
+    if(detail?.mode==='unit'){
+      dates();
+      const name='单元',labels=headers(name),state={};
+      const add=missingLocalColumns(labels,dateLabel);
+      requireValue(active(name)&&typeof detail.read==='function'&&add.length&&columnsButton().length===1,'单元报表缺少基础指标');
+      try{
+        await changeColumns(name,labels,add,false,state);
+        return await detail.read();
+      }finally{
+        if(state.applied){
+          await wait(()=>!busy()&&active(name)&&headers(name).length,'单元报表恢复未就绪',11000);
+          await changeColumns(name,labels,add,true,state);
+        }
+      }
+    }
     if(detail){
       requireValue(!history&&!preview&&(filtered||hourly)&&/^\d{4}-\d\d-\d\d$/.test(target.start)&&/^\d{4}-\d\d-\d\d$/.test(target.end)&&
         target.start>=day(-749)&&target.start<=target.end&&target.end<today&&Date.parse(target.end)-Date.parse(target.start)<=6*86400000,'明细日期不符');

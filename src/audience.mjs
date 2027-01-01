@@ -36,7 +36,7 @@ export function verifyAudience(input,task,owner,confirmedCost=()=>false){
   function decode(group,cents,metrics){
     const extra=!ad&&(channel==='标准投放'||channel.startsWith('移动端'))&&group.some(a=>a?.key==='八大人群');
     const expected=extra?[...keys,'八大人群']:keys;
-    check(cents>0&&group.length===expected.length,'人群消耗或维度未对齐');
+    check(cents>=0&&group.length===expected.length,'人群消耗或维度未对齐');
     const kinds=new Set();
     let count=0;
     const axes=group.map(a=>{
@@ -119,6 +119,15 @@ export function verifyAudience(input,task,owner,confirmedCost=()=>false){
     const partial=!ad&&channel!=='标准投放'&&cents>0&&cents<target.gap&&confirmedCost(owner,channel,target,cents);
     check(cents===target.gap||partial,'人群消耗未对齐');
     const {axes,count}=decode(v.axes,cents,allowed[channel]);
+    if(!target.gap){
+      check(task.zero===true&&(ad||channel==='标准投放')&&target.impressions+target.clicks+target.conversions>0,'零消耗缺少日报活动');
+      const active=axes.filter(a=>a.rows.length&&a.key!=='八大人群');
+      check(active.length>0,'缺少活动分组');
+      for(const a of active){
+        for(const [key,n]of [['展示次数',target.impressions],['点击次数',target.clicks],...ad?[['转化数',target.conversions]]:[]])
+          check(a.rows.every(r=>Object.hasOwn(r.values,key))&&total(a.rows,r=>r.values[key])===n,'零消耗活动未对齐');
+      }
+    }
     if(partial)check(axes.filter(a=>a.rows.length&&a.key!=='八大人群').length>=3,'部分覆盖的可核对维度不足');
     return {target,axes,count,cents,partial};
   });
@@ -156,7 +165,7 @@ export function audienceStore(db){
       if(r.residual!==0)continue;
       for(const c of r.channels||[])if(c.detail&&c.cents>0)groups.push({day:r.day,plan:c.channel,gap:c.cents});
     }
-    return groups.concat([...days.values()].filter(v=>v.gap>0)).map(r=>({...r,stamp:basis(r)}));
+    return groups.concat([...days.values()].filter(v=>v.gap||v.impressions||v.clicks||v.conversions)).map(r=>({...r,stamp:basis(r)}));
   }
   function progress(owner,items,map,status,consider){
     const done=new Map(stored.all(owner).map(r=>[rowKey(r.day,r.channel),r]));
@@ -181,7 +190,7 @@ export function audienceStore(db){
         }
       }
       if(receipt?.basis===r.stamp&&prev?.stamp===r.stamp&&!prev.attempt){
-        v.done++;v.rows+=receipt.rows;if(!receipt.rows)v.empty++;else if(receipt.covered<r.gap)v.partial++;
+        r.incomplete=!receipt.rows||receipt.covered!==r.gap;v.done++;v.rows+=receipt.rows;if(!receipt.rows)v.empty++;else if(receipt.covered<r.gap)v.partial++;
       }else if(first&&r.day<first){
         r.expired=first;v.expired++;
       }else consider('audience',r);
@@ -262,14 +271,14 @@ export function audienceStore(db){
       const full=k=>k&&v.n[k]===v.rows?v.values[k]:null;
       const conversions=full(goal),clicks=full('点击次数'),impressions=full('展示次数');
       return {bucket:v.bucket,cost:v.cents/100,share:ratio(v.cents,coverage.matchedCents,100),clicks,impressions,conversions,
-        cpa:conversions?ratio(v.cents,conversions,0.01):null,cvr:conversions!=null?ratio(conversions,clicks,100):null,
+        cpa:conversions&&v.cents?ratio(v.cents,conversions,0.01):null,cvr:conversions!=null?ratio(conversions,clicks,100):null,
         values:Object.fromEntries(Object.keys(v.values).map(k=>[k,full(k)]))};
     }).sort((a,b)=>b.cost-a.cost||a.bucket.localeCompare(b.bucket,'zh'));
     const conversions=items.length&&items.every(r=>r.conversions!=null)?total(items,r=>r.conversions):null;
     const clicks=items.length&&items.every(r=>r.clicks!=null)?total(items,r=>r.clicks):null;
     const cost=coverage.matchedCents/100;
-    const totals={cost,conversions,clicks,cpa:conversions?ratio(cost,conversions):null,cvr:conversions!=null?ratio(conversions,clicks,100):null};
-    coverage.comparable=!!coverage.total&&coverage.present===coverage.total&&!coverage.partial&&!!goal&&conversions!=null;
+    const totals={cost,conversions,clicks,cpa:conversions&&cost?ratio(cost,conversions):null,cvr:conversions!=null?ratio(conversions,clicks,100):null};
+    coverage.comparable=!!cost&&!!coverage.total&&coverage.present===coverage.total&&!coverage.partial&&!!goal&&conversions!=null;
     // A single small bucket or a missing metric is not an efficiency signal.
     const insights=[];
     if(coverage.comparable&&conversions>=10&&items.length>1){

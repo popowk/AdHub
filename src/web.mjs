@@ -123,6 +123,7 @@ export function createWeb(shared,updates){
       }
       if(get)return await store.scoped(q.subject,async()=>{
         const space=spaceOf(q.space);
+        if(path==='/api/insights')return ok(store.detailSync.insights(q));
         if(path==='/api/audience')return ok(store.detailSync.audience(q));
         if(path==='/api/analysis')return ok(store.analysis.read(q,true));
         if(path==='/api/desktop/placement')return ok(store.detailSync.placement(q));
