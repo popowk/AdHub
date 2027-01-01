@@ -47,7 +47,9 @@ async function selectReportDates(target,ui){
     }
     throw Error('日期不在可查询范围');
   }
-  for(let jump=0;jump<5;jump++){
+  // Older ad accounts can predate the standard lookback by several years.
+  // Keep the bounded calendar hops and all per-selection checks.
+  for(let jump=0;jump<14;jump++){
     const start=readDate('开始时间'),end=readDate('结束时间');
     if(start===target.start&&end===target.end)return;
     if(![start,end].every(d=>/^\d{4}-\d\d-\d\d$/.test(d)))throw Error('报表日期未就绪');

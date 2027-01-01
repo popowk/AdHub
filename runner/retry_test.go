@@ -10,6 +10,22 @@ import (
     "testing"
 )
 
+func TestHistoryAndFallbackScope(t *testing.T) {
+    today:="2027-01-01"
+    v:=detailTask{Kind:"pairs",Start:"2024-12-21",End:"2024-12-27",FallbackDays:[]string{"2024-12-22"}}
+    if !v.validRange(true,today)||v.validRange(false,today){t.Fatal("product scope")}
+    v.FallbackDays=append(v.FallbackDays,v.FallbackDays[0])
+    if v.validRange(true,today){t.Fatal("duplicate day")}
+    v.FallbackDays=[]string{"2024-12-28"}
+    if v.validRange(true,today){t.Fatal("out of range")}
+    v=detailTask{Kind:"ledger",Start:"2021-01-01",End:"2021-12-31"}
+    if !v.validRange(true,today)||v.validRange(false,today){t.Fatal("ledger scope")}
+    v.End="2022-01-01"
+    if v.validRange(true,today){t.Fatal("over a year")}
+    v=detailTask{Kind:"origin",Start:"2017-01-02",End:"2026-12-31"}
+    if !v.validRange(true,today)||v.validRange(false,today){t.Fatal("history scope")}
+}
+
 func TestBoundedRetryAndRedactedReceipt(t *testing.T) {
     for _,tc:=range []struct{
         message,reason string

@@ -4,7 +4,9 @@
 async function adReport(account,today,request){
   const {kind,start,end}=request;
   const hours=kind==='hours',pairs=kind==='pairs';
-  const name=pairs?'基础素材报表':'项目报表';
+  const combination=pairs&&request.combination===true;
+  const name=combination?'全部报表':pairs?'基础素材报表':'项目报表';
+  const idColumn=combination?'视频ID':pairs?'素材ID':'项目ID';
   const text=n=>n?.innerText?.trim()||'';
   const all=s=>[...document.querySelectorAll(s)].filter(n=>n.getClientRects().length&&getComputedStyle(n).visibility!=='hidden');
   const clean=n=>text(n).replace(/\s/g,'').replace(/（/g,'(').replace(/）/g,')');
@@ -26,7 +28,7 @@ async function adReport(account,today,request){
   const busy=()=>all('.ovui-spin__block,.ovui-loading__mask,.ovui-loading__spinner,.ovui-loading-mask').length>0;
   const fieldName=k=>k==='开始时间'?'请选择开始日期':'请选择结束日期';
   const readDate=k=>all('input[placeholder="'+fieldName(k)+'"]')[0]?.value;
-  const header=()=>all('.ovui-table__head-wrapper table.ovui-table tr').find(r=>[...r.cells].some(c=>clean(c)===(pairs?'素材ID':'项目ID'))&&[...r.cells].some(c=>clean(c)==='消耗(元)'));
+  const header=()=>all('.ovui-table__head-wrapper table.ovui-table tr').find(r=>[...r.cells].some(c=>clean(c)===idColumn)&&[...r.cells].some(c=>clean(c)==='消耗(元)'));
   const buttons=key=>all('button').filter(n=>clean(n)===key);
   const click=n=>{checkAccount();n.click()};
   const current=()=>readDate('开始时间')===start&&readDate('结束时间')===end;
@@ -64,16 +66,28 @@ async function adReport(account,today,request){
       if(menus.length===1)return menus[0];
     },'巨量广告数据中心账户或报表入口未就绪',24000);
     entry.click();
+    if(combination){
+      const link=await wait(()=>{
+        if(!identity()||busy()||atReport())return;
+        const rows=all('.ovui-table__body-wrapper table tr,table tbody tr').filter(row=>
+          [...row.cells].some(c=>clean(c).replace(/^置顶/,'')==='素材组合报表'));
+        if(rows.length!==1)return;
+        return [...rows[0].querySelectorAll('span,a,div,td')].filter(n=>n.getClientRects().length&&
+          clean(n)==='素材组合报表'&&getComputedStyle(n).cursor==='pointer'&&!n.closest('button,form,[contenteditable=true]')).at(-1);
+      },'素材组合报表入口不明确');
+      assert(identity(),'素材组合报表账户不匹配');
+      link.click();
+    }
     await wait(()=>identity()&&atReport()&&header()&&readDate('开始时间')&&readDate('结束时间')&&!busy(),'巨量广告报表未就绪',24000);
     checkAccount();
     // Data Center opens on 30 days. Activating hourly first triggers a
     // platform error (7-day limit) and can leave the old daily table visible.
     const setRange=(range={start,end})=>selectReportDates(range,{all,click,wait,checkAccount,readDate,fieldName,busy,pause,maxDays:hours?7:30});
-    if(hours&&!current()){
+    if((hours||combination)&&!current()){
       await setRange();
       await wait(()=>current()&&header()&&!busy(),'分时查询日期未就绪');
     }
-    const required=pairs?['素材ID','素材类型','项目ID','时间-天']:['项目ID','时间-天',...hours?['时间-小时']:[]];
+    const required=combination?['视频ID','项目ID','时间-天']:pairs?['素材ID','素材类型','项目ID','时间-天']:['项目ID','时间-天',...hours?['时间-小时']:[]];
     if(enrich||required.some(k=>!labels().includes(k))||!hours&&labels().includes('时间-小时')){
       if(buttons('展开自定义').length===1)click(buttons('展开自定义')[0]);
       const toggle=async(key,on)=>{
@@ -88,8 +102,14 @@ async function adReport(account,today,request){
         await wait(()=>!!header()&&labels().includes(key)===on&&!busy(),'报表维度未就绪');
         await pause(350);
       };
-      if(!hours)await toggle('时间-小时',false);
-      for(const k of required)await toggle(k,true);
+      if(!hours&&labels().includes('时间-小时')){
+        if(combination)restore.push(()=>toggle('时间-小时',true));
+        await toggle('时间-小时',false);
+      }
+      for(const k of required)if(!labels().includes(k)){
+        if(combination)restore.push(()=>toggle(k,false));
+        await toggle(k,true);
+      }
       // Add only project-level labels. Unit bids, targeting dimensions and
       // personal identifiers would change the grain of the report.
       if(enrich)for(const k of extra){
@@ -111,7 +131,7 @@ async function adReport(account,today,request){
       assert(pg(1),'报表分页不完整');click(pg(1));
       await wait(()=>active()==='1'&&!busy(),'报表第一页未就绪');
     }
-    const output=[],seen=new Set(),reportedDays=new Set(),totals=[0,0,0,0];
+    const output=[],seen=new Set(),reportedDays=new Set(),totals=[0,0,0,0],edges=new Map();
     let previous='',grand,expected,columnKey,resized=false,requeried=false;
     for(let page=1;page<=3000;page++){
       if(page>1){
@@ -158,7 +178,8 @@ async function adReport(account,today,request){
       }
       assert(!problem,problem);
       const index=k=>{const i=cols.indexOf(k);assert(i>=0&&cols.lastIndexOf(k)===i,'报表缺少唯一的'+k+'列');return i};
-      const dimensions=pairs?['时间-天','素材类型','素材ID','项目ID','素材名称','素材内容']:['项目ID','项目名称','时间-天',...hours?['时间-小时']:[],...extra];
+      const dimensions=combination?[...required,'标题ID','标题内容','图片ID','图片内容','视频内容']:
+        pairs?['时间-天','素材类型','素材ID','项目ID','素材名称','素材内容']:['项目ID','项目名称','时间-天',...hours?['时间-小时']:[],...extra];
       const dims=cols.slice(0,index('消耗(元)'));
       assert(required.every(k=>dims.includes(k))&&dims.every(k=>dimensions.includes(k)),'报表维度包含额外分组');
       const indices=fields.map(index),values=r=>indices.map((i,j)=>num(r.cells[i],j===0));
@@ -187,20 +208,34 @@ async function adReport(account,today,request){
         const nums=values(r);
         nums.forEach((v,i)=>totals[i]+=v);
         const [cents,impressions,clicks,conversions]=nums;
-        const type=pairs?clean(get('素材类型')):'';
+        const type=combination?'视频':pairs?clean(get('素材类型')):'';
         const isVideo=/^(?:横版|竖版|横屏|竖屏|方版|方形|原生|短)?视频$/.test(type);
         let bucket='';
         if(hours){
           const hit=text(get('时间-小时')).match(/^(\d{4}-\d\d-\d\d)\s+([01]\d|2[0-3]):00(?:\s*[-~至]\s*\2:59)?$/);
           assert(hit&&hit[1]===day,'分时日期或小时无效');bucket=hit[2];
         }
-        const planId=parseID(get('项目ID')),materialId=pairs?parseID(get('素材ID')):'';
-        const key=[day,planId,bucket,materialId,type].join('/');
+        const planId=parseID(get('项目ID')),materialId=pairs?parseID(get(idColumn)):'';
+        const parts=[day,planId,bucket,materialId,type];
+        if(combination)for(const field of ['标题ID','图片ID'])if(cols.includes(field)){
+          const s=clean(get(field));
+          parts.push(!s||s==='-'||s==='--'||s==='0'?'':parseID(get(field)));
+        }
+        const key=parts.join('/');
         assert(!seen.has(key),'重复的日期和对象 ID');seen.add(key);
         // The platform reports spend once for the title and again for the
         // video. Reconcile the complete report first, emit video edges only.
         if(pairs)reportedDays.add(day);
         if(pairs&&!isVideo)continue;
+        if(combination){
+          // Different titles/images can share one video. Sum once per
+          // unique combination, even when they straddle a page boundary.
+          const key=[day,planId,materialId].join('/');
+          if(!edges.has(key))edges.set(key,{day,planId,materialId,cents:0,impressions:0,clicks:0,conversions:0});
+          const edge=edges.get(key);
+          edge.cents+=cents;edge.impressions+=impressions;edge.clicks+=clicks;edge.conversions+=conversions;
+          continue;
+        }
         const label=pairs?'素材名称':'项目名称',name=cols.includes(label)?text(get(label)).slice(0,120):'';
         output.push({day,planId,cents,impressions,clicks,conversions,...hours?{bucket}:{},...pairs?{materialId}:{},
           ...enrich?reportFields(cols,r.cells):{},...name&&name!=='-'?{name}:{}});
@@ -209,7 +244,8 @@ async function adReport(account,today,request){
     }
     assert(seen.size===expected&&totals.every((v,i)=>v===grand[i]||i===0&&Math.abs(v-grand[i])<=Math.floor(expected/2)),'广告报表明细与合计不符');
     checkAccount();assert(current(),'日期已改变');assert(!busy()&&!warning(),warning()||'广告报表未就绪');
-    return {account,kind,start,end,planId:'',rows:output,metric:'转化数',verified:true,empty:expected===0,
+    return {account,kind,start,end,planId:'',rows:combination?[...edges.values()]:output,metric:'转化数',verified:true,empty:expected===0,
+      ...combination?{source:'素材组合报表',dimension:'视频ID'}:{},
       ...pairs?{reportedDays:[...reportedDays]}:{}};
   }catch(e){return {error:e.message.slice(0,90)}}
   finally{for(const undo of restore.reverse())try{checkAccount();await undo()}catch{break}}
