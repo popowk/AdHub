@@ -588,7 +588,7 @@ test('double-empty archive requires a second ticket, a later positive control an
   s.detailSync.reset(owner);assert.equal(status().unavailable,0);
 });
 test('funding extends ad history and keeps account-only spend out of project facts',t=>{
-  const {run,commit,status,read}=open(t,'ad');
+  const {run,commit,status,read,s,owner}=open(t,'ad');
   const take=()=>run({op:'next',origin:true,historyOnly:true}).task;
   const base=status().from;
   for(let i=0;i<25;i++){
@@ -614,4 +614,21 @@ test('funding extends ad history and keeps account-only spend out of project fac
   assert.equal(status().days,784);assert.equal(status().total,1);
   assert.equal(read(planId,'plan',spent).totals.cost,0);
   assert.equal(take(),undefined);
+  const scan=()=>run({op:'next',origin:true,earlyLedger:true,historyOnly:true}).task;
+  const revisit=scan();
+  assert.equal(revisit.kind,'origin');
+  assert.throws(()=>commit(revisit,[],proof),/流水起始日/);
+  assert.throws(()=>commit(revisit,[],{...proof,checkedFrom:revisit.start,spent:shift(spent,1)}),/已有首投/);
+  run({op:'failed',token:revisit.token,reason:'pages'});
+  assert.equal(status().origin.spent,spent);
+  assert.equal(scan(),undefined);
+  const earlier=shift(funded,-500);
+  // A retry requested by the operator can bring forward the second check.
+  s.detailSync.reset(owner,false,true);
+  const verify=scan();
+  commit(verify,[],{...proof,checkedFrom:verify.start,spent:earlier});
+  assert.equal(status().from,earlier);
+  assert.equal(status().ledger.from,earlier);
+  assert.equal(status().ledger.checked,0);
+  assert.equal(scan().kind,'days');
 });

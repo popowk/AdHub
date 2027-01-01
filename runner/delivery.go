@@ -266,7 +266,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if settingBatches<2 {
             if end,ok:=ctx.Deadline();ok&&time.Until(end)>45*time.Second{settings=true}
         }
-        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":a.isAd()&&remaining>105*time.Second})
+        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":a.isAd()&&remaining>155*time.Second,"earlyLedger":true})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
 		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task

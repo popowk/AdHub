@@ -2,6 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {localColumns,missingLocalColumns,confirmedEmpty,selectReportDates,readCheckedRange} from '../runner/local-report.cjs';
 import {shift} from '../src/domain.mjs';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+test('financial history crosses empty years and leap days, preserves gaps on failure and stops on positive spend',async()=>{
+  const script=readFileSync(new URL('../runner/financial-history.js',import.meta.url),'utf8');
+  const first=runInNewContext(script+'\nfirstExpense');
+  const from='2018-01-01',end='2022-01-08',paid={day:'2020-06-07',cents:42};
+  let next=from,n=0;
+  const found=await first(from,end,async(title,a,b)=>{
+    assert.equal(title,'财务流水');assert.equal(a,next);assert.ok(b<=shift(a,364));
+    next=shift(b,1);n++;
+    return a<=paid.day&&b>=paid.day?[paid]:[];
+  });
+  assert.equal(n,3);assert.equal(found,paid);
+  await assert.rejects(first(from,end,async()=>{throw Error('pages')}),/pages/);
+  let last;
+  assert.equal(await first(from,end,async(_,a,b)=>{last=b;return []}),null);
+  assert.equal(last,end);
+});
 
 test('late or duplicate conversions never select cost, another attribution clock or an arbitrary column',()=>{
   const labels=['项目','时间-天','消耗（元）','展示次数','点击次数','线索留资成本(计费时间)'];
