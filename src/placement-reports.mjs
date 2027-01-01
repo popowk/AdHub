@@ -4,10 +4,10 @@ import {audienceGroups} from './audience.mjs';
 
 export const insightChannels=['投放单元','门店分析','关键词','搜索词'];
 const metrics=["消耗(元)","展示次数","点击次数","线索留资数","线索留资数(计费时间)","转化数","表单提交数","确认意向数(计费时间)","预付定金数(计费时间)","私信意向数(计费时间)","短视频图文成交订单数","短视频图文成交金额(元)","总成交订单数","总成交金额(元)","私信留资数","电话接通数","团购线索数"];
-function validateValues(values){
+function validateValues(values,fields=metrics){
   check(values&&typeof values==='object'&&!Array.isArray(values),'报表指标无效');
   for(const [key,value] of Object.entries(values)){
-    check(metrics.includes(key)&&typeof value==='number','报表字段不符');
+    check(fields.includes(key)&&typeof value==='number','报表字段不符');
     num(value,key);
   }
   return values;
@@ -49,11 +49,12 @@ function reference(axes){
 }
 function verifiedChart(axis,ref){
   check(axis?.key==='八大人群'&&Array.isArray(axis.rows)&&(axis.rows.length===9||axis.sparse===true&&axis.rows.length>0&&axis.rows.length<9),'人群图表不全');
-  const names=new Set(audienceGroups);
+  // Use only metrics present in the same day and channel's verified reference.
+  const names=new Set(audienceGroups),fields=Object.keys(ref.values);
   for(const r of axis.rows){
     check(names.delete(r.bucket)&&typeof r.cents==='number','人群名称无效');
     num(r.cents,'消耗');
-    for(const k of Object.keys(validateValues(r.values)))check(Object.hasOwn(ref.values,k),'图表指标未核对');
+    validateValues(r.values,fields);
   }
   check(axis.rows.reduce((n,r)=>n+r.cents,0)===ref.cents,'图表消耗不符');
   for(const k of Object.keys(ref.values)){

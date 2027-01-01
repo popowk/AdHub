@@ -272,6 +272,9 @@ async function readAudienceScope(account,request){
       const roots=all('.ovui-select').filter(n=>/^展示指标[:：]/.test(label(n)));
       return roots.length===1?all('input',roots[0])[0]:null;
     };
+    if(request.chart)for(let i=0;i<10&&(!area()||!chartField());i++){
+      await pause(200);ensure(guard(day),'filter');
+    }
     if(!area()||!chartField())return;
     const entry=chartField().value;
     const change=async k=>{
