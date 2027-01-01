@@ -166,12 +166,15 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
   };
   async function wait(fn,msg,ms=18000){
     const end=Date.now()+ms;
-    do{
+    // A background timer may wake up after the deadline. Check the
+    // current UI once more before failing a column restoration.
+    for(;;){
       const result=fn();
       if(result)return result;
-      await pause(250);
-    }while(Date.now()<end);
-    throw Error(msg);
+      const left=end-Date.now();
+      if(left<=0)throw Error(msg);
+      await pause(Math.min(250,left));
+    }
   }
   const tab=name=>all('.ovui-tabs__tab').find(n=>clean(n)===name);
   const active=name=>tab(name)?.classList.contains('ovui-tabs__tab--active');
@@ -297,7 +300,7 @@ async function collect(account,today,preview=false,history=null,detail=null,narr
     const dialog=await wait(()=>{
       const body=all('.ovui-modal .oc-custom-column-modal-body');
       if(body.length===1&&all('.ovui-modal').length===1)return body[0].closest('.ovui-modal');
-    },'报表指标弹窗未就绪',3500);
+    },restore?'恢复报表列时指标弹窗未就绪':'报表指标弹窗未就绪',restore?10000:3500);
     const boxes=()=>Array.from(dialog.querySelectorAll('.metric-item-checkbox label.ovui-checkbox'));
     const input=b=>b.querySelector('input[type=checkbox]');
     const selected=()=>boxes().filter(b=>input(b)?.checked).map(clean);

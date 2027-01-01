@@ -78,7 +78,7 @@ func TestRunner(t *testing.T){
   }
   for _,kind:=range []string{"hours","joined"}{
    mode,extra,count,cents:="hours","",2,int64(201)
-   if kind=="joined"{mode,extra,count,cents="pairs","&split=1",52,5200}
+   if kind=="joined"{mode,extra,count,cents="pairs","&split=1&slowRestore=1",52,5200}
    if e:=nav(ctx,srv.URL+"/lamp/pc/data2/standard?detail=1&export=1"+extra+"&advid="+id);e!=nil{return e}
    opts:=map[string]any{"start":"2026-10-01","end":"2026-10-06","mode":mode,"exportKind":kind}
    code:="(async()=>{"+collector+"\nreturn collect("+quote(id)+",'2026-12-07',false,null,"+quote(opts)+")})()"
