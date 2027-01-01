@@ -7,15 +7,20 @@ function placementMoney(value){
   if(!Number.isSafeInteger(amount))throw Error('报表金额异常');
   return amount;
 }
-function placementDates(rows,total,count){
+function placementDates(rows,total,count,selectedDay=''){
   const days=new Map(),seen=new Set();
   for(const {day,id,cents} of rows){
     const key=day+'/'+id;
-    if(seen.has(key))throw Error('重复的日期和对象 ID');
+    if(selectedDay&&day!==selectedDay)throw Error('报表日期变化');
+    if(seen.has(key)&&!selectedDay)throw Error('重复的日期和对象 ID');
     seen.add(key);
     if(cents)days.set(day,(days.get(day)||0)+cents);
   }
   if(rows.length!==count||[...days.values()].reduce((a,b)=>a+b,0)!==total)throw Error('明细与合计不符');
+  // The mobile lead list can show the same ID on separate orders. Once
+  // scoped to one day, use only the independently checked daily card total.
+  // The table count, sum of values and summary must all agree with it.
+  if(selectedDay)return total?[{day:selectedDay,cents:total}]:[];
   return [...days].sort().map(([day,cents])=>({day,cents}));
 }
 // Ties at a page boundary can return the same order twice. Discard the
@@ -142,7 +147,7 @@ async function placementReport(account,request){
       previous=JSON.stringify(data.entries);rows.push(...data.entries);
       if(rows.length>=count)break;
     }
-    return placementDates(rows,total,count);
+    return placementDates(rows,total,count,range.start===range.end?range.start:'');
   }
   const parts=[],remaining={...gaps};
   async function add(channel,cardOnly=false){

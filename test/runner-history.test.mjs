@@ -246,3 +246,14 @@ test('channel pagination discards repeated orders, checks disjoint subranges and
   await assert.rejects(read(range,97,async v=>v.start===v.end?31:62,collect),/合计/);
   await assert.rejects(read(range,93,async()=>31,async()=>{throw Error('身份')}),/身份/);
 });
+
+test('one-day mobile summary requires the selected day, row count, table sum and independent card amount',()=>{
+  const code=readFileSync(new URL('../runner/local-channels.js',import.meta.url),'utf8');
+  const dates=runInNewContext(code+'\nplacementDates'),day='2026-05-16';
+  const rows=[{day,id:'12345',cents:42},{day,id:'12345',cents:11}];
+  assert.throws(()=>dates(rows,53,2),/重复/);
+  assert.throws(()=>dates(rows,53,1,day),/合计/);
+  assert.throws(()=>dates(rows,55,2,day),/合计/);
+  assert.throws(()=>dates(rows,53,2,'2026-05-15'),/日期/);
+  assert.deepEqual(JSON.parse(JSON.stringify(dates(rows,53,2,day))),[{day,cents:53}]);
+});
