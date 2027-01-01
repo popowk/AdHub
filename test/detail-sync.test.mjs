@@ -632,3 +632,19 @@ test('funding extends ad history and keeps account-only spend out of project fac
   assert.equal(status().ledger.checked,0);
   assert.equal(scan().kind,'days');
 });
+test('a completely blank ad project history still checks earlier funding and keeps account spend separate',t=>{
+  const {run,commit,status}=open(t,'ad');
+  const take=()=>run({op:'next',earlyLedger:true,origin:true,historyOnly:true}).task;
+  for(let i=0;i<25;i++)commit(take(),[],{empty:true});
+  assert.equal(status().first,'');
+  const old=shift(status().from,-10),f=take();
+  assert.equal(f.kind,'origin');
+  commit(f,[],{source:'充值记录',empty:true,checkedFrom:f.start,spent:old,ledger:'财务流水',cents:72});
+  const d=take();assert.equal(d.start,old);commit(d,[],{empty:true});
+  const a=take();assert.equal(a.kind,'ledger');assert.equal(a.start,old);
+  commit(a,[{day:old,cents:72}],{source:'财务流水'});
+  for(let i=0;i<2;i++)commit(take(),[],{empty:true,source:'财务流水'});
+  assert.equal(take(),undefined);
+  assert.equal(status().ledger.checked,759);assert.equal(status().ledger.rows.length,1);
+  assert.equal(status().total,0);assert.equal(status().first,'');
+});

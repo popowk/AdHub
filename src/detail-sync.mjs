@@ -147,12 +147,14 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       for(let day=through;day>=from;day=shift(day,-1))consider('days',{day,plan:''});
       // Only ask once after the standard history has been checked. Do not
       // assume that funding is spend, or move the local product's date cap.
-      if(!origin&&status.first&&status.days>=749)consider('origin',{day:'',plan:''});
+      if(!origin&&status.days>=749)consider('origin',{day:'',plan:''});
       // A financial daily is an account-level observation, never a project.
       // Keep it out of facts, CPA calculations and hourly/creative queues.
       const first=[origin?.funded,origin?.spent].filter(Boolean).sort()[0];
-      if(first&&first<status.first){
-        const last=shift(status.first,-1);
+      // An account can have wallet spend but no projects in the data
+      // center. Freeze the end of this one-time search at the receipt date.
+      const last=status.first?shift(status.first,-1):origin?.through;
+      if(first&&first<=last){
         const ledger=status.ledger={from:first,through:last,checked:0,total:span(first,last),rows:[]};
         for(let day=first;day<=last;day=shift(day,365)){
           const end=[last,shift(day,364)].sort()[0],prior=map.get('ledger/'+day+'/');
