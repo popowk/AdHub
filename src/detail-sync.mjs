@@ -282,7 +282,10 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       const note=due?'设置待补或刷新 '+due+' 个计划':'';
       const paused=status.paused?'保留工作台日报，暂停核对 '+status.paused+' 组':'';
       const unavailable=status.unavailable?'两张素材报表复核均为空，停止自动重试 '+status.unavailable+' 组':'';
-      return {ok:true,status:[count?'明细待重试 '+count+' 组':'',note,paused,unavailable].filter(Boolean).join(' · ')||'可查明细已核对',
+      const spent=status.origin?.spent||status.ledger?.first;
+      const wallet=!ad&&localFinance&&spent&&spent!==status.first?'账户流水最早消耗 '+spent:'';
+      const summary=[count?'明细待重试 '+count+' 组':'',note,paused,unavailable].filter(Boolean).join(' · ')||'可查明细已核对';
+      return {ok:true,status:[summary,wallet].filter(Boolean).join(' · '),
         pending:count+due,settingsOnly:count===0&&due>0&&status.paused===0};
     }
     const kind=kinds[0],candidates=pending[kind],first=firstOf(kind);

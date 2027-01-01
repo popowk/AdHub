@@ -140,9 +140,9 @@ func syncLocal(ctx context.Context, a Account, today string, preview bool, send 
 		h = part.History
 		logLine(fmt.Sprintf("本地推 · %s · %s · 已核对 %d / %d 天", a.label(), part.Status, h.Checked, h.Days))
 	}
-	label := "未见正消耗"
+	label := "标准投放未见正消耗"
 	if h.First != "" {
-		label = "最早消耗 " + h.First
+		label = "标准投放最早消耗 " + h.First
 	}
 	if h.Next != nil {
 		label += " · 下次继续"

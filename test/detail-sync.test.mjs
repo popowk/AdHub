@@ -678,7 +678,7 @@ test('local financial history checks the paired account and never treats credits
   assert.equal(status().total,0);
 });
 test('local wallet crosses old empty years without extending the project picker or retrying confirmed empty reports',t=>{
-  const {s,commit,status,take,task,proof,history,through,send,empty,read}=localHistory(t);
+  const {s,commit,status,take,task,proof,history,through,send,empty,read,run}=localHistory(t);
   const spent=shift(through,-760),funded=shift(through,-40);
   commit(task,[],{...proof,empty:false,success:true,funded,spent,ledger:'财务流水',cents:9});
   const v={...financial,source:'财务流水'},paid={day:spent,cents:9};
@@ -700,6 +700,7 @@ test('local wallet crosses old empty years without extending the project picker 
     assert.throws(()=>send({...data,...bad}));
   assert.equal(send(data).written,0);assert.throws(()=>send(data));
   assert.equal(take(),undefined);assert.equal(status().ledger.remaining,0);assert.equal(status().ledger.rows[1].compared,true);
+  assert.ok(run({op:'next',localFinance:true}).status.includes('账户流水最早消耗 '+spent));
   assert.equal(status().total,0);assert.equal(status().first,'');
   assert.deepEqual(s.desktop.list()[0].history,history);
 });
