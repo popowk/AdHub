@@ -108,12 +108,12 @@ async function financialHistory(id,request,enter){
       }
       return {n,rows};
     };
-    const stable=async p=>{
+    const stable=async(p,ready=()=>true)=>{
       let previous='',at=0;
       return wait(()=>{
         if(page()&&page()!==p)return;
         const s=snapshot();
-        if(!s){previous='';return}
+        if(!s||!ready(s)){previous='';return}
         const key=JSON.stringify(s);
         if(key!==previous){previous=key;at=Date.now();return}
         if(Date.now()-at>=(s.n?400:1600))return s;
@@ -130,9 +130,11 @@ async function financialHistory(id,request,enter){
         assert(buttons.length===1,'财务分页不完整');
         click(buttons[0]);await pause(750);
       }
-      const result=pages===1?first:await stable(p);
-      assert(result.n===first.n&&result.rows.length===(p===pages?first.n-size*(pages-1):size)&&
-        (pages===1||page()===p&&JSON.stringify(previous)!==JSON.stringify(result)),'财务翻页不完整');
+      // The highlighted page can change before the old rows disappear.
+      const expected=p===pages?first.n-size*(pages-1):size;
+      const result=pages===1?first:await stable(p,s=>page()===p&&s.n===first.n&&s.rows.length===expected&&
+        JSON.stringify(previous)!==JSON.stringify(s));
+      assert(result.n===first.n&&result.rows.length===expected,'财务翻页不完整');
       if(pages>1)assert(p===pages?result.rows[0].day<=first.rows.at(-1).day:result.rows.at(-1).day>=previous.rows[0].day,'财务翻页日期重叠');
       previous=result;
       for(const r of [...result.rows].reverse())if(r.cents>0){
@@ -163,10 +165,20 @@ async function financialHistory(id,request,enter){
     }
     assert(kind==='origin','首投任务不匹配');
     const [first]=await read('充值记录',start,end);
-    result.source='充值记录';
-    if(!first)return {...result,empty:true};
-    const lo=move(first.day,-330),hi=move(first.day,30);
-    const [spent]=await read('财务流水',lo<start?start:lo,hi>end?end:hi);
-    return {...result,funded:first.day,success:true,...spent?{ledger:'财务流水',spent:spent.day,cents:spent.cents}:{}};
+    const spent=await firstExpense(start,end,read);
+    return {...result,source:'充值记录',checkedFrom:start,...first?{funded:first.day,success:true}:{empty:true},
+      ...spent?{ledger:'财务流水',spent:spent.day,cents:spent.cents}:{}};
   }catch(e){return {error:e.message.slice(0,80)}}
+}
+
+// Transfers and grants can fund spend years before the first successful
+// recharge. Empty years establish coverage, never a stopping condition.
+async function firstExpense(start,end,read){
+  const move=(day,n)=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10);
+  for(let day=start;day<=end;day=move(day,365)){
+    const through=move(day,364);
+    const [spent]=await read('财务流水',day,through>end?end:through);
+    if(spent)return spent;
+  }
+  return null;
 }
