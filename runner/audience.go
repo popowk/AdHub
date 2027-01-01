@@ -136,7 +136,7 @@ func readAdAudienceAxis(file string) (audienceAxis, error) {
 	return a, nil
 }
 
-func adAudienceDay(ctx context.Context, id, day string) (audienceDay, string) {
+func adAudienceDay(ctx context.Context, id, day string, zero bool) (audienceDay, string) {
 	result := audienceDay{Day: day, Axes: []audienceAxis{}}
 	tmp, e := os.MkdirTemp("", "adhub-audience-")
 	if e != nil {
@@ -147,12 +147,16 @@ func adAudienceDay(ctx context.Context, id, day string) (audienceDay, string) {
 		return result, "report"
 	}
 	defer detailDownloads(ctx, "")
-	p, reason := adAudienceView(ctx, id, day, "download")
+	mode := "download"
+	if zero {
+		mode = "downloadZero"
+	}
+	p, reason := adAudienceView(ctx, id, day, mode)
 	if reason != "" {
 		return result, reason
 	}
 	result.Cents = p.Cents
-	if p.Empty {
+	if p.Empty && !zero {
 		result.Empty = true
 		return result, ""
 	}
@@ -286,7 +290,7 @@ func readAudience(ctx context.Context, a Account, t detailTask) (json.RawMessage
 		sort.Sort(sort.Reverse(sort.StringSlice(dates)))
 		var days []audienceDay
 		for _, day := range dates {
-			data, reason := adAudienceDay(ctx, id, day)
+			data, reason := adAudienceDay(ctx, id, day, t.Zero)
 			if t.Compact && reason == "calendar" {
 				if p, issue := adAudienceView(ctx, id, day, "boundary"); issue == "" && p.First > day && p.Previous != "" {
 					return json.RawMessage(quote(map[string]any{"kind": "audience", "platform": "ad", "account": id, "channel": t.Channel, "verified": true,

@@ -73,6 +73,10 @@ func TestRawAudienceSheet(t *testing.T) {
 	if e != nil || a.Key != "性别" || len(a.Rows) != 1 || a.Rows[0].Cents != 314 || a.Rows[0].Values["转化数"] != 1 {
 		t.Fatalf("bad sheet %v", e)
 	}
+	zero, err := check(strings.Replace(b.String(), "3.14", "0.00", 1))
+	if err != nil || len(zero.Rows) != 1 || zero.Rows[0].Cents != 0 || zero.Rows[0].Values["展示次数"] != 12 {
+		t.Fatal("lost export activity on a zero spend day")
+	}
 	for _, k := range [][2]string{{"性别", "名称"}, {"3.14", "3.149"}, {"<v>12", "<f>6+6</f><v>12"}, {"转化数", "点击数"}} {
 		if _, e := check(strings.Replace(b.String(), k[0], k[1], 1)); e == nil {
 			t.Fatal("accepted invalid sheet")
