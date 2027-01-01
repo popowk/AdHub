@@ -136,6 +136,28 @@ test('overlapping pages are re-read as disjoint halves and acknowledged as one w
   assert.equal(attempts,4);
 });
 
+test('retry a dense month down to disjoint single days and reject any remaining duplicate or metric drift',async()=>{
+  const range={start:'2025-12-31',end:'2026-01-29'};
+  const dates=Array.from({length:30},(_,i)=>shift(range.start,i));
+  const load=async r=>{
+    assert(r.end<=shift(r.start,4));
+    if(r.start!==r.end)throw Error('重复的日期和对象 ID');
+    return {...r,backfill:true,account:'12345',today:'2026-12-29',metric:'转化数',
+      project:[{day:r.start,objectId:'55555'}],video:[]};
+  };
+  const whole=await readCheckedRange(range,load,true);
+  assert.deepEqual(whole.project.map(r=>r.day),dates);
+  assert.equal(whole.end,range.end);
+  await assert.rejects(readCheckedRange(range,async r=>{
+    if(r.start===range.end)throw Error('重复的日期和对象 ID');
+    return load(r);
+  },true),/重复/);
+  await assert.rejects(readCheckedRange(range,async r=>{
+    const row=await load(r);
+    return r.start===range.end?{...row,metric:'线索留资数(计费时间)'}:row;
+  },true),/分段报表/);
+});
+
 test('historical hour lookups never request 30 days even while bridging old calendar ranges',async()=>{
   const p=picker('2026-12-23','2026-12-29',true);
   const target={start:'2024-12-10',end:'2024-12-16'};

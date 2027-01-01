@@ -91,20 +91,24 @@ function confirmedEmpty(all,clean){
 
 // Split only a rejected read, never an unacknowledged write. Both smaller
 // ranges must independently reconcile before returning one original window.
-async function readCheckedRange(range,load,depth=0){
-  try{return await load(range)}
-  catch(error){
-    if(depth>=2||range.start===range.end||!['重复的日期和对象 ID','明细数量与汇总不符','翻页期间汇总有变化，等待重新核对'].includes(error.message))throw error;
-    const first=Date.parse(range.start)/86400000,last=Date.parse(range.end)/86400000;
-    const mid=Math.floor((first+last)/2),iso=d=>new Date(d*86400000).toISOString().slice(0,10);
-    const left=await readCheckedRange({start:range.start,end:iso(mid)},load,depth+1);
-    const right=await readCheckedRange({start:iso(mid+1),end:range.end},load,depth+1);
-    if(left.account!==right.account||left.today!==right.today||left.start!==range.start||left.end!==iso(mid)||
-       right.start!==iso(mid+1)||right.end!==range.end||!left.backfill||!right.backfill||
-       left.metric&&right.metric&&left.metric!==right.metric)throw Error('分段报表账户、日期或口径变化');
-    return {...left,end:range.end,empty:left.empty&&right.empty,metric:left.metric||right.metric,
-      project:left.project.concat(right.project),video:left.video.concat(right.video)};
+async function readCheckedRange(range,load,narrow=false,depth=0){
+  const first=Date.parse(range.start)/86400000,last=Date.parse(range.end)/86400000;
+  // After a rejected large read, skip the already failed large pages.
+  // Five halvings cover any legal 30-day window down to a single date.
+  if(!narrow||last-first<5){
+    try{return await load(range)}
+    catch(error){
+      if(depth>=(narrow?5:2)||range.start===range.end||!['重复的日期和对象 ID','明细数量与汇总不符','翻页期间汇总有变化，等待重新核对'].includes(error.message))throw error;
+    }
   }
+  const mid=Math.floor((first+last)/2),iso=d=>new Date(d*86400000).toISOString().slice(0,10);
+  const left=await readCheckedRange({start:range.start,end:iso(mid)},load,narrow,depth+1);
+  const right=await readCheckedRange({start:iso(mid+1),end:range.end},load,narrow,depth+1);
+  if(left.account!==right.account||left.today!==right.today||left.start!==range.start||left.end!==iso(mid)||
+     right.start!==iso(mid+1)||right.end!==range.end||!left.backfill||!right.backfill||
+     left.metric&&right.metric&&left.metric!==right.metric)throw Error('分段报表账户、日期或口径变化');
+  return {...left,end:range.end,empty:left.empty&&right.empty,metric:left.metric||right.metric,
+    project:left.project.concat(right.project),video:left.video.concat(right.video)};
 }
 
 // Header cells and values can arrive after the IDs and dates. Do not infer a
@@ -147,7 +151,7 @@ function missingLocalColumns(labels,dateLabel,preferred){
 }
 
 // Runs in a separate Chromium world on the visible standard report.
-async function collect(account,today,preview=false,history=null,detail=null){
+async function collect(account,today,preview=false,history=null,detail=null,narrow=false){
   const visible=n=>n&&n.getClientRects().length>0&&getComputedStyle(n).visibility!=='hidden';
   const all=s=>Array.from(document.querySelectorAll(s)).filter(visible);
   const text=n=>n?.innerText?.trim()||'';
@@ -532,7 +536,7 @@ async function collect(account,today,preview=false,history=null,detail=null){
         ...(history?{backfill:true}:{}),empty,metric:project.metric||video.metric,project:project.rows,video:video.rows,
         ...(preview&&!empty?{preview:{project:project.totals,video:video.totals}}:{})};
     };
-    return await (history?readCheckedRange(target,load):load(target));
+    return await (history?readCheckedRange(target,load,narrow):load(target));
   }catch(e){return {error:((e.level?e.level+'报表 · ':'')+e.message).slice(0,90)}}
 }
 module.exports={localColumns,missingLocalColumns,accountFrom,reportURL,collect,confirmedEmpty,selectReportDates,readCheckedRange,reportFields};

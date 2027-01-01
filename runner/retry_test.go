@@ -40,6 +40,25 @@ func TestBoundedRetryAndRedactedReceipt(t *testing.T) {
     }
     if retryDetail("identity")||retryDetail("calendar")||!retryDetail("conversion")||!retryDetail("project")||detailProblem("未匹配唯一项目")!="project"{t.Fatal("detail retry")}
 }
+func TestNarrowOnlyAfterHistoryPageFailure(t *testing.T) {
+    for _,tc:=range []struct{message string; history,narrow bool}{
+        {"项目报表 · 重复的日期和对象 ID",true,true},
+        {"报表读取中断或超时",true,true},
+        {"报表指标值未加载",true,false},
+        {"项目报表 · 重复的日期和对象 ID",false,false},
+    }{
+        var period *reportRange
+        if tc.history{period=&reportRange{Start:"2025-12-31",End:"2026-01-29"}}
+        calls:=0
+        _,trace,err:=readVerified(context.Background(),false,period,func(ctx context.Context,_ bool)(json.RawMessage,error){
+            calls++
+            if (ctx.Value(narrowHistory{})==true)!=(calls==2&&tc.narrow){t.Fatal(tc,calls)}
+            if calls==1{return nil,errors.New(tc.message)}
+            return json.RawMessage("{}"),nil
+        },func(context.Context,int)bool{return true})
+        if err!=nil||calls!=2||trace.Attempts!=2{t.Fatal(err,calls,trace)}
+    }
+}
 func TestRecheckTaskAndAlternateAdDaily(t *testing.T) {
     const day="2026-10-08"
     const today="2026-10-09"
