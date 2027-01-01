@@ -66,14 +66,14 @@ async function placementReport(account,request){
     if(tab)ensure(active(tab),'投放报表分页条件变化');
   };
   const menu=key=>all('span.oc-typography-value-int').filter(n=>clean(n)===key&&!n.closest('form,button,[contenteditable=true],table'));
-  const open=async(key,target)=>{
+  const open=async(key,target,video=false)=>{
     tab='';
     await wait(ownsReport,'投放账户未核对');
     await wait(()=>menu(key).length===1,'投放报表入口未就绪');
     await pause(700);
     checkAccount();menu(key)[0].click();
-    path=base+target;
-    await wait(()=>ownsReport()&&readDate('开始时间')&&readDate('结束时间')&&!busy(),'投放报表未就绪');
+    path=(video?'/lamp/pc/':base)+target;
+    await wait(()=>ownsReport()&&(video||readDate('开始时间')&&readDate('结束时间'))&&!busy(),'投放报表未就绪');
     await pause(900);checkAccount();
   };
   const card=()=>{
@@ -175,6 +175,17 @@ async function placementReport(account,request){
     parts.push({channel,total,rows});
   }
   try{
+    if(request.kind==='channelVideos'){
+      const days=await placementVideos(request,{all,text,clean,ensure,wait,stable,checkAccount,open,pause});
+      checkAccount();
+      return {account,start,end,kind:request.kind,platform:'local',verified:true,days};
+    }
+    if(request.kind==='channelDetails'){
+      const days=await placementDetail(request,{all,text,clean,ensure,wait,busy,readDate,card,stable,guard,open,
+        choose,tabs,active,checkAccount,pause});
+      checkAccount();
+      return {account,start,end,kind:request.kind,channel:request.channel,platform:'local',verified:true,days};
+    }
     await open('移动端','mobile');
     for(const name of ['门店投放','直播投放','内容加热','线索获取']){
       tab='';checkAccount();

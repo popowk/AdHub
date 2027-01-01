@@ -124,6 +124,7 @@ export function createWeb(shared,updates){
       if(get)return await store.scoped(q.subject,async()=>{
         const space=spaceOf(q.space);
         if(path==='/api/analysis')return ok(store.analysis.read(q,true));
+        if(path==='/api/desktop/placement')return ok(store.detailSync.placement(q));
         if(path==='/api/desktop/differences')return ok(store.desktop.differences.list(q));
         if(path==='/api/adjustments/targets')return ok(store.adjustments.targets(space));
         if(path==='/api/adjustments')return ok(store.adjustments.list(q,true));

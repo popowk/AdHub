@@ -242,6 +242,39 @@ try{
   await subjects.click('[data-act=manage-ocean-remove-login]');
   await subjects.locator('.login-cards').filter({hasText:'3 个广告账户待关联'}).waitFor({timeout:9000});
   console.log('Passed: login notes, empty advertisers, mobile editor, multi-subject membership and reload');
+  // Keep the full hourly and media payload out of the dashboard until
+  // the operator opens a checked day for this advertiser.
+  {
+    const day=new Date(Date.now()+8*3600000-86400000).toISOString().slice(0,10);
+    const channel='门店全域投放',basis='120/0/120',totals={全域成交订单数:2,'全域成交金额(元)':800};
+    const plan={id:'9000000000000000001',cents:120,values:totals};
+    const save=(kind,d,stamp,plan='')=>db.prepare("INSERT INTO detail_state VALUES(?,?,?,?,?,0,0,'')")
+      .run(ids[0],kind,d,plan,typeof stamp==='string'?stamp:JSON.stringify(stamp));
+    save('origin','',{checkedFrom:day,spent:day,through:day});
+    save('ledger',day,{end:day,rows:[{day,cents:120}]});
+    save('supplement',day,'120/0');
+    save('channels',day,{basis:'120/0',channels:[{channel,cents:120}]});
+    save('channelDetails',day,{basis,summary:{daily:1,hours:1,media:1,mediaCents:100,totals}},channel);
+    db.prepare('INSERT INTO channel_details VALUES(?,?,?,?,?)').run(ids[0],day,channel,basis,JSON.stringify({
+      daily:[plan],hours:[{...plan,hour:9}],media:[{cents:100,type:'团购卡',values:totals}]}));
+    save('channelVideos',day,{basis:'120/0',summary:{count:1,cents:100}});
+    db.prepare('INSERT INTO channel_details VALUES(?,?,?,?,?)').run(ids[0],day,'账户视频分析','120/0',JSON.stringify({
+      rows:[{id:'9000000000000000002',cents:100,impressions:20,clicks:10,conversions:3,plays:18}]}));
+    await subjects.reload();
+    await subjects.locator('details.sync-log > summary').filter({hasText:'账户财务核对'}).click({timeout:9000});
+    await subjects.getByRole('button',{name:'查看视频分析'}).click();
+    await subjects.locator('#account-videos').getByText(/播放 18 · 转化 3/).waitFor({timeout:7500});
+    await subjects.locator('#account-videos').getByRole('button',{name:'完成'}).click();
+    await subjects.locator('[data-act=manage-ocean-placement][data-channel=门店全域投放]').click();
+    const report=subjects.locator('#placement-report');
+    await report.getByText(/与渠道相差 ¥0.20/).waitFor({timeout:7500});
+    await report.getByText('分时 · 1 条',{exact:true}).click();
+    assert.match(await report.innerText(),/09:00 · 计划 ID 9000000000000000001/);
+    assert(await subjects.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await report.getByRole('button',{name:'完成'}).click();
+    for(const name of ['channel_details','detail_state'])db.prepare('DELETE FROM '+name+' WHERE owner=?').run(ids[0]);
+    console.log('Passed: mobile channel drilldown and original hourly conversion metrics');
+  }
   const differenceDay='2026-12-22',plan='9000000000000000001';
   const numbers={cents:9012,impressions:2900,clicks:76,conversions:5};
   db.prepare("INSERT INTO facts(space,level,platform,account,day,objectId,name,cents,impressions,clicks,conversions) VALUES('live','plan','local',?,?,?,?,?,?,?,?)")

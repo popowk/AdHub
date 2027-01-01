@@ -97,6 +97,12 @@ var financialScript string
 //go:embed local-channels.js
 var channelScript string
 
+//go:embed local-placement.js
+var placementScript string
+
+//go:embed local-videos.js
+var placementVideoScript string
+
 type detailTask struct {
 	Kind, Start, End, PlanID, Token string
     PlanIDs []string
@@ -105,6 +111,7 @@ type detailTask struct {
     ReportDays map[string]string
     Search bool
     LocalFinance bool
+    Channel string
     Gaps map[string]int64
 }
 
@@ -130,7 +137,16 @@ func (t detailTask) validRange(ad bool,today string) bool {
 	}
 	if t.Kind=="settings"{return t.validPlans() && end.Sub(start)<=29*24*time.Hour}
     if len(t.PlanIDs)!=0{return false}
-    if t.Kind=="channels"{
+    if t.Kind!="channelDetails"&&t.Channel!=""{return false}
+    if t.Kind=="channels"||t.Kind=="channelDetails"||t.Kind=="channelVideos"{
+        if t.Kind=="channelVideos"&&end.Sub(start)>6*24*time.Hour{return false}
+        if t.Kind=="channelDetails"{
+            switch t.Channel{
+            case "移动端门店投放","移动端直播投放","移动端内容加热","移动端线索获取","门店全域投放","直播全域投放":
+            default:return false
+            }
+            if end.Sub(start)>6*24*time.Hour{return false}
+        }
         if ad||!t.LocalFinance||t.PlanID!=""||start.Before(when.AddDate(0,0,-749))||end.Sub(start)>29*24*time.Hour||len(t.Gaps)<1||len(t.Gaps)>30{return false}
         for d,cents:=range t.Gaps{
             if _,err:=time.Parse(time.DateOnly,d);err!=nil||d<t.Start||d>t.End||cents<1||cents>100000000000{return false}
@@ -168,7 +184,7 @@ func detailProblem(msg string) string {
 func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
     if !t.validFor(a.isAd(),today){return nil,"calendar"}
     if t.Kind=="origin"||t.Kind=="ledger"{return readFunding(ctx,a,t)}
-    if t.Kind=="channels"{return readChannels(ctx,a,t)}
+    if t.Kind=="channels"||t.Kind=="channelDetails"||t.Kind=="channelVideos"{return readChannels(ctx,a,t)}
     if t.Kind=="settings"{
         page:=querySettings
         if t.Search{page=querySearchSettings}
@@ -181,14 +197,16 @@ func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.Ra
 func readChannels(ctx context.Context,a Account,t detailTask)(json.RawMessage,string){
     if a.isAd()||!a.confirmed(){return nil,"identity"}
     if openReportDocument(ctx,dataPage(a),"本地推报表")!=nil{return nil,"loading"}
-    query:=map[string]any{"start":t.Start,"end":t.End,"gaps":t.Gaps}
-    script:="(async()=>{"+collector+"\n"+channelScript+"\nreturn placementReport("+quote(a.ID)+","+quote(query)+")})()"
+    query:=map[string]any{"start":t.Start,"end":t.End,"gaps":t.Gaps,"kind":t.Kind,"channel":t.Channel}
+    script:="(async()=>{"+collector+"\n"+channelScript+"\n"+placementScript+"\n"+placementVideoScript+"\nreturn placementReport("+quote(a.ID)+","+quote(query)+")})()"
     var raw json.RawMessage
     if evaluate(ctx,script,&raw,170*time.Second)!=nil{return nil,"timeout"}
-    var r struct{Account,Platform,Start,End,Kind,Error string;Verified bool}
-    if len(raw)>65536||json.Unmarshal(raw,&r)!=nil{return nil,"report"}
+    var r struct{Account,Platform,Start,End,Kind,Channel,Error string;Verified bool}
+    limit:=65536
+    if t.Kind=="channelDetails"||t.Kind=="channelVideos"{limit=4<<20}
+    if len(raw)>limit||json.Unmarshal(raw,&r)!=nil{return nil,"report"}
     if r.Error!=""{return nil,detailProblem(r.Error)}
-    if !r.Verified||r.Account!=a.ID||r.Platform!="local"||r.Kind!=t.Kind||r.Start!=t.Start||r.End!=t.End{return nil,"identity"}
+    if !r.Verified||r.Account!=a.ID||r.Platform!="local"||r.Kind!=t.Kind||r.Channel!=t.Channel||r.Start!=t.Start||r.End!=t.End{return nil,"identity"}
     return raw,""
 }
 func readFunding(ctx context.Context,a Account,t detailTask)(json.RawMessage,string){
@@ -298,7 +316,9 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         }
         var placements any="status"
         if !a.isAd()&&remaining>95*time.Second{placements=true}
-        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements})
+        var channelDetails any="status"
+        if !a.isAd()&&remaining>155*time.Second{channelDetails=true}
+        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements,"channelDetails":channelDetails,"channelVideos":channelDetails})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
 		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task
@@ -308,6 +328,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         reread:=false
         retryWindow:=35*time.Second
         if t.Kind=="channels"{retryWindow=95*time.Second}
+        if t.Kind=="channelDetails"||t.Kind=="channelVideos"{retryWindow=155*time.Second}
         if len(t.ProjectIDs)>0{retryWindow=50*time.Second}
         if time.Until(end)>retryWindow&&t.Kind!="settings"&&retryDetail(reason)&&waitRetry(ctx,1){
             logLine(fmt.Sprintf("重读 %s %s 至 %s · %s",t.Kind,t.Start,t.End,reason))

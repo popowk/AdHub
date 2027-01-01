@@ -45,7 +45,7 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         <span class="${l.status.startsWith('同步失败')?'rp-warning':''}">${e(l.status)}</span>
         ${l.details.map(d=>`<p class="note">${e(d)}</p>`).join('')}</div>`).join('')}</div></details>`;
   }
-  function localFinanceNote(d,earliest){
+  function localFinanceNote(d,earliest,owner){
     const {origin:o,ledger:l}=d;
     if(!o)return '';
     const deposits=[o.funded?'首笔有效充值 '+o.funded:'未查到直接充值',o.transferred&&'首次转入 '+o.transferred,o.deposited&&'首次净存入 '+o.deposited].filter(Boolean);
@@ -55,6 +55,22 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
     const totals=new Map();
     for(const r of diffs)for(const c of r.channels||[])totals.set(c.channel,(totals.get(c.channel)||0)+c.cents);
     const channels=items=>items.map(x=>e(x.channel)+' '+money(x.cents)).join(' · ');
+    const videos=r=>{
+      if(!r.videos)return '';
+      if(!r.videos.count)return '<p>视频分析已核对 · 当天未返回视频记录</p>';
+      return '<p>账户视频 '+r.videos.count+' 条 · '+money(r.videos.cents)+' '+
+        btn('manage-ocean-placement','查看视频分析',null,'link',
+          'data-account="'+e(owner)+'" data-day="'+e(r.day)+'" data-channel="账户视频分析"')+'</p>';
+    };
+    const line=(r,x)=>{
+      const stats=x.detail;
+      if(!stats)return '<p>'+channels([x])+(r.residual===0?' · 待查明细':'')+'</p>';
+      const show=btn('manage-ocean-placement','查看明细',null,'link',
+        'data-account="'+e(owner)+'" data-day="'+e(r.day)+'" data-channel="'+e(x.channel)+'"');
+      const delivery=Object.entries(stats.totals).filter(([k])=>['私信留资数','表单提交数','电话接通数','团购线索数','私信咨询数','全域成交订单数','短视频图文成交订单数','新增粉丝次数'].includes(k));
+      return '<p>'+channels([x])+' · 分时 '+stats.hours+' 条'+(x.channel.startsWith('移动端')?'':' · 素材 '+stats.media+' 条')+
+        (delivery.length?' · '+delivery.map(([k,n])=>e(k)+' '+n).join(' · '):'')+' '+show+'</p>';
+    };
     const remaining=diffs.filter(x=>x.residual!==0).length;
     return `<p>${earliest?'最早已知消耗 '+e(earliest):'已核对区间内未查到消耗'}${first&&first!==earliest?' · 流水最早消耗 '+e(first):''}</p>
       <details class="sync-log"><summary>账户财务核对 · ${l?l.count+' 个消耗日，'+l.matched+' 天与项目金额一致':'未查到流水消耗'}${l?.attributed?' · 另有 '+l.attributed+' 天经分渠道核对一致':''}${remaining?' · 待核对差额 '+remaining+' 天':''}</summary>
@@ -62,9 +78,11 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         <p>首次核对 ${e(o.checkedFrom)} 至 ${e(o.through)}${l?'。逐日流水 '+e(l.from)+' 至 '+e(l.through)+'，已查 '+l.checked+' / '+l.total+' 天':''}。</p>
         ${l?.remaining?'<p>待补查项目与视频日报 '+l.remaining+' 天。</p>':''}
         ${l?.channelDue?'<p>待查移动端及全域投放 '+l.channelDue+' 天。</p>':''}
+        ${l?.detailCount?`<p>分渠道明细已核对 ${l.detailDone} / ${l.detailCount} 组，按日期和渠道计数。展开各日可查看订单、计划、素材、分时及转化。</p>`:''}
+        ${l?.videoCount?`<p>账户视频分析已核对 ${l.videoDone} / ${l.videoCount} 天，含同日多个渠道，单独列示。</p>`:''}
         ${totals.size?'<p>标准投放以外的消耗<br>'+channels(Array.from(totals,([channel,cents])=>({channel,cents})))+'</p>':''}
         ${diffs.length?`<p>账户消耗与标准投放分开核对，流水金额不会重复计入项目统计。</p><div class="sync-events">${diffs.map(r=>
-          `<div><time>${e(r.day)}</time>流水 ${r.cents?money(r.cents):'未查到'} · 项目 ${r.project?money(r.project):'未查到'}${r.channels?(r.residual?' · 剩余差额 '+money(r.residual):' · 合计一致')+'<p>'+channels(r.channels)+'</p>':r.compared?' · 已复查':r.day<d.from?' · 超出报表范围':''}</div>`).join('')}</div>`:''}
+          `<div><time>${e(r.day)}</time>流水 ${r.cents?money(r.cents):'未查到'} · 项目 ${r.project?money(r.project):'未查到'}${r.channels?(r.residual?' · 剩余差额 '+money(r.residual):' · 合计一致')+r.channels.map(x=>line(r,x)).join('')+videos(r):r.compared?' · 已复查':r.day<d.from?' · 超出报表范围':''}</div>`).join('')}</div>`:''}
       </details>`;
   }
   function detailProgress(t){
@@ -80,7 +98,7 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         ${kept?open('kept','已保留工作台数值（'+kept+'）'):''}</div>`:''}
       ${d.paused?'<p>按已保留的日报，暂停重试 '+d.paused+' 组冲突明细。可在已保留列表恢复。</p>':''}
       ${d.days!=null&&earliest?`<p>最早已知消耗 ${e(earliest)}${d.origin?.funded?' · 首笔有效充值 '+e(d.origin.funded):''}${d.first&&d.first!==earliest?' · 项目日报最早消耗 '+e(d.first):''}</p>`:''}
-      ${d.days==null?localFinanceNote(d,earliest):d.ledger?`<details class="sync-log"><summary>项目日报之前的账户消耗 · ${d.ledger.rows.length} 个消耗日</summary>
+      ${d.days==null?localFinanceNote(d,earliest,t.account):d.ledger?`<details class="sync-log"><summary>项目日报之前的账户消耗 · ${d.ledger.rows.length} 个消耗日</summary>
         <p>财务流水 ${e(d.ledger.from)} 至 ${e(d.ledger.through)}，已查 ${d.ledger.checked} / ${d.ledger.total} 天。单独列示，不计入项目、视频或转化统计。</p>
         <div class="sync-events">${d.ledger.rows.map(r=>`<div><time>${e(r.day)}</time>消耗 ¥${(r.cents/100).toFixed(2)}</div>`).join('')}</div></details>`:''}
       ${d.unavailable?`<details class="sync-log"><summary>平台未提供素材关联 · ${d.unavailableDays.length} 天，${d.unavailable} 组</summary>
@@ -96,11 +114,49 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         ${d.toReview?`<p>有 ${d.toReview} 天需先复核日报，助手 v0.6.16 起自动处理。</p>`:''}
         <p>到期后由下一轮整理执行。${btn('manage-ocean-retry-details','下次整理提前重试',null,'link','data-account="'+e(t.account)+'"')}</p>
         <details class="sync-log"><summary>查看待重试记录${d.issues.length<d.waiting?' · 前 '+d.issues.length+' 组':''}</summary>
-          <div class="sync-events">${d.issues.map(r=>`<div>${e(r.issue)}${r.plan?' · 计划 '+e(r.plan):''}
+          <div class="sync-events">${d.issues.map(r=>`<div>${e(r.issue)}${r.plan?(r.kind==='channelDetails'?' · ':' · 计划 ')+e(r.plan):''}
             <p>连续失败 ${r.attempt} 次 · ${r.due?dateTime(r.due)+' 后可重试':'等待下次整理'}</p></div>`).join('')}</div></details>`:''}
       ${d.events.length?`<details class="sync-log"><summary>明细日志 · ${dateTime(d.events[0].at)}</summary>
         <div class="sync-events">${d.events.map(r=>`<div><time>${dateTime(r.at)}</time>${e(r.message)}</div>`).join('')}</div></details>`:
         !complete&&(d.total||d.days!=null)?'<p>未收到明细回执。请使用 v0.6.16 或更高版本助手进行后台整理。</p>':''}</div>`;
+  }
+  async function placement({account,channel,day}){
+    const subject=state.subject;
+    if(!info.desktopLinks.some(t=>t.account===account))return;
+    const data=await api('desktop/placement?'+new URLSearchParams({account,channel,day}));
+    if(subject!==state.subject)return;
+    const money=n=>n===undefined?'未提供':'¥'+(n/100).toFixed(2);
+    if(channel==='账户视频分析'){
+      const rows=data.rows,total=rows.reduce((s,r)=>s+r.cents,0);
+      return dialog('账户视频分析','<div class="stack" id="account-videos"><h3>'+e(day)+' · '+rows.length+' 条视频</h3>'+
+        '<p class="note">账户 '+e(account)+' · 当天流水消耗 '+money(data.cents)+'，视频报表消耗 '+money(total)+'。视频分析可包含标准投放等多个渠道，未提供订单或计划归属。转化数沿用视频报表口径，不与渠道数据相加。</p>'+
+        '<div class="sync-events">'+rows.map(r=>'<div><b>视频 ID '+e(r.id)+'</b> · 消耗 '+money(r.cents)+
+          '<p>展示 '+r.impressions+' · 点击 '+r.clicks+' · 播放 '+r.plays+' · 转化 '+r.conversions+'</p></div>').join('')+
+        '</div><div class="d-actions">'+btn('close','完成')+'</div></div>','wide');
+    }
+    const mobile=channel.startsWith('移动端'),aggregate=channel==='移动端门店投放';
+    const label=aggregate?'渠道':mobile?'订单':channel==='直播全域投放'?'直播间':'计划';
+    const same=new Set(data.daily.map(r=>r.id)).size<data.daily.length;
+    const view=(name,rows,open=false)=>{
+      if(!rows.length)return '<p class="note">'+name+'未返回记录</p>';
+      const display=rows.slice().sort((a,b)=>(a.hour??0)-(b.hour??0));
+      return '<details class="sync-log"'+(open?' open':'')+'><summary>'+name+' · '+rows.length+' 条</summary><div class="sync-events">'+display.map(r=>{
+        const id=r.id?' ID '+e(r.id):'';
+        const head=(r.hour!==undefined?String(r.hour).padStart(2,'0')+':00 · ':'')+e(r.type||label)+id+(r.author?' · 抖音号 ID '+e(r.author):'');
+        const values=Object.entries(r.values).map(([k,v])=>e(k.replace('(元)',''))+' '+(k.endsWith('(元)')?money(v):v)).join(' · ');
+        return '<div><b>'+head+'</b> · 消耗 '+money(r.cents)+'<p>'+values+'</p></div>';
+      }).join('')+'</div></details>';
+    };
+    const media=data.media.reduce((s,r)=>s+(r.cents||0),0);
+    dialog('渠道投放明细','<div class="stack" id="placement-report"><h3>'+e(day)+' · '+e(channel)+' · '+money(data.cents)+'</h3>'+
+      '<p class="note">账户 '+e(account)+'。分日和分时来自同一笔投放，转化按平台原指标展示，均与标准项目分开统计。</p>'+
+      (aggregate?'<p class="note">本报表仅提供渠道汇总。</p>':'')+
+      (same?'<p class="note">多笔订单显示相同 ID，按平台保留每行，分时按相同 ID 合并核对。</p>':'')+
+      view(label+'分日',data.daily,true)+view('分时',data.hours)+
+      (mobile?'<p class="note">移动端报表未提供独立素材维度。</p>':
+        '<p class="note">素材报表可归属消耗 '+money(media)+'。'+(media!==data.cents?'与渠道相差 '+money(Math.abs(data.cents-media))+'，差额保留。':'')+
+        '未提供的素材 ID 和计划关联保持为空。</p>'+view('素材分日',data.media))+
+      '<div class="d-actions">'+btn('close','完成')+'</div></div>','wide');
   }
   async function differences(owner,tab,offset=0){
     const link=info.desktopLinks.find(t=>t.account===owner);
@@ -351,6 +407,7 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
       <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-remove-login','确认移除',null,'btn primary','data-login="'+e(b.dataset.login)+'"')}</div>`);
     if(op==='desktop')return desktop();
     if(op==='stats')return statistics();
+    if(op==='placement')return placement(b.dataset);
     if(op==='differences')return differences(b.dataset.account,b.dataset.tab);
     if(op==='retry-details'){
       await api('desktop/link',{op:'retry-details',account:b.dataset.account});
