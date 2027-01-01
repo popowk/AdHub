@@ -219,8 +219,8 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if len(t.ProjectIDs)>0{retryWindow=50*time.Second}
         if time.Until(end)>retryWindow&&t.Kind!="settings"&&retryDetail(reason)&&waitRetry(ctx,1){
             logLine(fmt.Sprintf("重读 %s %s 至 %s · %s",t.Kind,t.Start,t.End,reason))
-            if reason=="pages"&&!a.isAd()&&(t.Kind=="hours"||t.Kind=="pairs")&&time.Until(end)>55*time.Second{
-                logLine("分页未通过核对，改用本地推数据明细下载表复核")
+            if (reason=="pages"||reason=="columns"||reason=="totals")&&!a.isAd()&&(t.Kind=="hours"||t.Kind=="pairs")&&time.Until(end)>55*time.Second{
+                logLine("页面明细未通过核对，改用本地推数据明细下载表复核")
                 data,reason=readLocalExport(ctx,a,today,t)
             }else{
                 data,reason=readDetail(ctx,a,today,t)

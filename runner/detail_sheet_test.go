@@ -10,6 +10,62 @@ import (
 	"testing"
 )
 
+func TestSplitRejectedExport(t *testing.T) {
+	task := detailTask{Kind: "hours", Start: "2026-04-01", End: "2026-04-03"}
+	for _, fault := range []string{"", "identity", "date", "metric", "count", "clicks", "missing", "timeout", "single"} {
+		t.Run("split_"+fault, func(t *testing.T) {
+			var ranges []string
+			load := func(q detailTask) (detailSheet, string) {
+				ranges = append(ranges, q.Start[8:]+"-"+q.End[8:])
+				out := detailSheet{Kind: "hours", Account: "123456", Start: q.Start, End: q.End, Metric: "转化数", Count: 1, Totals: []int64{100, 8, 2, 0}}
+				if q.Start != q.End {
+					out.Count = 2
+					if q.Start == task.Start && q.End == task.End {
+						out.Count = 3
+					}
+					for i := range out.Totals {
+						out.Totals[i] *= int64(out.Count)
+					}
+					out.Rows = []detailLine{{Day: q.Start, Clicks: 91}}
+					if fault == "timeout" {
+						return out, "timeout"
+					}
+					return out, "pages"
+				}
+				out.Rows = []detailLine{{Day: q.Start, Cents: 100, Impressions: 8, Clicks: 2}}
+				if q.End == task.End {
+					switch fault {
+					case "identity":
+						out.Account = "123457"
+					case "date":
+						out.Rows[0].Day = task.Start
+					case "metric":
+						out.Metric = "线索留资数(计费时间)"
+					case "count":
+						out.Count++
+					case "clicks":
+						out.Rows[0].Clicks--
+						out.Totals[2]--
+					case "missing":
+						return detailSheet{}, "loading"
+					case "single":
+						return out, "pages"
+					}
+				}
+				return out, ""
+			}
+			got, reason := checkedExportRange(task, load)
+			if fault == "" {
+				if reason != "" || len(got.Rows) != 3 || got.Rows[0].Clicks != 2 || got.Rows[2].Day != task.End || strings.Join(ranges, ",") != "01-03,01-02,01-01,02-02,03-03" {
+					t.Fatal(reason, got, ranges)
+				}
+			} else if reason == "" || fault == "timeout" && len(ranges) != 1 || fault == "missing" && reason != "loading" {
+				t.Fatal(fault, reason, ranges)
+			}
+		})
+	}
+}
+
 func TestDetailWorksheet(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "detail.xlsx")
 	xmlRow := func(n int, columns ...string) string {
