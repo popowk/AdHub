@@ -3,13 +3,14 @@ import {check,dayNow,date,digest,num,shift,span} from './domain.mjs';
 
 import {meaningfulSettings} from './delivery.mjs';
 
-const labels={settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
+const labels={origin:'首投核对',ledger:'早期账户消耗',settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
 const reasons={conversion:'转化列未加载',ambiguous:'转化列重复',values:'指标数值未加载',project:'报表中未匹配到该项目',
   range:'平台限制分日查询跨度',unavailable:'管理列表未显示该计划',incomplete:'项目可见，但未读取到可核对的设置',reviewed:'日报差异已处理，待重新核对明细',
   settingsDate:'管理页未开放历史日期',platform:'平台提示报表加载失败',
   rejected:'工作台未通过明细校验',settings:'未读到计划设置',identity:'账户未通过核对',calendar:'日期未通过核对',columns:'报表字段或口径异常',pages:'翻页不完整',
   totals:'合计与明细不符',loading:'报表未就绪',timeout:'读取超时',filter:'未确认唯一项目筛选',empty:'有投放但报表未返回对应明细',
   noMaterials:'平台基础素材报表当日为 0 行，已保留项目日报',noVideo:'平台当日有素材，但未返回该计划的视频关联',
+  bothEmpty:'基础素材和素材组合报表均为空，等待独立复核',
   daily:'未找到对应日报',report:'平台报表未通过核对',network:'工作台未确认接收'};
 const metrics=['cents','impressions','clicks','conversions'];
 const valid=s=>typeof s==='string'&&/^[1-9]\d{4,24}$/.test(s);
@@ -28,6 +29,7 @@ const mismatch=(rows,base)=>{
 const add=(map,key,v)=>{if(!map.has(key))map.set(key,[]);map.get(key).push(v)};
 const accountOf=owner=>owner.startsWith('ad:')?{platform:'ad',account:owner.slice(3)}:{platform:'local',account:owner};
 const lastDay=()=>shift(dayNow(),-1);
+const emptyReasons=new Set(['empty','noMaterials','bothEmpty']);
 
 // Daily coverage is independent of hourly and creative coverage. In particular
 // upgrading a fully backfilled account still queues all missing detail days.
@@ -58,6 +60,8 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     GROUP BY f.objectId ORDER BY day DESC,f.objectId`);
   const current=db.prepare('SELECT source,config FROM plan_settings WHERE platform=? AND account=? AND planId=?');
   const rows=db.prepare('SELECT * FROM detail_state WHERE owner=?');
+  const priorPair=db.prepare("SELECT * FROM detail_state WHERE owner=? AND kind='pairs' AND day=? AND plan=?");
+  const laterVideo=db.prepare("SELECT 1 FROM plan_media WHERE platform='ad' AND account=? AND day>? LIMIT 1");
   const save=db.prepare('INSERT OR REPLACE INTO detail_state VALUES(?,?,?,?,?,?,?,?)');
   const ticket=db.prepare('SELECT * FROM detail_ticket WHERE owner=?');
   const unlock=db.prepare('DELETE FROM detail_ticket WHERE owner=?');
@@ -73,17 +77,25 @@ export function detailSyncStore(db,{write,ingest,delivery}){
   function inspect(owner){
     const {platform,account}=accountOf(owner),through=lastDay(),ad=platform==='ad';
     const facts=base.all(platform,account,through).filter(r=>valid(r.plan));
-    const from=shift(through,-748),map=new Map(rows.all(owner).map(r=>[[r.kind,r.day,r.plan].join('/'),r]));
-    const status={total:0,hours:0,pairs:0,waiting:0,paused:0,expired:0,from,through,events:events.all(owner)};
+    const map=new Map(rows.all(owner).map(r=>[[r.kind,r.day,r.plan].join('/'),r]));
+    const receipt=ad&&map.get('origin//');
+    const origin=receipt?.stamp?JSON.parse(receipt.stamp):null;
+    const from=[shift(through,-748),origin?.funded,origin?.spent,ad&&facts.at(-1)?.day].filter(Boolean).sort()[0];
+    const status={total:0,hours:0,pairs:0,waiting:0,paused:0,expired:0,unavailable:0,unavailableDays:[],from,through,events:events.all(owner)};
     const kept=new Set(db.prepare("SELECT day,objectId FROM desktop_differences WHERE owner=? AND kept=1 AND level='plan'")
       .all(owner).map(r=>r.day+'/'+r.objectId));
-    const pending={days:[],hours:[],pairs:[],settings:[]},reviews=new Map();
+    const pending={days:[],hours:[],pairs:[],settings:[],origin:[],ledger:[]},reviews=new Map();
     status.ready=0;status.nextRetry=null;status.issues=[];
     const now=Date.now();
     function consider(kind,r){
       const prev=map.get([kind,kind==='settings'?'':r.day,r.plan].join('/'));
       if(kind==='days'?prev?.stamp==='ok':kind!=='settings'&&r[kind]&&(!prev||prev.stamp===signature(r))){
         status[kind]++;return;
+      }
+      if(ad&&kind==='pairs'&&prev?.reason==='archiveEmpty'&&prev.stamp===signature(r)){
+        status.unavailable++;
+        if(status.unavailableDays.at(-1)!==r.day)status.unavailableDays.push(r.day);
+        return;
       }
       if(prev?.attempt){
         if((kind==='hours'||kind==='pairs')&&prev.reason==='totals'&&kept.has(r.day+'/'+r.plan)){
@@ -129,9 +141,28 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       consider('settings',{day:p.day,plan:p.plan,refresh:!!p.config,needsFields:!p.reported&&!p.config,search:!!p.search});
     }
     if(ad){
-      status.days=0;
+      status.days=0;status.dayCount=span(from,through);
       status.first=facts.findLast(r=>r.cents>0)?.day||'';
+      if(origin)status.origin=origin;
       for(let day=through;day>=from;day=shift(day,-1))consider('days',{day,plan:''});
+      // Only ask once after the standard history has been checked. Do not
+      // assume that funding is spend, or move the local product's date cap.
+      if(!origin&&status.first&&status.days>=749)consider('origin',{day:'',plan:''});
+      // A financial daily is an account-level observation, never a project.
+      // Keep it out of facts, CPA calculations and hourly/creative queues.
+      const first=[origin?.funded,origin?.spent].filter(Boolean).sort()[0];
+      if(first&&first<status.first){
+        const last=shift(status.first,-1);
+        const ledger=status.ledger={from:first,through:last,checked:0,total:span(first,last),rows:[]};
+        for(let day=first;day<=last;day=shift(day,365)){
+          const end=[last,shift(day,364)].sort()[0],prior=map.get('ledger/'+day+'/');
+          const saved=prior?.stamp&&JSON.parse(prior.stamp);
+          if(saved&&saved.end>=end){
+            ledger.rows.push(...saved.rows.filter(r=>r.day<=end));
+            ledger.checked+=span(day,end);
+          }else if(status.days===status.dayCount)consider('ledger',{day,end,plan:''});
+        }
+      }
     }
     if(status.nextRetry)status.nextRetry=new Date(status.nextRetry).toISOString();
     status.toReview=reviews.size;
@@ -142,8 +173,16 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     db.prepare('INSERT OR REPLACE INTO detail_ticket VALUES(?,?,?,?)').run(owner,task.token,JSON.stringify(spec),Date.now()+300000);
     return {ok:true,status:'待查'+labels[task.kind],task};
   }
-  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn){
+  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin){
     const {status,pending,ad,reviews}=inspect(owner);
+    if(ad&&origin&&pending.origin.length){
+      const end=status.through,start=shift(end,-3650);
+      return reserve(owner,{kind:'origin',start,end,planId:'',token:randomUUID()},pending.origin);
+    }
+    if(ad&&origin&&pending.ledger.length){
+      const item=pending.ledger[0];
+      return reserve(owner,{kind:'ledger',start:item.day,end:item.end,planId:'',token:randomUUID()},[item]);
+    }
     // A catch-up run can finish the daily ledger before requesting the
     // hourly and creative details generated by each newly covered day.
     const dailyOnly=ad&&historyOnly;
@@ -177,19 +216,22 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       return Number(y.priority)-Number(x.priority)||Number(!!retry(b))-Number(!!retry(a))||x.attempt-y.attempt||y.day.localeCompare(x.day);
     });
     if(!kinds.length){
-      if(dailyOnly)return {ok:true,status:status.days===749?'项目日报已核对':'项目日报待重试',pending:749-status.days};
-      const count=2*status.total-status.hours-status.pairs-status.paused+(ad?749-status.days:0);
+      if(dailyOnly)return {ok:true,status:status.days===status.dayCount?'项目日报已核对':'项目日报待重试',pending:status.dayCount-status.days};
+      const financial=ad&&((status.ledger&&status.ledger.checked<status.ledger.total)||status.issues.some(r=>r.kind==='origin'));
+      const count=2*status.total-status.hours-status.pairs-status.paused-status.unavailable+(ad?status.dayCount-status.days:0)+Number(!!financial);
       const due=settings===true||settings==='status'?status.settingsDue:0;
       const note=due?'设置待补或刷新 '+due+' 个计划':'';
       const paused=status.paused?'保留工作台日报，暂停核对 '+status.paused+' 组':'';
-      return {ok:true,status:[count?'明细待重试 '+count+' 组':'',note,paused].filter(Boolean).join(' · ')||'可查明细已核对',
+      const unavailable=status.unavailable?'两张素材报表复核均为空，停止自动重试 '+status.unavailable+' 组':'';
+      return {ok:true,status:[count?'明细待重试 '+count+' 组':'',note,paused,unavailable].filter(Boolean).join(' · ')||'可查明细已核对',
         pending:count+due,settingsOnly:count===0&&due>0&&status.paused===0};
     }
     const kind=kinds[0],candidates=pending[kind],first=firstOf(kind);
     // Only an explicit retry may combine failed daily reads or empty
     // material dates. Automatic retries still isolate each failed day.
-    const emptyRange=ad&&kind==='pairs'&&['empty','noMaterials'].includes(first.reason);
-    const burst=(kind==='days'||emptyRange)&&retryRanges&&first.priority;
+    const emptyRange=ad&&kind==='pairs'&&emptyReasons.has(first.reason);
+    const repeat=combination&&emptyRange&&first.reason==='bothEmpty';
+    const burst=(kind==='days'||emptyRange)&&retryRanges&&first.priority||repeat;
     const size=first.attempt&&!burst?1:kind==='days'?30:7,end=first.day;
     let start=shift(end,1-size);
     const localVideos=projectColumn&&!ad&&kind==='pairs';
@@ -215,8 +257,8 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       // A plan can occupy 24 hourly rows. Keep large lists manageable
       // without splitting a single date across separate reads.
       if(!ad&&kind==='hours'&&selected.length>=20&&item.day!==selected.at(-1).day)break;
-      if(burst&&!item.priority)break;
-      if(burst&&emptyRange&&!['empty','noMaterials'].includes(item.reason))break;
+      if(burst&&!item.priority&&!repeat)break;
+      if(burst&&emptyRange&&!emptyReasons.has(item.reason))break;
       if(item.attempt&&!first.attempt)continue;
       if(kind==='pairs'&&!ad&&item.plan!==first.plan){
         if(!group||first.attempt&&!(split(first)&&split(item)))continue;
@@ -229,6 +271,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     const dimensional=group&&(plansInBatch.size>1||first.reason==='project');
     const task={kind,start:selected.at(-1).day,end,planId:!ad&&kind==='pairs'&&!dimensional?first.plan:'',
       ...dimensional?{projectIds:[...plansInBatch]}:{},token:randomUUID()};
+    if(ad&&combination&&kind==='pairs')task.fallbackDays=[...new Set(selected.map(r=>r.day))];
     return reserve(owner,task,selected.map(r=>({day:r.day,plan:r.plan,attempt:r.attempt,stamp:kind==='days'?'ok':signature(r)})));
   }
   function reset(owner,remove=false,retryOnly=false){
@@ -237,7 +280,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       return;
     }
     unlock.run(owner);
-    db.prepare('DELETE FROM detail_state WHERE owner=? AND (attempt>0 OR kind=?)').run(owner,'days');
+    db.prepare("DELETE FROM detail_state WHERE owner=? AND (attempt>0 OR kind='days' OR reason='archiveEmpty')").run(owner);
     if(remove){
       db.prepare('DELETE FROM detail_events WHERE owner=?').run(owner);
       db.prepare('DELETE FROM detail_state WHERE owner=?').run(owner);
@@ -289,7 +332,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
   }
   function call(owner,input){
     check(owner&&owner===input.account&&valid(accountOf(owner).account),'桌面授权与账户不一致');
-    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true);
+    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true);
     const t=ticket.get(owner);
     check(t&&t.token===input.token&&t.expires>Date.now(),'明细任务已失效，请重新领取');
     const spec=JSON.parse(t.spec),{kind,start,end,planId,items}=spec;
@@ -303,10 +346,46 @@ export function detailSyncStore(db,{write,ingest,delivery}){
           reason?Date.now()+retryDelay(attempt):0,reason||'');
       };
       if(input.op==='failed'){
-        const reason=typeof input.reason==='string'&&Object.hasOwn(reasons,input.reason)?input.reason:'report';
+        const reason=typeof input.reason==='string'&&input.reason!=='bothEmpty'&&Object.hasOwn(reasons,input.reason)?input.reason:'report';
         for(const item of items)done(item,reason);
         const minutes=retryDelay(Math.min(...items.map(r=>r.attempt))+1)/60000;
         return record(owner,title+' · '+reasons[reason]+'，'+minutes+' 分钟后可重试');
+      }
+      if(kind==='ledger'){
+        const v=input.report;
+        check(ad&&input.op==='commit'&&v?.verified===true&&v.account===account&&v.kind===kind&&v.start===start&&v.end===end&&
+          v.source==='财务流水'&&end<=lastDay()&&span(start,end)<=365&&Array.isArray(v.rows)&&v.rows.length<=span(start,end)&&
+          (v.rows.length||v.empty===true),'账户消耗与任务不符');
+        let prior='';
+        const entries=v.rows.map(r=>{
+          check(date(r?.day)>=start&&r.day<=end&&r.day>prior&&num(r.cents,'消耗')>0,'账户消耗日期或数值不符');
+          prior=r.day;
+          return {day:r.day,cents:Number(r.cents)};
+        });
+        const receipt=db.prepare("SELECT stamp FROM detail_state WHERE owner=? AND kind='origin' AND day='' AND plan=''").get(owner);
+        const proof=receipt?.stamp&&JSON.parse(receipt.stamp);
+        check(proof?.funded,'首投依据缺失');
+        if(proof.spent&&proof.spent>=start&&proof.spent<=end)
+          check(entries.some(r=>r.day===proof.spent&&r.cents===proof.cents),'首笔实际消耗与流水不符');
+        save.run(owner,kind,start,'',JSON.stringify({end,rows:entries}),0,0,'');
+        return record(owner,title+' · 核对 '+span(start,end)+' 天，记录 '+entries.length+' 个消耗日，独立于项目统计');
+      }
+      if(kind==='origin'){
+        const v=input.report;
+        check(ad&&input.op==='commit'&&v?.verified===true&&v.account===account&&v.kind===kind&&v.start===start&&v.end===end&&
+          v.source==='充值记录'&&end<=lastDay(),'首投核对账户或日期不符');
+        const proof={from:start,through:end};
+        if(v.funded){
+          check(date(v.funded)>=start&&v.funded<=end&&v.success===true,'首笔有效充值日期不符');
+          proof.funded=v.funded;
+          if(v.spent){
+            check(v.ledger==='财务流水'&&date(v.spent)>=start&&v.spent<=end&&num(v.cents,'消耗')>0,'首笔实际消耗未核对');
+            proof.spent=v.spent;proof.cents=Number(v.cents);
+          }
+        }else check(v.empty===true&&!v.spent,'充值记录未核对');
+        save.run(owner,kind,'','',JSON.stringify(proof),0,0,'');
+        return record(owner,'首投核对 · '+(proof.funded?'首笔有效充值 '+proof.funded:'未查到有效充值')+
+          (proof.spent?' · 流水最早已知消耗 '+proof.spent:'')+' · 项目按实际日报补采');
       }
       if(kind==='settings'){
         const v=input.report;
@@ -382,6 +461,40 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         else add(byPlan,r.day+'/'+r.planId,r);
         if(kind==='pairs'&&ad)add(byMaterial,r.day+'/'+r.materialId,r);
       }
+      // The basic report includes other material types. Its *raw* day list,
+      // not a missing video row, decides which whole days may use a fallback.
+      const doubleEmpty=new Set(),comboDays=new Set(),badDays=new Set();
+      if(v.combination!==undefined){
+        const c=v.combination;
+        check(ad&&kind==='pairs'&&spec.fallbackDays&&reportedDays&&c?.verified===true&&c.account===account&&
+          c.kind===kind&&c.start===start&&c.end===end&&c.planId===''&&c.source==='素材组合报表'&&c.dimension==='视频ID'&&
+          c.metric===v.metric&&Array.isArray(c.rows)&&c.rows.length<=30000&&c.empty===(c.rows.length===0),'素材组合报表与任务不符');
+        const actual=new Set(c.rows.map(r=>r?.day));
+        check(Array.isArray(c.reportedDays)&&c.reportedDays.length===actual.size&&
+          [...actual].every(d=>c.reportedDays.includes(d)),'素材组合报表日期不符');
+        const fallback=new Set(spec.fallbackDays.filter(d=>!reportedDays.has(d)));
+        const combos=new Map();
+        for(const raw of c.rows){
+          const r=clean(raw,'combination');
+          if(fallback.has(r.day))add(combos,r.day+'/'+r.planId,r);
+        }
+        // Do not create a partial material daily. Every contributing plan
+        // on a fallback day must match its independent daily facts.
+        for(const d of fallback){
+          if(!actual.has(d)){doubleEmpty.add(d);continue}
+          const plans=db.prepare("SELECT * FROM facts WHERE space='live' AND platform='ad' AND account=? AND level='plan' AND day=?").all(account,d);
+          for(const p of plans){
+            const list=combos.get(d+'/'+p.objectId)||[];
+            if(metrics.some(k=>Math.abs(sum(list,k)-p[k])>(k==='cents'?Math.ceil(list.length/2):0)))badDays.add(d);
+          }
+          for(const list of combos.values())if(list[0].day===d&&!plans.some(p=>p.objectId===list[0].planId))badDays.add(d);
+          if(!badDays.has(d))comboDays.add(d);
+        }
+        for(const [key,list] of combos)if(comboDays.has(list[0].day)){
+          byPlan.set(key,list);
+          for(const r of list)add(byMaterial,r.day+'/'+r.materialId,r);
+        }
+      }
       // On local reports only the account-wide, unfiltered video table is
       // authoritative for a missing material daily. Never promote one edge.
       if(!ad&&kind==='pairs'&&v.videos!==undefined){
@@ -415,10 +528,24 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         return record(owner,title+' · 新增 '+inserts.length+' 条，核对 '+items.length+' 天');
       }
       const groups=[],accepted=[],errors=[];
+      let unavailable=0;
       for(const item of items){
         const list=byPlan.get(item.day+'/'+item.plan),baseRow=fact.get(...ids,'plan',item.day,item.plan);
         let reason;
         if(!baseRow||signature(baseRow)!==item.stamp)reason='daily';
+        else if(badDays.has(item.day))reason='totals';
+        else if(doubleEmpty.has(item.day)){
+          const prior=priorPair.get(owner,item.day,item.plan);
+          // Only archive old gaps with positive controls. Two separately
+          // ticketed reads must agree against the same daily signature.
+          const confirmed=prior?.reason==='bothEmpty'&&prior.stamp===item.stamp&&item.day<shift(lastDay(),-30)&&
+            laterVideo.get(account,item.day)&&db.prepare("SELECT 1 FROM breakdowns WHERE space='live' AND platform='ad' AND account=? AND level='plan' AND day=? AND objectId=? AND dimension='hour' LIMIT 1").get(account,item.day,item.plan);
+          const attempt=confirmed?0:item.attempt+1;
+          save.run(owner,kind,item.day,item.plan,item.stamp,attempt,confirmed?0:Date.now()+retryDelay(attempt),confirmed?'archiveEmpty':'bothEmpty');
+          if(confirmed)unavailable++;
+          else errors.push(item.day+' · '+reasons.bothEmpty);
+          continue;
+        }
         else if(!list?.length)reason=reportedDays?(reportedDays.has(item.day)?'noVideo':'noMaterials'):'empty';
         else{
           const delta=sum(list,'cents')-baseRow.cents;
@@ -436,7 +563,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
           }
         }
         if(reason){
-          const diff=reason==='totals'?mismatch(list,baseRow):'';
+          const diff=reason==='totals'&&list?mismatch(list,baseRow):'';
           errors.push(item.day+' · 计划 '+item.plan+' · '+reasons[reason]+(diff?'（日报 → 明细，'+diff+'）':''));
           done(item,reason);continue;
         }
@@ -444,10 +571,11 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       }
       const materialKeys=new Set(groups.map(r=>r.day+'/'+r.materialId));
       if(kind==='pairs')for(const [k,group] of byMaterial)if(materialKeys.has(k))ensure('material',group);
-      if(inserts.length)ingest(inserts,(ad?'巨量营销':'本地推')+' · 视频日报补缺');
+      if(inserts.length)ingest(inserts,(ad?'巨量营销':'本地推')+(comboDays.size?' · 含素材组合报表':'')+' · 视频日报补缺');
       const c=groups.length?delivery.inBatch({platform,account,[kind]:groups},owner):{kept:0,different:0};
       for(const item of accepted)done(item);
       return record(owner,title+' · 核对 '+accepted.length+' 组，写入 '+(c[kind]||0)+' 条'+(c.kept?'，保护原明细 '+c.kept+' 组':'')+
+        (comboDays.size?' · 素材组合报表补采 '+comboDays.size+' 天':'')+(unavailable?' · 两表复核为空，停止自动重试 '+unavailable+' 组':'')+
         (c.different?'，同日有差额 '+c.different+' 组':'')+(errors.length?'，待重试 '+errors.length+' 组 · '+errors.slice(0,2).join('；'):''));
     });
   }

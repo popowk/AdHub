@@ -91,10 +91,14 @@ func syncSettings(parent context.Context, a Account, today, key string, raw []by
 //go:embed ad-report.js
 var adReportScript string
 
+//go:embed financial-history.js
+var financialScript string
+
 type detailTask struct {
 	Kind, Start, End, PlanID, Token string
     PlanIDs []string
     ProjectIDs []string
+    FallbackDays []string
     ReportDays map[string]string
     Search bool
 }
@@ -108,11 +112,24 @@ func (t detailTask) validRange(ad bool,today string) bool {
 	when,e3:=time.Parse(time.DateOnly,today)
 	if e1!=nil || e2!=nil || e3!=nil || end.Before(start) || !end.Before(when) {return false}
 	if t.Search&&(t.Kind!="settings"||ad){return false}
+	if len(t.FallbackDays)>0{
+		if !ad||t.Kind!="pairs"||len(t.FallbackDays)>7{return false}
+		seen:=map[string]bool{}
+		for _,d:=range t.FallbackDays{
+			if _,err:=time.Parse(time.DateOnly,d);err!=nil||d<t.Start||d>t.End||seen[d]{return false}
+			seen[d]=true
+		}
+	}
 	if len(t.ProjectIDs)>0{
 		if ad||t.Kind!="pairs"||t.PlanID!=""||len(t.PlanIDs)>0||!validPlanIDs(t.ProjectIDs){return false}
 	}
 	if t.Kind=="settings"{return t.validPlans() && end.Sub(start)<=29*24*time.Hour}
     if len(t.PlanIDs)!=0{return false}
+    if t.Kind=="origin"||t.Kind=="ledger"{
+        if !ad||t.PlanID!=""||start.Before(when.AddDate(0,0,-3651)){return false}
+        if t.Kind=="origin"{return end.Sub(start)==3650*24*time.Hour}
+        return end.Sub(start)<=364*24*time.Hour
+    }
     if t.Kind=="days"{return ad && t.PlanID=="" && end.Sub(start)<=29*24*time.Hour}
 	if !ad && start.Before(when.AddDate(0,0,-749)) || end.Sub(start)>6*24*time.Hour{return false}
 	if t.Kind=="recheck"{return !ad && t.PlanID=="" && t.Start==t.End}
@@ -137,6 +154,7 @@ func detailProblem(msg string) string {
 // left over from another report must never determine the next report.
 func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
     if !t.validFor(a.isAd(),today){return nil,"calendar"}
+    if t.Kind=="origin"||t.Kind=="ledger"{return readFunding(ctx,a,t)}
     if t.Kind=="settings"{
         page:=querySettings
         if t.Search{page=querySearchSettings}
@@ -146,7 +164,48 @@ func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.Ra
     }
     return readRange(ctx,a,today,t)
 }
+func readFunding(ctx context.Context,a Account,t detailTask)(json.RawMessage,string){
+    id:=strings.TrimPrefix(a.ID,"ad:")
+    if !a.isAd()||!valid.MatchString(id){return nil,"identity"}
+    if openReportDocument(ctx,managementPage(a,true),"巨量广告账户")!=nil{return nil,"loading"}
+    query:=map[string]string{"kind":t.Kind,"start":t.Start,"end":t.End}
+    script:="(async()=>{"+financialScript+"\nreturn financialHistory("+quote(id)+","+quote(query)+","
+    // The finance menu can replace the document during the click. Always
+    // re-identify both the origin and the account in the new document.
+    var entered json.RawMessage
+    if evaluate(ctx,script+"true)})()",&entered,22*time.Second)==nil&&string(entered)!="true"{return nil,"identity"}
+    select{case <-ctx.Done():return nil,"timeout";case <-time.After(2200*time.Millisecond):}
+    var data json.RawMessage
+    if evaluate(ctx,script+"false)})()",&data,145*time.Second)!=nil{return nil,"timeout"}
+    var meta struct{Account,Kind,Start,End,Error string; Verified bool}
+    if len(data)>65536||json.Unmarshal(data,&meta)!=nil{return nil,"report"}
+    if meta.Error!=""{return nil,detailProblem(meta.Error)}
+    if !meta.Verified||meta.Account!=id||meta.Kind!=t.Kind||meta.Start!=t.Start||meta.End!=t.End{return nil,"identity"}
+    return data,""
+}
 func readRange(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
+    primary,reason:=readTable(ctx,a,today,t,false)
+    if reason!=""||len(t.FallbackDays)==0{return primary,reason}
+    var meta struct{ReportedDays []string}
+    if json.Unmarshal(primary,&meta)!=nil||meta.ReportedDays==nil{return nil,"report"}
+    dates:=map[string]bool{}
+    for _,day:=range meta.ReportedDays{dates[day]=true}
+    for _,day:=range t.FallbackDays{
+        if dates[day]{continue}
+        // A second independent document must pass the same validation.
+        // Never translate a failed read into evidence of an empty day.
+        extra,err:=readTable(ctx,a,today,t,true)
+        if err!=""{return nil,err}
+        var report map[string]json.RawMessage
+        if json.Unmarshal(primary,&report)!=nil||report==nil{return nil,"report"}
+        report["combination"]=extra
+        data,e:=json.Marshal(report)
+        if e!=nil||len(data)>15<<20{return nil,"report"}
+        return data,""
+    }
+    return primary,""
+}
+func readTable(ctx context.Context,a Account,today string,t detailTask,combination bool)(json.RawMessage,string){
     id:=strings.TrimPrefix(a.ID,"ad:")
     if !t.validRange(a.isAd(),today)||!valid.MatchString(id){return nil,"calendar"}
     if t.Kind=="recheck"{
@@ -167,7 +226,7 @@ func readRange(ctx context.Context,a Account,today string,t detailTask)(json.Raw
 	if a.isAd(){
 		dest=adOrigin+"/statistics_pages/ad_report/data-center/report?aadvid="+id
 		label="巨量广告数据中心"
-		args:=map[string]string{"kind":t.Kind,"start":t.Start,"end":t.End}
+		args:=map[string]any{"kind":t.Kind,"start":t.Start,"end":t.End,"combination":combination}
 		code="(async()=>{"+collector+"\n"+adReportScript+"\nreturn adReport("+quote(id)+","+quote(today)+","+quote(args)+")})()"
 	}
 	if openReportDocument(ctx,dest,label)!=nil{return nil,"loading"}
@@ -183,7 +242,7 @@ func readRange(ctx context.Context,a Account,today string,t detailTask)(json.Raw
 
 func retryDetail(reason string)bool{
     switch reason{
-    case "loading","timeout","columns","values","conversion","ambiguous","pages","filter","project","totals":return true
+    case "platform","loading","timeout","columns","values","conversion","ambiguous","pages","filter","project","totals":return true
     }
     return false
 }
@@ -207,7 +266,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if settingBatches<2 {
             if end,ok:=ctx.Deadline();ok&&time.Until(end)>45*time.Second{settings=true}
         }
-        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second})
+        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":a.isAd()&&remaining>105*time.Second})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
 		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task

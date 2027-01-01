@@ -40,7 +40,9 @@ func TestUpgradedWorkbench(t *testing.T){
   case "/statistics_pages/ad_report/data-center/report":
    fmt.Fprint(w,`<button class="navigator-dropdown-button">ID：`+id+`</button>
     <div class="ovui-menu-item"><button class="oc-side-bar-item" onclick="openTable(false)">项目报表</button>
-    <button class="oc-side-bar-item" onclick="openTable(true)">基础素材报表</button></div>
+    <button class="oc-side-bar-item" onclick="openTable(true)">基础素材报表</button>
+    <button class="oc-side-bar-item" onclick="reports.hidden=false">全部报表</button></div>
+    <table id="reports" hidden><tr><td><span style="cursor:pointer" onclick="reports.hidden=true;openTable('combination')">素材组合报表</span></td></tr></table>
     <input placeholder="请选择开始日期" value="2026-03-29"><input placeholder="请选择结束日期" value="2026-03-29">
     <label class="ovui-checkbox"><input type="checkbox" id="hour" onchange="render()">时间-小时</label>
     <label class="ovui-checkbox"><input type="checkbox" id="proj" onchange="render()">项目ID</label>
@@ -56,13 +58,15 @@ func TestUpgradedWorkbench(t *testing.T){
       }
       function render(){
         const d='2026-03-29',plan='9000000000000000001',material='9000000000000000002';
-        const columns=['时间-天',...video?['素材ID','素材类型',...proj.checked?['项目ID']:[]]:['项目ID',...hour.checked?['时间-小时']:[],...goal.checked?['优化目标']:[]]];
+        const combo=video==='combination';
+        const columns=['时间-天',...video?[...combo?['视频ID','标题ID']:['素材ID','素材类型'],...proj.checked?['项目ID']:[]]:['项目ID',...hour.checked?['时间-小时']:[],...goal.checked?['优化目标']:[]]];
         const row=(a,tag='td',cls='')=>'<tr class="'+cls+'">'+a.map(n=>'<'+tag+'>'+n+'</'+tag+'>').join('')+'</tr>';
         const count=video?2:1;
         header.innerHTML=row([...columns,'消耗(元)','展示数','点击数','转化数'],'th')+
           row(['总计共'+count+'条记录',...columns.slice(1).map(()=>'-'),video?'1.44':'0.72',count*30,count*4,0],'td','ovui-t-summary');
         const metrics=['0.72',30,4,0];
-        detail.innerHTML=video?['标题','竖版视频'].map((v,i)=>row([d,i?material:'9000000000000000003',v,...proj.checked?[plan]:[],...metrics])).join(''):
+        detail.innerHTML=combo?['9000000000000000003','9000000000000000004'].map(t=>row([d,material,t,...proj.checked?[plan]:[],...metrics])).join(''):
+          video?['标题','竖版视频'].map((v,i)=>row([d,i?material:'9000000000000000003',v,...proj.checked?[plan]:[],...metrics])).join(''):
           row([d,plan,...hour.checked?[d+' 08:00 - 08:59']:[],...goal.checked?['线索']:[],...metrics]);
       }
     </script>`)
@@ -133,6 +137,9 @@ func TestUpgradedWorkbench(t *testing.T){
   enriched:="(async()=>{"+collector+"\n"+strings.ReplaceAll(adReportScript,adOrigin,srv.URL)+"\nconst r=await adReport("+quote(id)+",'2026-12-29',{kind:'days',fields:true,start:'2026-03-29',end:'2026-03-29'});return r.verified&&r.rows[0].reportFields.优化目标==='线索'&&!document.querySelector('#goal').checked})()"
   var verified bool
   if e:=evaluate(ctx,enriched,&verified,12000000000);e!=nil||!verified{t.Fatal("historical dimensions or restored selection",e)}
+  if e:=openReportDocument(ctx,srv.URL+"/statistics_pages/ad_report/data-center/report?aadvid="+id,"素材组合报表");e!=nil{return e}
+  combo:="(async()=>{"+collector+"\n"+strings.ReplaceAll(adReportScript,adOrigin,srv.URL)+"\nconst r=await adReport("+quote(id)+",'2026-12-29',{kind:'pairs',combination:true,start:'2026-03-29',end:'2026-03-29'});return !!(r.verified&&r.source==='素材组合报表'&&r.dimension==='视频ID'&&r.rows.length===1&&r.rows[0].cents===144&&r.rows[0].materialId==='9000000000000000002'&&r.reportedDays.length===1&&!document.querySelector('#proj').checked)})()"
+  if e:=evaluate(ctx,combo,&verified,16000000000);e!=nil||!verified{t.Fatal("combination aggregation or restored selection",e)}
   // A stale range warning must trigger a new short query. A persistent
   // error, even over a table with correct-looking numbers, is still a failure.
   for _,mode:=range []string{"transient","other"}{

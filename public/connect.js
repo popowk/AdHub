@@ -49,14 +49,21 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
     const d=t.detailProgress;
     if(!d)return '';
     const complete=d.total>0&&d.hours===d.total&&d.pairs===d.total&&!d.settingsDue;
+    const earliest=[d.first,d.origin?.spent,d.ledger?.rows?.[0]?.day].filter(Boolean).sort()[0];
     const {total=0,kept=0}=t.differences||{};
     const open=(tab,label)=>btn('manage-ocean-differences',label,null,'link','data-account="'+e(t.account)+'" data-tab="'+tab+'"');
     return `<div class="note detail-progress"><strong>明细补采</strong>
-      ${d.days!=null?' · 巨量营销项目日报 '+d.days+' / 749 天':''}
+      ${d.days!=null?' · 巨量营销项目日报 '+d.days+' / '+(d.dayCount||749)+' 天':''}
       ${total?`<div class="daily-notice">${total>kept?open('pending','核对日报差异（'+(total-kept)+'）'):''}
         ${kept?open('kept','已保留工作台数值（'+kept+'）'):''}</div>`:''}
       ${d.paused?'<p>按已保留的日报，暂停重试 '+d.paused+' 组冲突明细。可在已保留列表恢复。</p>':''}
-      ${d.days!=null&&d.first?'<p>最早已知消耗 '+e(d.first)+'</p>':''}
+      ${d.days!=null&&earliest?`<p>最早已知消耗 ${e(earliest)}${d.origin?.funded?' · 首笔有效充值 '+e(d.origin.funded):''}${d.first&&d.first!==earliest?' · 项目日报最早消耗 '+e(d.first):''}</p>`:''}
+      ${d.ledger?`<details class="sync-log"><summary>项目日报之前的账户消耗 · ${d.ledger.rows.length} 个消耗日</summary>
+        <p>财务流水 ${e(d.ledger.from)} 至 ${e(d.ledger.through)}，已查 ${d.ledger.checked} / ${d.ledger.total} 天。单独列示，不计入项目、视频或转化统计。</p>
+        <div class="sync-events">${d.ledger.rows.map(r=>`<div><time>${e(r.day)}</time>消耗 ¥${(r.cents/100).toFixed(2)}</div>`).join('')}</div></details>`:''}
+      ${d.unavailable?`<details class="sync-log"><summary>平台未提供素材关联 · ${d.unavailableDays.length} 天，${d.unavailable} 组</summary>
+        <p>基础素材和素材组合报表两次核对均为空，已停止自动重试。日报及分时保留。可点「重新核对历史」恢复查询。</p>
+        <div class="sync-events">${d.unavailableDays.map(e).join('、')}</div></details>`:''}
       ${d.days?btn('manage-ocean-rescan','重新核对历史',null,'link','data-account="'+e(t.account)+'"'):''}
       <p>${d.total?'分时 '+d.hours+' / '+d.total+' · 素材关联 '+d.pairs+' / '+d.total+'　按计划和日期计数':'当前可查日期没有活动计划日报'}</p>
       ${d.plans?`<p>投放设置 ${d.settings} / ${d.plans} 个计划${d.reportOnly?' · 另有 '+d.reportOnly+' 个仅有项目报表字段':''}${d.settingsDue?' · 待补或刷新 '+d.settingsDue+' 个，需助手 v0.6.21 或更高版本':''}</p>`:''}
@@ -227,7 +234,7 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         <p>登录巨量后可按主体全选或逐个勾选广告账户。点击「添加登录账号」可在独立窗口继续登录，最后统一保存。新配对会替换该账户原来的助手授权。</p>
       </section>
       <section class="setting-line"><h3>3. 定时整理与统计</h3>
-        <p>按北京时间设置频率，电脑需开机并登录。扫描时可最小化控制页。定时整理不会弹出登录窗口，登录过期时请在助手点「重新登录」。工作台「数据来源 → 按主体统计」可查看项目或视频汇总。本地推标准投放和巨量营销会分批核对最近 749 个已结束日。分时和关联明细单独补缺，中断后下次继续。空白日期不计入消耗。</p>
+        <p>按北京时间设置频率，电脑需开机并登录。扫描时可最小化控制页。定时整理不会弹出登录窗口，登录过期时请在助手点「重新登录」。工作台「数据来源 → 按主体统计」可查看项目或视频汇总。本地推标准投放和巨量营销先核对最近 749 个已结束日。巨量营销再根据充值记录和实际消耗向前补查，基础素材缺失的日期会再查素材组合报表。中断后下次继续。空白日期不计入消耗。</p>
       </section>
       <div class="d-actions">${btn('close','完成')}</div></div>`,'wide');
   }
@@ -327,7 +334,7 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
       await api('desktop/link',{op:'retry-details',account:b.dataset.account});
       await refresh(true);return toast('已解除等待，下次整理会优先重试并核对相关日报');
     }
-    if(op==='rescan')return dialog('重新核对历史',`<p>下次整理将重新核对${product(b.dataset.account)}账户 ${e(raw(b.dataset.account))} 最近 749 个已结束日的项目日报，并检查缺失的分时和素材关联。已有日报与人工更正会保留。</p>
+    if(op==='rescan')return dialog('重新核对历史',`<p>下次整理将重新核对${product(b.dataset.account)}账户 ${e(raw(b.dataset.account))} ${b.dataset.account.startsWith('ad:')?'已知历史范围的项目日报，重新检查此前两张报表均为空的日期':'最近 749 个已结束日的项目日报'}，并检查缺失的分时和素材关联。已有日报与人工更正会保留。</p>
       <div class="d-actions">${btn('close','取消')}${btn('manage-ocean-confirm-rescan','重新核对',null,'btn primary','data-account="'+e(b.dataset.account)+'"')}</div>`);
     if(op==='confirm-rescan'){
       await api('desktop/link',{op:b.dataset.account.startsWith('ad:')?'rescan-ad':'rescan',account:b.dataset.account});

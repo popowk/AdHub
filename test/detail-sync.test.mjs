@@ -543,3 +543,75 @@ test('dense hourly tasks keep dates together and a ready retry can run before ol
     assert.equal(retry.kind,'hours');assert.equal(retry.end,day);assert.equal(retry.start,day);
   }finally{Date.now=original}
 });
+const combination=(task,rows=[])=>({kind:'pairs',start:task.start,end:task.end,account,planId:'',source:'素材组合报表',
+  dimension:'视频ID',verified:true,metric:'转化数',reportedDays:[...new Set(rows.map(r=>r.day))],empty:!rows.length,rows});
+test('combination only fills whole missing days and validates independent identity and plan totals',t=>{
+  const {run,next,commit,status,read}=open(t,'ad');
+  const d=next(),last=d.end,first=shift(last,-1),rows=[first,last].map(day=>({...row,day}));
+  commit(d,rows);
+  commit(next(),rows.map(r=>({...r,bucket:'08'})));
+  const take=()=>run({op:'next',combination:true}).task;
+  const task=take(),a={...rows[0],materialId},b={...rows[1],materialId};
+  assert.deepEqual(task.fallbackDays,[last,first]);
+  const extra={empty:false,reportedDays:[last]},c=combination(task,[a,{...b,materialId:other}]);
+  for(const bad of [{account:'333333'},{start:last},{verified:false},{source:'其他'},{metric:'线索留资数(计费时间)'},{reportedDays:[]},{rows:[a,a,b]}]){
+    assert.throws(()=>commit(task,[b],{...extra,combination:{...c,...bad}}));
+  }
+  assert.match(commit(task,[b],{...extra,combination:c}).status,/素材组合报表补采 1 天/);
+  assert.equal(status().pairs,2);
+  assert.equal(read(materialId,'material',first).totals.cost,0.72);
+  assert.equal(read(materialId,'material',last).totals.cost,0.72);
+  assert.equal(read(other,'material',last).totals.cost,0);
+});
+test('double-empty archive requires a second ticket, a later positive control and hours, with explicit reset',t=>{
+  const {s,owner,run,status,commit,read}=open(t,'ad');
+  const take=()=>run({op:'next',combination:true,retryRanges:true}).task;
+  const plans=[{...row,day},{...row,day:shift(day,1)}];
+  s.importRows(plans.map(r=>({...daily,platform:'ad',day:r.day})));
+  for(let i=0;i<10;i++)commit(run({op:'next',historyOnly:true}).task,[],{empty:true});
+  commit(take(),plans.map(r=>({...r,bucket:'08'})));
+  const a=take(),empty={empty:true,reportedDays:[]};
+  commit(a,[{...plans[1],materialId}],{empty:false,reportedDays:[plans[1].day],combination:combination(a)});
+  assert.equal(status().waiting,1);assert.equal(status().unavailable,0);
+  const retry=()=>{s.detailSync.reset(owner,false,true);return take()};
+  const b=retry();
+  run({op:'failed',token:b.token,reason:'bothEmpty'});
+  const c=retry();
+  commit(c,[],{...empty,combination:combination(c,[{...plans[0],materialId,cents:43}])});
+  assert.equal(status().unavailable,0);assert.match(status().issue,/合计/);
+  const e=retry();commit(e,[],{...empty,combination:combination(e)});
+  assert.equal(status().unavailable,0);
+  const f=retry();commit(f,[],{...empty,combination:combination(f)});
+  const st=status();assert.equal(st.unavailable,1);assert.deepEqual(st.unavailableDays,[day]);
+  assert.equal(st.waiting,0);assert.equal(st.pairs,1);assert.equal(st.hours,2);
+  assert.equal(read().totals.cost,0.72);assert.equal(retry().kind,'days');
+  s.detailSync.reset(owner);assert.equal(status().unavailable,0);
+});
+test('funding extends ad history and keeps account-only spend out of project facts',t=>{
+  const {run,commit,status,read}=open(t,'ad');
+  const take=()=>run({op:'next',origin:true,historyOnly:true}).task;
+  const base=status().from;
+  for(let i=0;i<25;i++){
+    const d=take();assert.equal(d.kind,'days');
+    const found=d.start===base;
+    commit(d,found?[{...row,day:base}]:[],{empty:!found});
+  }
+  assert.equal(status().days,749);
+  const origin=take(),funded=shift(base,-35),spent=shift(funded,2);
+  assert.equal(origin.kind,'origin');
+  const proof={source:'充值记录',success:true,funded,spent,ledger:'财务流水',cents:40};
+  for(const bad of [{account:'678901'},{success:false},{spent:dayNow()},{cents:0},{ledger:'充值记录'}])
+    assert.throws(()=>commit(origin,[],{...proof,...bad}));
+  commit(origin,[],proof);
+  assert.equal(status().dayCount,784);assert.equal(status().first,base);assert.equal(status().origin.spent,spent);
+  const a=take();assert.equal(a.end,shift(base,-1));commit(a,[],{empty:true});
+  const b=take();assert.equal(b.start,funded);commit(b,[],{empty:true});
+  const ledger=take();assert.equal(ledger.kind,'ledger');
+  const paid={day:spent,cents:40},extra={source:'财务流水'};
+  for(const bad of [[],[paid,paid],[{...paid,cents:41}],[paid,{day:base,cents:22}]])assert.throws(()=>commit(ledger,bad,extra));
+  commit(ledger,[paid],extra);
+  assert.equal(status().ledger.checked,35);
+  assert.equal(status().days,784);assert.equal(status().total,1);
+  assert.equal(read(planId,'plan',spent).totals.cost,0);
+  assert.equal(take(),undefined);
+});
