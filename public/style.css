@@ -781,3 +781,27 @@ dialog.delivery-drawer{width:min(755px,100vw)}
 .subnav a[aria-current]{border-bottom-color:var(--accent)}
 @media(max-width:540px){.subnav{gap:0 12px}.subnav a{font-size:12px}}
 @media print{.subnav{display:none}}
+
+/* Audience performance */
+.panel.rp-kpis{padding-inline:19px}
+.pp-controls .field,.pp-grid,.pp-log{min-width:0}
+.pp-controls .field select{min-width:112px;max-width:100%}
+.pp-grid{display:grid;grid-template-columns:1.2fr 1fr;gap:14px;align-items:start}
+.pp-grid h2{margin-bottom:16px}
+.pp-grid p{line-height:1.7;margin:9px 0}
+.pp-bar{display:grid;grid-template-columns:minmax(70px,24%) 1fr 64px;align-items:center;gap:10px;font-size:13px;margin:11px 0}
+.pp-bar span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.pp-bar div{height:8px;background:var(--tint);border-radius:5px}
+.pp-bar i{display:block;border-radius:5px;height:100%;background:var(--violet)}
+.pp-bar b{font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
+.pp-table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:13px;font-variant-numeric:tabular-nums}
+.pp-table td,.pp-table th{padding:12px 17px;text-align:right;border-bottom:1px solid var(--rule)}
+.pp-table th{background:var(--tint);font-weight:500;color:var(--muted)}
+.pp-table :is(td,th):first-child{position:sticky;left:0;background:var(--surface);text-align:left;border-right:1px solid var(--rule)}
+.pp-days summary{cursor:pointer;line-height:1.6}
+.pp-log{max-height:300px;overflow:auto;margin-top:12px}
+.pp-log>div{display:grid;grid-template-columns:repeat(4,minmax(90px,1fr));min-width:408px;align-items:center;justify-items:start;border-top:1px solid var(--rule);padding:9px 0;font-size:13px}
+@media(max-width:900px){.pp-grid{grid-template-columns:1fr}.pp-controls>.tools{width:100%;flex-wrap:wrap}.pp-controls .field{flex:1 1 120px}}
+
+.pp-swipe{display:none}
+@media(max-width:800px){.pp-swipe{display:block;margin-top:5px}.panel.rp-kpis{padding-inline:15px}}

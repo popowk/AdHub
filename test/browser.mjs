@@ -478,7 +478,7 @@ try{
   await page.getByText('当前范围暂无报表',{exact:true}).waitFor();
   assert.equal(await page.locator('#subject option').count(),1);
   assert.deepEqual(await page.locator('.side a').evaluateAll(a=>a.map(el=>el.hash)),
-    ['#home','#plan','#material','#reports','#audience','#compare','#alerts','#ideas','#data','#accounts','#updates']);
+    ['#home','#plan','#material','#reports','#audience','#people','#compare','#alerts','#ideas','#data','#accounts','#updates']);
   await click('.side a[href="#data"]');await heading('数据来源');
   assert.equal(await page.locator('[data-act=crm]').count(),0);
   await click('.content a[href="#quality"]');await heading('数据质量');

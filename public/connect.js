@@ -106,6 +106,7 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         <div class="sync-events">${d.unavailableDays.map(e).join('、')}</div></details>`:''}
       ${d.days?btn('manage-ocean-rescan','重新核对历史',null,'link','data-account="'+e(t.account)+'"'):''}
       <p>${d.total?'分时 '+d.hours+' / '+d.total+' · 素材关联 '+d.pairs+' / '+d.total+'　按计划和日期计数':'当前可查日期没有活动计划日报'}</p>
+      ${d.audience?.total?`<p><a class="link" href="#people">人群分析</a> · ${d.audience.done} / ${d.audience.total} 组 · ${d.audience.rows} 条分组明细${d.audience.empty?' · 复核查空 '+d.audience.empty+' 组':''}${d.audience.partial?' · 部分覆盖 '+d.audience.partial+' 组':''}，按日期和渠道核对</p>`:''}
       ${d.plans?`<p>投放设置 ${d.settings} / ${d.plans} 个计划${d.reportOnly?' · 另有 '+d.reportOnly+' 个仅有项目报表字段':''}${d.settingsDue?' · 待补或刷新 '+d.settingsDue+' 个，需助手 v0.6.21 或更高版本':''}</p>`:''}
       ${d.expired?`<p>另有 ${d.expired} 组早于本地推可查范围。</p>`:''}
       ${d.waiting?`<p class="rp-warning">待重试 ${d.waiting} 组${d.ready?' · 已到重试时间 '+d.ready+' 组':''}
@@ -114,7 +115,7 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         ${d.toReview?`<p>有 ${d.toReview} 天需先复核日报，助手 v0.6.16 起自动处理。</p>`:''}
         <p>到期后由下一轮整理执行。${btn('manage-ocean-retry-details','下次整理提前重试',null,'link','data-account="'+e(t.account)+'"')}</p>
         <details class="sync-log"><summary>查看待重试记录${d.issues.length<d.waiting?' · 前 '+d.issues.length+' 组':''}</summary>
-          <div class="sync-events">${d.issues.map(r=>`<div>${e(r.issue)}${r.plan?(r.kind==='channelDetails'?' · ':' · 计划 ')+e(r.plan):''}
+          <div class="sync-events">${d.issues.map(r=>`<div>${e(r.issue)}${r.plan?(['channelDetails','audience'].includes(r.kind)?' · ':' · 计划 ')+e(r.plan):''}
             <p>连续失败 ${r.attempt} 次 · ${r.due?dateTime(r.due)+' 后可重试':'等待下次整理'}</p></div>`).join('')}</div></details>`:''}
       ${d.events.length?`<details class="sync-log"><summary>明细日志 · ${dateTime(d.events[0].at)}</summary>
         <div class="sync-events">${d.events.map(r=>`<div><time>${dateTime(r.at)}</time>${e(r.message)}</div>`).join('')}</div></details>`:

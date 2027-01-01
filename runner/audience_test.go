@@ -1,0 +1,81 @@
+package main
+
+import (
+	"archive/zip"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestAudienceTicketScope(t *testing.T) {
+	today := "2027-01-01"
+	d := "2025-03-28"
+	task := detailTask{Kind: "audience", Channel: "移动端直播投放", Token: "test", Start: d, End: d, Gaps: map[string]int64{d: 1}}
+	if !task.validFor(false, today) || task.validFor(true, today) {
+		t.Fatal("cross-platform")
+	}
+	task.Channel = "巨量广告"
+	if !task.validFor(true, today) || task.validFor(false, today) {
+		t.Fatal("ad scope")
+	}
+	for _, f := range []func(*detailTask){
+		func(v *detailTask) { v.Gaps = nil },
+		func(v *detailTask) { v.Start = "2024-01-01" },
+		func(v *detailTask) { v.Gaps = map[string]int64{d: 0} },
+		func(v *detailTask) { v.End = today },
+		func(v *detailTask) { v.Channel = "未知渠道" },
+		func(v *detailTask) { v.PlanID = "12345" },
+	} {
+		v := task
+		f(&v)
+		if v.validFor(true, today) {
+			t.Fatal("invalid audience task")
+		}
+	}
+}
+
+func TestRawAudienceSheet(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("<worksheet><sheetData>")
+	for i, line := range [][]string{{"性别", "消耗", "展示数", "点击数", "千次", "单价", "点击率", "转化数"}, {"其他", "3.14", "12", "3", "0", "0", "0", "1"}} {
+		b.WriteString("<row>")
+		for j, v := range line {
+			attr := ""
+			if j == 0 || i == 0 {
+				attr = " t=\"str\""
+			}
+			fmt.Fprintf(&b, "<c r=\"%s%d\"%s><v>%s</v></c>", labelForColumn(j), i+1, attr, v)
+		}
+		b.WriteString("</row>")
+	}
+	b.WriteString("</sheetData></worksheet>")
+	check := func(src string) (audienceAxis, error) {
+		f, e := os.Create(filepath.Join(t.TempDir(), "report.xlsx"))
+		if e != nil {
+			t.Fatal(e)
+		}
+		z := zip.NewWriter(f)
+		w, e := z.Create("xl/worksheets/sheet1.xml")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = w.Write([]byte(src)); e != nil {
+			t.Fatal(e)
+		}
+		if z.Close() != nil || f.Close() != nil {
+			t.Fatal("close")
+		}
+		return readAdAudienceAxis(f.Name())
+	}
+	a, e := check(b.String())
+	if e != nil || a.Key != "性别" || len(a.Rows) != 1 || a.Rows[0].Cents != 314 || a.Rows[0].Values["转化数"] != 1 {
+		t.Fatalf("bad sheet %v", e)
+	}
+	for _, k := range [][2]string{{"性别", "名称"}, {"3.14", "3.149"}, {"<v>12", "<f>6+6</f><v>12"}, {"转化数", "点击数"}} {
+		if _, e := check(strings.Replace(b.String(), k[0], k[1], 1)); e == nil {
+			t.Fatal("accepted invalid sheet")
+		}
+	}
+}

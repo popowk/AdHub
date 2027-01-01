@@ -852,3 +852,32 @@ test('mobile and all-domain detail tickets are scoped, transactional, and only i
   assert.equal(read(materialId,'material',date).totals.cost,0);
   s.desktop.link({op:'rescan',account});assert.throws(()=>s.detailSync.placement(q));assert.throws(()=>s.detailSync.placement(view));
 });
+
+test('partial local audience data requires plan support and independent matching distributions',t=>{
+  const {send,commit,status,take,task,proof,date,run,empty,s,owner}=localHistory(t);
+  const next=()=>run({op:'next',localFinance:true,channels:true,channelDetails:true}).task,channel=mobileNames[2];
+  commit(task,[],{...proof,spent:date,cents:40,ledger:'财务流水'});
+  commit(take(),[{day:date,cents:40}],{...financial,source:'财务流水'});
+  send({...empty,start:date,end:date,supplement:next().token});
+  const parts=mobileNames.map(channel=>({channel,total:0,rows:[]}));
+  parts[2]={channel,total:40,rows:[{day:date,cents:40}]};
+  commit(next(),[],{platform:'local',parts});
+  const daily=[{id:planId,cents:25,values:{播放量:5}},{id:other,cents:15,values:{播放量:5}}];
+  commit(next(),[],{platform:'local',days:[{day:date,cents:40,daily,hours:daily.map(row=>({...row,hour:7})),media:[]}]});
+  const view=()=>s.detailSync.audience({account,channel,start:date,end:date});
+  const claim=()=>run({op:'audience',channel,days:[date]}).task;
+  const push=(value,name='其他',token=claim().token)=>commit({token,kind:'audience',channel},[],{platform:'local',days:[{day:date,cents:value,
+    axes:['性别','年龄','省份','城市','区县','平台','网络'].map(key=>({key,rows:[{bucket:name,cents:value,values:{播放量:5}}]}))}]});
+  const token=claim().token;
+  assert.throws(()=>push(20,'其他',token),/对齐/);
+  push(25,'未知',token);
+  assert.equal(view().coverage.pending,1);assert.equal(claim(),undefined);
+  s.detailSync.reset(owner,false,true);push(25);
+  assert.equal(view().coverage.pending,1);
+  s.detailSync.reset(owner,false,true);push(25);
+  assert.equal(status().audience.partial,1);assert.equal(claim(),undefined);
+  const {totals,coverage,days,insights}=view();
+  assert.equal(totals.cost,0.25);assert.equal(coverage.baseCents,40);assert.equal(coverage.matchedCents,25);
+  assert.equal(coverage.partial,1);assert.equal(coverage.comparable,false);assert.deepEqual(insights,[]);
+  assert.equal(days[0].status,'partial');assert.equal(days[0].covered,25);
+});
