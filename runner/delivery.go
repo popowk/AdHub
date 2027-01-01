@@ -94,6 +94,7 @@ var adReportScript string
 type detailTask struct {
 	Kind, Start, End, PlanID, Token string
     PlanIDs []string
+    ProjectIDs []string
     ReportDays map[string]string
     Search bool
 }
@@ -107,12 +108,15 @@ func (t detailTask) validRange(ad bool,today string) bool {
 	when,e3:=time.Parse(time.DateOnly,today)
 	if e1!=nil || e2!=nil || e3!=nil || end.Before(start) || !end.Before(when) {return false}
 	if t.Search&&(t.Kind!="settings"||ad){return false}
+	if len(t.ProjectIDs)>0{
+		if ad||t.Kind!="pairs"||t.PlanID!=""||len(t.PlanIDs)>0||!validPlanIDs(t.ProjectIDs){return false}
+	}
 	if t.Kind=="settings"{return t.validPlans() && end.Sub(start)<=29*24*time.Hour}
     if len(t.PlanIDs)!=0{return false}
     if t.Kind=="days"{return ad && t.PlanID=="" && end.Sub(start)<=29*24*time.Hour}
 	if !ad && start.Before(when.AddDate(0,0,-749)) || end.Sub(start)>6*24*time.Hour{return false}
 	if t.Kind=="recheck"{return !ad && t.PlanID=="" && t.Start==t.End}
-	if t.Kind=="pairs" && !ad{return valid.MatchString(t.PlanID)}
+	if t.Kind=="pairs" && !ad{return len(t.ProjectIDs)>0||valid.MatchString(t.PlanID)}
 	return (t.Kind=="hours" || t.Kind=="pairs") && t.PlanID==""
 }
 
@@ -158,6 +162,7 @@ func readRange(ctx context.Context,a Account,today string,t detailTask)(json.Raw
 	dest:=ads+"data2/standard?advid="+id+"&from=%2Flamp%2Fpc%2Fhome"
 	label:="本地推报表"
 	query:=map[string]any{"mode":t.Kind,"start":t.Start,"end":t.End,"planId":t.PlanID,"includeVideos":true,"asBatch":true}
+	if len(t.ProjectIDs)>0{query["projectIds"]=t.ProjectIDs}
 	code:="(async()=>{"+collector+"\nreturn collect("+quote(id)+","+quote(today)+",false,null,"+quote(query)+")})()"
 	if a.isAd(){
 		dest=adOrigin+"/statistics_pages/ad_report/data-center/report?aadvid="+id
@@ -168,9 +173,10 @@ func readRange(ctx context.Context,a Account,today string,t detailTask)(json.Raw
 	if openReportDocument(ctx,dest,label)!=nil{return nil,"loading"}
 	var data json.RawMessage
 	if evaluate(ctx,code,&data,95*time.Second)!=nil{return nil,"timeout"}
-	var meta struct{Account,Kind,Start,End,Error,PlanID string; Verified bool}
+	var meta struct{Account,Kind,Start,End,Error,PlanID,Dimension string; Verified bool}
 	if json.Unmarshal(data,&meta)!=nil || len(data)>15<<20{return nil,"report"}
 	if meta.Error!=""{return nil,detailProblem(meta.Error)}
+	if len(t.ProjectIDs)>0&&meta.Dimension!="项目ID"{return nil,"identity"}
 	if !meta.Verified || meta.Account!=id || meta.Kind!=t.Kind || meta.Start!=t.Start || meta.End!=t.End || meta.PlanID!=t.PlanID{return nil,"identity"}
 	return data,""
 }
@@ -193,12 +199,15 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
 	}
 	count,repairs,settingBatches:=0,0,0
 	for i:=0;i<16 && ctx.Err()==nil;i++{
-		if end,ok:=ctx.Deadline();ok && time.Until(end)<15*time.Second {break}
+		// Leave time to restore the original sort and any temporary columns.
+		end,_:=ctx.Deadline()
+		remaining:=time.Until(end)
+		if remaining<15*time.Second||!a.isAd()&&remaining<35*time.Second {break}
 		var settings any="status"
         if settingBatches<2 {
             if end,ok:=ctx.Deadline();ok&&time.Until(end)>45*time.Second{settings=true}
         }
-        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2})
+        r,e:=send(map[string]any{"op":"next","recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
 		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task
@@ -206,7 +215,9 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if t.Kind=="settings"{settingBatches++}
         data,reason:=readDetail(ctx,a,today,t)
         reread:=false
-        if until,ok:=ctx.Deadline();ok&&time.Until(until)>25*time.Second&&t.Kind!="settings"&&retryDetail(reason)&&waitRetry(ctx,1){
+        retryWindow:=35*time.Second
+        if len(t.ProjectIDs)>0{retryWindow=50*time.Second}
+        if time.Until(end)>retryWindow&&t.Kind!="settings"&&retryDetail(reason)&&waitRetry(ctx,1){
             logLine(fmt.Sprintf("重读 %s %s 至 %s · %s",t.Kind,t.Start,t.End,reason))
             data,reason=readDetail(ctx,a,today,t)
             reread=true

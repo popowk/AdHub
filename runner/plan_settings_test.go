@@ -9,6 +9,24 @@ import (
 	"testing"
 )
 
+func TestDetailProjectIDs(t *testing.T) {
+	task := detailTask{Kind:"pairs", Start:"2026-03-01", End:"2026-03-07", ProjectIDs:[]string{"12345","12346"}}
+	today := "2026-03-08"
+	if !task.validRange(false,today) || task.validRange(true,today) { t.Fatal("wrong platform") }
+	for _, invalid := range []func(*detailTask){
+		func(x *detailTask){ x.PlanID="12345" },
+		func(x *detailTask){ x.PlanIDs=[]string{"12345"} },
+		func(x *detailTask){ x.ProjectIDs=[]string{"12345","12345"} },
+		func(x *detailTask){ x.ProjectIDs=[]string{"invalid"} },
+		func(x *detailTask){ x.ProjectIDs=[]string{"10000","10001","10002","10003","10004","10005","10006","10007","10008"} },
+		func(x *detailTask){ x.Kind="hours" },
+		func(x *detailTask){ x.Start="2026-02-28" },
+	} {
+		x:=task
+		invalid(&x)
+		if x.validRange(false,today) { t.Fatal(x) }
+	}
+}
 func TestReportFieldsMatchDayAndPlan(t *testing.T) {
 	task:=detailTask{Start:"2026-03-01",End:"2026-03-12",PlanIDs:[]string{"12345","12346"},ReportDays:map[string]string{
 		"12345":"2026-03-12","12346":"2026-03-12","99999":"2026-03-12"}}

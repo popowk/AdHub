@@ -10,11 +10,14 @@ import (
 // The date is a filter on the management list, not a claim that the
 // configuration was in effect then. Only the server timestamps snapshots.
 func (t detailTask) validPlans() bool {
-	if t.PlanID != "" || len(t.PlanIDs) < 1 || len(t.PlanIDs) > 8 {
+	return t.PlanID == "" && validPlanIDs(t.PlanIDs)
+}
+func validPlanIDs(ids []string) bool {
+	if len(ids) < 1 || len(ids) > 8 {
 		return false
 	}
 	seen := map[string]bool{}
-	for _, id := range t.PlanIDs {
+	for _, id := range ids {
 		if !valid.MatchString(id) || seen[id] {
 			return false
 		}
@@ -109,21 +112,56 @@ func addReportFields(parent context.Context,a Account,today string,t detailTask,
 }
 
 func querySettings(ctx context.Context, a Account, primary bool, ids []string, period *reportRange, issues map[string]string) ([]configuration, bool) {
-	return readSettingPage(ctx,a,primary,ids,period,issues,false)
+	rows, ok := readSettingPage(ctx, a, primary, ids, period, issues, false)
+	if a.isAd() || primary || period != nil || len(rows) >= len(ids) {
+		return rows, ok
+	}
+	// Both normal lists have now been tried. A livestream has its own
+	// management lists, independent of the short-video campaign state.
+	for _, modern := range []bool{false, true} {
+		remaining := make([]string, 0, len(ids))
+		seen := make(map[string]bool)
+		for _, row := range rows {
+			seen[row.PlanID] = true
+		}
+		for _, id := range ids {
+			if !seen[id] {
+				remaining = append(remaining, id)
+			}
+		}
+		if len(remaining) == 0 || ctx.Err() != nil {
+			break
+		}
+		live, loaded := readSettingView(ctx, a, modern, remaining, nil, issues, false, true)
+		if loaded {
+			rows = append(rows, live...)
+			ok = true
+		}
+	}
+	return rows, ok
 }
 func querySearchSettings(ctx context.Context, a Account, primary bool, ids []string, period *reportRange, issues map[string]string) ([]configuration, bool) {
 	if a.isAd(){return nil,false}
 	return readSettingPage(ctx,a,primary,ids,period,issues,true)
 }
 func readSettingPage(ctx context.Context, a Account, primary bool, ids []string, period *reportRange, issues map[string]string, search bool) ([]configuration, bool) {
+	return readSettingView(ctx, a, primary, ids, period, issues, search, false)
+}
+func readSettingView(ctx context.Context, a Account, primary bool, ids []string, period *reportRange, issues map[string]string, search, live bool) ([]configuration, bool) {
 	dest := managementPage(a, primary)
+	if live {
+		if a.isAd() || search || dest == "" {
+			return nil, false
+		}
+		dest = strings.Replace(dest, "&from=", "&marketingGoal=2&from=", 1)
+	}
 	if search { dest=strings.Replace(dest,"/project?","/project/search?",1) }
 	if dest == "" || openReportDocument(ctx, dest, "投放设置") != nil {
 		return nil, false
 	}
 	id := strings.TrimPrefix(a.ID, "ad:")
 	args := []string{quote(id), quote(ids), quote(primary), quote(a.isAd()), quote(period)}
-	code := "(async()=>{" + collector + "\n" + settingScript + "\nconst issues={};const rows=await readSettings(" + strings.Join(args, ",") + ",issues,"+quote(search)+");return {rows,issues}})()"
+	code := "(async()=>{" + collector + "\n" + settingScript + "\nconst issues={};const rows=await readSettings(" + strings.Join(args, ",") + ",issues,"+quote(search)+","+quote(live)+");return {rows,issues}})()"
 	var result struct {
 		Rows   []configuration
 		Issues map[string]string
