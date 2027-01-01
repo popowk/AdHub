@@ -79,3 +79,14 @@ func TestRawAudienceSheet(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactAudienceRows(t *testing.T) {
+	d := audienceDay{Day: "2025-07-01", Cents: 8, Axes: []audienceAxis{
+		{Key: "性别", Rows: []audienceRow{{Bucket: "A", Cents: 3, Values: map[string]int64{"转化数": 0}}, {Bucket: "B", Cents: 5, Values: map[string]int64{}}}},
+		{Key: "区县", Empty: true, Rows: []audienceRow{}},
+	}}
+	data := string(compactAudience("123456", "标准投放", []audienceDay{d}))
+	if !strings.Contains(data, `"fields":["转化数"]`) || !strings.Contains(data, `"rows":[["A",3,0],["B",5,null]]`) || !strings.Contains(data, `"empty":true`) {
+		t.Fatal(data)
+	}
+}

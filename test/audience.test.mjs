@@ -72,3 +72,40 @@ test('a full empty day must be confirmed again, and stale ad tasks cannot overri
   s.detailSync.reset(owner);assert.equal(read().coverage.pending,1);
   commit(take().token,r);assert.equal(read({dimension:'年龄细分'}).coverage.present,1);
 });
+test('compact audience columns preserve explicit zeros and unavailable metrics and enforce schema',t=>{
+  const {take,commit,read}=fixture(t),t1=take(),r=report();
+  assert.equal(t1.compact,true);
+  r.days[0].axes[0]={key:'性别',fields:['转化数','展示次数'],rows:[['甲',600,0,5],['乙',400,null,7]]};
+  for(const bad of [{fields:['转化数','转化数']},{fields:['转化数','其他指标']},{rows:[['甲',1000,0]]},{rows:[['甲',1000,-1,0]]},
+    {rows:[['甲',900,0,7]]},{empty:false}]){
+    const clone=structuredClone(r);Object.assign(clone.days[0].axes[0],bad);
+    assert.throws(()=>commit(t1.token,clone));
+  }
+  commit(t1.token,r);
+  const p=read();
+  assert.deepEqual(p.items.map(r=>[r.cost,r.conversions,r.impressions]),[[6,0,5],[4,null,7]]);
+  assert.equal(p.totals.conversions,null);
+});
+test('the ad calendar closes only older missing audience dates, with adjacent verified dates and a matching ticket',t=>{
+  const {s,owner,run,commit,read}=fixture(t,true);
+  const first=shift(day,-731),old=shift(first,-5),closed=shift(first,-1),channel='巨量广告';
+  for(const d of [old,closed,first])s.importRows([{...raw,platform:'ad',day:d}]);
+  const claim=d=>run({op:'audience',days:[d],channel}).task;
+  const known=report(true);known.days[0].day=old;
+  commit(claim(old).token,known);
+  const r=report(true);delete r.days;
+  const ticket=claim(closed),proof={first,previous:closed,day:closed};
+  for(const patch of [{day:old},{previous:first},{first:closed},{first:day,previous:shift(day,-1)}]){
+    assert.throws(()=>commit(ticket.token,{...r,boundary:{...proof,...patch}}));
+  }
+  assert.throws(()=>commit(ticket.token,{...r,account:'other',boundary:proof}));
+  commit(ticket.token,{...r,boundary:proof});
+  assert.equal(claim(closed),undefined);
+  assert.equal(claim(first).gaps[first],1000);
+  const res=read({start:old,end:first});
+  assert.deepEqual(res.days.map(v=>v.status),['pending','expired','present']);
+  assert.equal(res.coverage.expired,1);assert.equal(res.coverage.pending,1);
+  assert.equal(res.totals.cost,10);assert.equal(s.detailSync.status(owner).audience.expired,1);
+  s.detailSync.reset(owner);
+  assert.ok(claim(closed));
+});

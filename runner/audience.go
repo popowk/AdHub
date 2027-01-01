@@ -24,8 +24,9 @@ type audienceRow struct {
 	Values map[string]int64 `json:"values"`
 }
 type audienceAxis struct {
-	Key  string        `json:"key"`
-	Rows []audienceRow `json:"rows"`
+	Key   string        `json:"key"`
+	Empty bool          `json:"empty,omitempty"`
+	Rows  []audienceRow `json:"rows"`
 }
 type audienceDay struct {
 	Day   string         `json:"day"`
@@ -34,9 +35,9 @@ type audienceDay struct {
 	Axes  []audienceAxis `json:"axes"`
 }
 type audiencePage struct {
-	Account, Day, Error string
-	Cents               int64
-	Empty               bool
+	Account, Day, Error, First, Previous string
+	Cents                                int64
+	Empty                                bool
 }
 
 func adAudienceView(ctx context.Context, id, day, mode string) (audiencePage, string) {
@@ -257,6 +258,12 @@ func readAudience(ctx context.Context, a Account, t detailTask) (json.RawMessage
 		var days []audienceDay
 		for _, day := range dates {
 			data, reason := adAudienceDay(ctx, id, day)
+			if t.Compact && reason == "calendar" {
+				if p, issue := adAudienceView(ctx, id, day, "boundary"); issue == "" && p.First > day && p.Previous != "" {
+					return json.RawMessage(quote(map[string]any{"kind": "audience", "platform": "ad", "account": id, "channel": t.Channel, "verified": true,
+						"boundary": map[string]string{"day": day, "first": p.First, "previous": p.Previous}})), ""
+				}
+			}
 			if reason != "" {
 				return nil, reason
 			}
@@ -294,5 +301,51 @@ func readAudience(ctx context.Context, a Account, t detailTask) (json.RawMessage
 			return nil, "totals"
 		}
 	}
+	if t.Compact {
+		return compactAudience(id, t.Channel, out.Days), ""
+	}
 	return raw, ""
+}
+
+// Keep each local metric label once per axis. Null means no measurement,
+// while a numeric zero is an observed value. Never abbreviate bucket names.
+func compactAudience(id, channel string, days []audienceDay) json.RawMessage {
+	out := make([]any, 0, len(days))
+	for _, v := range days {
+		axes := make([]any, 0, len(v.Axes))
+		for _, a := range v.Axes {
+			if a.Empty {
+				axes = append(axes, a)
+				continue
+			}
+			exists := map[string]bool{}
+			var fields []string
+			for _, r := range a.Rows {
+				for k := range r.Values {
+					if !exists[k] {
+						fields = append(fields, k)
+						exists[k] = true
+					}
+				}
+			}
+			if fields == nil {
+				fields = []string{}
+			}
+			sort.Strings(fields)
+			rows := make([][]any, 0, len(a.Rows))
+			for _, r := range a.Rows {
+				line := make([]any, 2+len(fields))
+				line[0], line[1] = r.Bucket, r.Cents
+				for j, k := range fields {
+					if n, ok := r.Values[k]; ok {
+						line[j+2] = n
+					}
+				}
+				rows = append(rows, line)
+			}
+			axes = append(axes, map[string]any{"key": a.Key, "fields": fields, "rows": rows})
+		}
+		out = append(out, map[string]any{"day": v.Day, "empty": v.Empty, "cents": v.Cents, "axes": axes})
+	}
+	return json.RawMessage(quote(map[string]any{"kind": "audience", "platform": "local", "account": id, "channel": channel, "verified": true, "days": out}))
 }

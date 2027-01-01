@@ -47,6 +47,16 @@ export function verifyAudience(input,task,owner,confirmedCost=()=>false){
     const kinds=new Set();
     let count=0;
     const axes=v.axes.map(a=>{
+      if(!ad&&task.compact&&a?.fields!==undefined){
+        only(a,['key','fields','rows']);
+        const fields=a.fields;
+        check(Array.isArray(fields)&&fields.length<=allowed[channel].length&&new Set(fields).size===fields.length&&
+          fields.every(k=>allowed[channel].includes(k))&&Array.isArray(a.rows)&&a.rows.length<=8000,'人群列定义无效');
+        a={key:a.key,rows:a.rows.map(line=>{
+          check(Array.isArray(line)&&line.length===fields.length+2,'人群行列不符');
+          return {bucket:line[0],cents:line[1],values:Object.fromEntries(fields.flatMap((k,i)=>line[i+2]===null?[]:[[k,line[i+2]]]))};
+        })};
+      }
       only(a,['key','empty','rows']);
       const key=pick(a.key,expected,'人群维度');
       check(!kinds.has(key)&&Array.isArray(a.rows)&&a.rows.length<=8000,'人群维度重复或超限');
@@ -114,11 +124,15 @@ export function audienceStore(db){
   }
   function progress(owner,items,map,status,consider){
     const done=new Map(stored.all(owner).map(r=>[rowKey(r.day,r.channel),r]));
-    const v=status.audience={total:items.length,done:0,empty:0,partial:0,rows:0};
+    const first=owner.startsWith('ad:')?map.get('audienceFloor//')?.stamp:null;
+    const v=status.audience={total:items.length,done:0,empty:0,partial:0,expired:0,rows:0};
+    if(first)v.firstAvailable=first;
     for(const r of items){
       const prev=map.get('audience/'+r.day+'/'+r.plan),receipt=done.get(rowKey(r.day,r.plan));
       if(receipt?.basis===r.stamp&&prev?.stamp===r.stamp&&!prev.attempt){
         v.done++;v.rows+=receipt.rows;if(!receipt.rows)v.empty++;else if(receipt.covered<r.gap)v.partial++;
+      }else if(first&&r.day<first){
+        r.expired=first;v.expired++;
       }else consider('audience',r);
     }
   }
@@ -149,7 +163,7 @@ export function audienceStore(db){
     const dimension=pick(q.dimension||'性别',dimensions,'受众维度');
     const metrics=goals[channel],goal=metrics.length?pick(q.goal||metrics[0],metrics,'转化口径'):null;
     const days=[],by=new Map();
-    const coverage={total:0,checked:0,present:0,empty:0,partial:0,unavailable:0,pending:0,baseCents:0,matchedCents:0};
+    const coverage={total:0,checked:0,present:0,empty:0,partial:0,expired:0,unavailable:0,pending:0,baseCents:0,matchedCents:0};
     for(const o of list){
       const eligible=o.items.filter(v=>v.plan===channel&&v.day>=start&&v.day<=end);
       if(!eligible.length)continue;
@@ -157,6 +171,10 @@ export function audienceStore(db){
       for(const r of eligible){
         const record=saved.get(r.day),d={day:r.day,platform:o.platform,account:o.account,cents:r.gap,status:'pending'};
         days.push(d);coverage.total++;coverage.baseCents+=r.gap;
+        if(r.expired){
+          d.status='expired';d.firstAvailable=r.expired;
+          coverage.expired++;coverage.checked++;continue;
+        }
         if(!record||record.basis!==r.stamp){coverage.pending++;continue}
         const data=JSON.parse(record.report),set=data.find(v=>v.key===dimension);
         coverage.checked++;
