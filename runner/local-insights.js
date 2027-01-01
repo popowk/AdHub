@@ -52,7 +52,7 @@ const pick=async(start,end=start)=>{
    await pick(start,end)
    const ready=await wait(()=>guard()&&(tables()[0]?.querySelector('tbody tr')?'rows':empty()?'empty':''),'loading')
    if(ready==='empty'){
-     await pause(1300)
+     await pause(2600)
      if(guard()&&empty())return {...output,count:0}
    }
    if(unit&&!expanded&&tables().length===1){

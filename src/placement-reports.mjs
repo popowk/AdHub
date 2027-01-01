@@ -60,6 +60,8 @@ function verifiedChart(axis,ref){
     const a=axis.rows.filter(r=>Object.hasOwn(r.values,k));
     check(!a.length||a.length===axis.rows.length&&sum(a,k)===ref.values[k],'图表分组合计不符');
   }
+  // Zero spend alone cannot establish that this is the day's audience.
+  if(!ref.cents)check(axis.rows.some(r=>Object.values(r.values).some(n=>n>0)),'零消耗图表缺少可核对的活动');
   return {key:axis.key,rows:axis.rows.map(({bucket,cents,values})=>({bucket,cents,values}))};
 }
 export function insightStore(db){
@@ -75,7 +77,7 @@ export function insightStore(db){
     const days=new Map(),x=status.extra={};
     for(const r of items)if(r.day>=floor){
       days.set(r.day,(days.get(r.day)||'')+r.plan+r.stamp);
-      if((r.plan==='标准投放'||r.plan.startsWith('移动端'))&&map.get('audience/'+r.day+'/'+r.plan)?.stamp===r.stamp&&r.gap>0&&!r.incomplete){
+      if((r.plan==='标准投放'||r.plan.startsWith('移动端'))&&map.get('audience/'+r.day+'/'+r.plan)?.stamp===r.stamp&&!r.incomplete){
         const prev=map.get('chart/'+r.day+'/'+r.plan);
         const stat=x.八大人群??={total:0,done:0,empty:0};stat.total++;
         if(prev?.stamp===r.stamp&&!prev.attempt){stat.done++;if(prev.reason)stat.empty++}

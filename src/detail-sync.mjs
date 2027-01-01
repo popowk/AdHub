@@ -304,7 +304,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     }
     return reserve(owner,task,items);
   }
-  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin,earlyLedger,localFinance,placements,details,videos,audience,liveScopes,extended,more){
+  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin,earlyLedger,localFinance,placements,details,videos,audience,liveScopes,extended,more,zeroCharts){
     const {status,pending,ad,reviews}=inspect(owner);
     const enabled=ad||localFinance;
     if(enabled&&origin){
@@ -381,6 +381,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     if(!kinds.length){
       if(dailyOnly)return {ok:true,status:status.days===status.dayCount?'项目日报已核对':'项目日报待重试',pending:status.dayCount-status.days};
       if(audience===true&&pending.audience.some(v=>(extended||v.gap>0)&&(liveScopes||!v.scopes)))return requestAudience(owner,pending.audience,null,liveScopes,extended);
+      if(!zeroCharts)pending.chart=pending.chart.filter(r=>r.gap>0);
       if(more&&extended&&!ad&&(pending.chart.length||pending.insights.length))return requestExtra(owner,pending);
       const extraDue=extended&&!ad?Object.values(status.extra).reduce((n,x)=>n+x.total-x.done,0):0;
       const people=audience?status.audience.total-status.audience.done-status.audience.expired:0;
@@ -528,7 +529,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     check(owner&&owner===input.account&&valid(accountOf(owner).account),'桌面授权与账户不一致');
     if(input.op==='extra')return requestExtra(owner,inspect(owner).pending,input);
     if(input.op==='audience')return requestAudience(owner,inspect(owner).pending.audience,input,input.liveScopes===true,input.extended===true);
-    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true,input.earlyLedger===true,input.localFinance===true,input.channels===true||input.channels==='status'&&'status',input.channelDetails===true||input.channelDetails==='status'&&'status',input.channelVideos===true||input.channelVideos==='status'&&'status',input.audience===true||input.audience==='status'&&'status',input.liveScopes===true,input.extended===true,input.extra===true);
+    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true,input.earlyLedger===true,input.localFinance===true,input.channels===true||input.channels==='status'&&'status',input.channelDetails===true||input.channelDetails==='status'&&'status',input.channelVideos===true||input.channelVideos==='status'&&'status',input.audience===true||input.audience==='status'&&'status',input.liveScopes===true,input.extended===true,input.extra===true,input.zeroCharts===true);
     const t=ticket.get(owner);
     check(t&&t.token===input.token&&t.expires>Date.now(),'明细任务已失效，请重新领取');
     const spec=JSON.parse(t.spec),{kind,start,end,planId,items}=spec;

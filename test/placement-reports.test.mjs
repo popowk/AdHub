@@ -81,3 +81,22 @@ test('legacy chart enrichment rejects changed values and keeps unrelated fields'
   put(axis);assert.equal(view().items[0].clicks,1);assert.equal(view().items[0].impressions,7);
   assert.equal(view().totals.conversions,2);assert.equal(take('标准投放','chart'),undefined);
 });
+
+test('zero spend chart backfill needs a positive activity total and keeps sparse groups',t=>{
+  const {store,take,commit,query,report}=setup(t,0);
+  commit(take('标准投放','audience'),report);
+  const task=take('标准投放','chart');
+  assert.equal(task.gaps[day],0);
+  assert.equal(task.refs[day].values.展示次数,7);
+  const bucket=audienceGroups[1];
+  const put=values=>commit(task,{...report,kind:'chart',days:[{day,cents:0,
+    axes:[{key:'八大人群',sparse:true,rows:[{bucket,cents:0,values}]}]}]});
+  assert.throws(()=>put({}),/活动/);
+  assert.throws(()=>put({展示次数:8}),/合计/);
+  put({展示次数:7,点击次数:1});
+  assert.equal(take('标准投放','chart'),undefined);
+  const view=store.detailSync.audience({...query,dimension:'八大人群'});
+  assert.equal(view.totals.clicks,1);
+  assert.equal(view.totals.cost,0);
+  assert.equal(view.totals.cpa,null);
+});
