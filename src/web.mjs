@@ -1,3 +1,4 @@
+import {serverAnalysis} from './ai-server.mjs';
 import {aiRoute} from './ai-route.mjs';
 import { followupWorkbook } from './followup.mjs';
 import { upload,serve,remove } from './media.mjs';
@@ -47,6 +48,7 @@ export function createWeb(shared,updates){
   }
   const store=openStore(dbPath);
   const proxy=aiRoute(store,dbPath);
+  const ai=serverAnalysis(store.ai,proxy,dbPath);
   let auth,jobs,hooks,credentials,checkingPassword=false;
   function updateStatus(){
     const status=updates.status();
@@ -239,7 +241,7 @@ export function createWeb(shared,updates){
           origin=address=site;
           Object.assign(shared,{origin,address,bindOrigin:null});
           local=validateAccess(shared,env).local;
-          jobs.close();hooks.close();connect();jobs.start();hooks.start();
+          jobs.close();hooks.close();connect();jobs.start();hooks.start();ai.start();
         }
         for(const [k,v] of sessions)if(v<=ts)sessions.delete(k);
         const s=randomBytes(32).toString('hex');
@@ -256,7 +258,15 @@ export function createWeb(shared,updates){
         check(credentials.enabled&&site&&allowed.includes(site)&&site.startsWith('https://'),'请从 HTTPS 工作台设置代理');
         return ok(await proxy.manage(body));
       }
-      if(path==='/api/ai')return ok(store.scoped(body.subject,()=>store.ai.control(body)));
+      if(path==='/api/ai-server'||path==='/api/ai'&&body.executor==='server'){
+        check(credentials.enabled&&site&&allowed.includes(site)&&site.startsWith('https://'),'请从 HTTPS 工作台管理服务端分析');
+        if(path==='/api/ai-server')return ok(ai.manage(body));
+      }
+      if(path==='/api/ai'){
+        const result=store.scoped(body.subject,()=>store.ai.control(body));
+        if(body.executor==='server'&&body.op==='run')ai.wake();
+        return ok({...result,...ai.status()});
+      }
       if(path==='/api/desktop/login-note')return ok(store.desktop.saveLogin(body));
       if(path==='/api/desktop/differences'){
         check(!jobs.busy(),'工作台正在同步，请稍后重试');
@@ -318,6 +328,6 @@ export function createWeb(shared,updates){
       send(500,{error:'服务暂不可用，请检查数据库或服务配置'});
     }
   }
-  return offline.wrap({version,handle,start(){if(!bindOrigin){jobs.start();if(credentials.enabled&&auth.status().secure)hooks.start()}},
-    busy:()=>checkingPassword||jobs.busy()||auth.busy()||hooks.busy(),close(){hooks.close();jobs.close();store.close()}});
+  return offline.wrap({version,handle,start(){if(!bindOrigin){jobs.start();if(credentials.enabled&&auth.status().secure){hooks.start();if(origin?.startsWith('https://'))ai.start()}}},
+    busy:()=>ai.busy()||checkingPassword||jobs.busy()||auth.busy()||hooks.busy(),close(){ai.close();hooks.close();jobs.close();store.close()}});
 }
