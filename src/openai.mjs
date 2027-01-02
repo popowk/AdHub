@@ -1,10 +1,12 @@
 import {randomUUID} from 'node:crypto'
 import {check,shift} from './domain.mjs'
 import {visible} from './subjects.mjs'
+import {subscriptions} from './ai-subscriptions.mjs'
 import {prices} from '../public/openai.js'
 
 export function openAIStore(db,review,propose,write){
  db.exec('CREATE TABLE IF NOT EXISTS openai_config(owner TEXT PRIMARY KEY, config TEXT NOT NULL) STRICT')
+ const subs=subscriptions(db,()=>!!credential()&&!!route())
  const get=owner=>JSON.parse(db.prepare('SELECT config FROM openai_config WHERE owner=?').get(owner)?.config||'{}')
  function save(owner,c){
   db.prepare('INSERT OR REPLACE INTO openai_config VALUES(?,?)').run(owner,JSON.stringify(c))
@@ -27,6 +29,7 @@ export function openAIStore(db,review,propose,write){
     check(!c.pending&&!(c.job?.until>Date.now()),'已有任务，取消后再操作')
     check(Object.hasOwn(prices,model)&&[1,7,14,30].includes(days),'请选择模型和周期')
     if(op==='schedule'){
+     check(!subs.hasDaily(owner),'此账户已有日分析订阅，请先停用，避免重复计费')
      check(typeof time==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(time),'时间无效')
      Object.assign(c,{executor,model,days,time,last:clock().slice(11,16)>=time?clock().slice(0,10):'',status:'已预约'})
     }else{if(!c.time)Object.assign(c,{model,days,executor});c.pending={executor,model,days};c.status=executor==='server'?'等待服务器执行':'等待 Mac 领取'}
@@ -85,6 +88,7 @@ export function openAIStore(db,review,propose,write){
   db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('ai-server-credential',?)").run(value)
  }
  function disableServer(){
+  subs.disable()
   for(const {owner,config} of db.prepare('SELECT owner,config FROM openai_config').all()){
    const c=JSON.parse(config)
    if(c.executor==='server'||c.pending?.executor==='server'||c.job?.executor==='server'){
@@ -107,7 +111,8 @@ export function openAIStore(db,review,propose,write){
    c.job.started=true;save(owner,c);return true
   })
  }
- return {credential:value=>value===null?write(()=>{disableServer();credential(null)}):credential(value),
+ return {subscriptions:b=>write(()=>subs.control(b)),subQueue:subs.queue,subPoll:id=>write(()=>subs.poll(id)),
+  subUsage:(id,job,u)=>write(()=>subs.usage(id,job,u)),subCurrent:(id,job)=>write(()=>subs.current(id,job)),subFinish:(id,b)=>write(()=>subs.finish(id,b)),credential:value=>value===null?write(()=>{disableServer();credential(null)}):credential(value),
   server:(owner,b)=>write(()=>worker(owner,b,null,'server')),
   current:(owner,id)=>{const j=get(owner).job;return j?.executor==='server'&&j.id===id&&j.until>Date.now()},
   route,authorized,claimRoute,control:b=>write(()=>control(b)),worker:(owner,b,version)=>write(()=>worker(owner,b,version))}

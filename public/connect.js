@@ -108,6 +108,7 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
       <p>${d.total?'分时 '+d.hours+' / '+d.total+' · 素材关联 '+d.pairs+' / '+d.total+'　按计划和日期计数':'当前可查日期没有活动计划日报'}</p>
       ${d.extra?Object.entries(d.extra).filter(([,v])=>v.total).map(([k,v])=>'<p>'+e(k)+' · '+v.done+' / '+v.total+' 个账户日 · 未返回完整数据 '+v.empty+' 天</p>').join(''):''}
       ${d.audience?.total?`<p><a class="link" href="#people">人群分析</a> · ${d.audience.done} / ${d.audience.total} 组 · ${d.audience.rows} 条分组明细${d.audience.empty?' · 复核查空 '+d.audience.empty+' 组':''}${d.audience.expired?' · 超出日历 '+d.audience.expired+' 组（最早可查 '+e(d.audience.firstAvailable)+'）':''}${d.audience.partial?' · 部分覆盖 '+d.audience.partial+' 组':''}，按日期和渠道核对</p>`:''}
+      ${d.reportFieldCoverage?.total?`<p>历史项目报表字段 ${d.reportFieldCoverage.present} / ${d.reportFieldCoverage.total} 份 · 待补 ${d.reportFieldCoverage.total-d.reportFieldCoverage.present-d.reportFieldCoverage.unavailable} 份 · 两次核对未披露 ${d.reportFieldCoverage.unavailable} 份（不等于零）</p>`:''}
       ${d.plans?`<p>投放设置 ${d.settings} / ${d.plans} 个计划${d.reportOnly?' · 另有 '+d.reportOnly+' 个仅有项目报表字段':''}${d.settingsDue?' · 待补或刷新 '+d.settingsDue+' 个，需助手 v0.6.21 或更高版本':''}</p>`:''}
       ${d.expired?`<p>另有 ${d.expired} 组早于本地推可查范围。</p>`:''}
       ${d.waiting?`<p class="rp-warning">待重试 ${d.waiting} 组${d.ready?' · 已到重试时间 '+d.ready+' 组':''}
@@ -360,7 +361,8 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
       run.disabled=!n;
     }
     root.onchange=ev=>change(ev.target);change();
-    const summary=v=>!v?'暂无数据':`消耗 ${fmt('cost',v.cents/100)} · 展示 ${fmt('impressions',v.impressions)} · 点击 ${fmt('clicks',v.clicks)} · 转化 ${fmt('conversions',v.conversions)}`;
+    const summary=v=>!v?'暂无数据':`消耗 ${fmt('cost',v.cents/100)} · 展示 ${fmt('impressions',v.impressions)} · 点击 ${fmt('clicks',v.clicks)} · ${v.conversions==null?'转化未合计':(v.metric?e(v.metric):'原报表计数（口径未记录）')+' '+fmt('conversions',v.conversions)}`;
+    const breakdown=v=>v?.conversions===null&&v.byBasis?.length?v.byBasis.map(b=>`<p class="note">${e(channels[b.platform])} · ${e(b.metric||'口径未记录')} · ${b.count} 户 · 消耗 ${fmt('cost',b.cents/100)} · ${b.conversions===null?'不跨账户合计，见分户计数':fmt('conversions',b.conversions)+' 次'}</p>`).join(''):'';
     run.onclick=async()=>{
       const call=++serial,accounts=boxes.filter(b=>b.checked).map(b=>b.value);
       run.disabled=true;result.textContent='正在统计…';
@@ -368,10 +370,10 @@ export function connections({info,state,dialog,modal,api,refresh,copy,toast}){
         const data=await api('desktop/statistics',{accounts,level:$('#entity-level').value,days:Number($('#entity-days').value)});
         if(call!==serial||!root.isConnected)return;
         result.innerHTML=`<div class="hint"><b>${data.days?data.start+' 至 '+data.end:'今日暂估'} · ${data.level==='plan'?'项目':'视频'} · 有数据 ${data.total?.count||0} / ${accounts.length} 户</b>
-          <p>${summary(data.total)}</p>${data.total?.conversions===null?'各户转化口径不同，暂不合计转化数。':''}</div>
+          <p>${data.total&&data.total.count<accounts.length?'已入库小计 · ':''}${summary(data.total)}</p>${breakdown(data.total)}</div>
           ${data.groups.map(g=>`<section class="setting-line"><h3>${e(g.name||'未标注主体')} · ${e(subject(g.id))}</h3>
-            <b>${summary(g.total)}</b>
-            ${g.rows.map(r=>`<p class="note">${e(r.accountName||'广告账户')} · ${e(raw(r.account))}${r.stats?(data.days?' · 有记录 '+r.stats.covered+' 天':' · '+dateTime(r.stats.at)+' · '+e(r.stats.metric)):''}<br>${summary(r.stats)}</p>`).join('')}</section>`).join('')}`;
+            <b>${g.total&&g.total.count<g.rows.length?'已入库小计 · ':''}${summary(g.total)}</b>${breakdown(g.total)}
+            ${g.rows.map(r=>`<p class="note">${product(r.account)} · ${e(r.accountName||'广告账户')} · ${e(raw(r.account))}${r.stats?(data.days?' · 有记录 '+r.stats.covered+' 天':' · '+dateTime(r.stats.at)):''}<br>${summary(r.stats)}</p>`).join('')}</section>`).join('')}`;
       }catch(err){if(call===serial)result.textContent=err.message}
       finally{if(call===serial)run.disabled=false}
     };

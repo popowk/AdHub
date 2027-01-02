@@ -31,7 +31,7 @@ export function createWeb(shared,updates){
   let {local,password,token}=validateAccess(shared,env);
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','openai.js','delivery.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','people.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','webhooks.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','openai.js','ai-subscriptions.js','delivery.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','people.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','webhooks.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   // Keep every icon available synchronously, even with no-store responses.
@@ -257,6 +257,10 @@ export function createWeb(shared,updates){
       if(path==='/api/ai-route'){
         check(credentials.enabled&&site&&allowed.includes(site)&&site.startsWith('https://'),'请从 HTTPS 工作台设置代理');
         return ok(await proxy.manage(body));
+      }
+      if(path==='/api/ai/subscriptions'){
+        if(body.op==='save')check(credentials.enabled&&site&&allowed.includes(site)&&site.startsWith('https://'),'请从已登录的 HTTPS 工作台开启付费订阅');
+        return ok({...store.scoped(body.subject,()=>store.ai.subscriptions(body)),...ai.status()});
       }
       if(path==='/api/ai-server'||path==='/api/ai'&&body.executor==='server'){
         check(credentials.enabled&&site&&allowed.includes(site)&&site.startsWith('https://'),'请从 HTTPS 工作台管理服务端分析');

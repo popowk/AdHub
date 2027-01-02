@@ -197,3 +197,15 @@ test('local mode without a password does not allow anonymous password setup',asy
   assert.equal((await call('/api/info')).body.hasPassword,false);
   assert.equal((await change('','',secret())).status,403);
 });
+
+test('subscription route requires a valid workbench session, origin and explicit billing consent',async t=>{
+  const {call,login,initial}=setup(t);
+  const url='/api/ai/subscriptions';
+  assert.equal((await call(url,'',{op:'list'})).status,401);
+  const {cookie}=await login(initial);
+  assert.equal((await call(url,cookie,{op:'list'},{origin:'https://unrelated.test'})).status,403);
+  const data=(await call(url,cookie,{op:'list'})).body;
+  assert.deepEqual(data.subscriptions,[]);
+  assert.equal(data.serverKey,false);
+  assert.equal((await call(url,cookie,{op:'save',kind:'account',target:'10001',cadence:'day',confirmed:false})).status,400);
+});
