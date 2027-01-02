@@ -314,14 +314,37 @@ function reports(){
       ${state.tagFilter?`<div class="ix-filter">${badge('active',channels[state.tagFilter.platform]+' · '+state.tagFilter.account+' · '+(state.tagFilter.tag||'未标注'))}${btn('ix-reset','清除筛选','X','link')}</div>`:''}
       <div id="results">${table()}</div></div><p class="note">${material&&state.columns==='diagnosis'?'同账户其他素材作对照，以总消耗除以平台转化总数。':''}${!home&&state.columns==='crm'?statusNote(v):''} ${v.totals.days<v.daily.length?'只统计有记录的 '+v.totals.days+' 天。':''}</p></div>`;
 }
+async function openRoute(){
+  const {enabled}=await api('ai-route',{op:'status'});
+  dialog('OpenAI 专用代理',`<div class="stack">
+    <p>${enabled?'已启用 VLESS。连接失败时停止分析，不会切换到直连。':'未设置节点，当前由 Mac 直接请求 OpenAI。'}</p>
+    <small>对全部账户生效。仅转发 OpenAI 分析流量。Mac 验证 OpenAI 证书，API 密钥留在钥匙串。巨量同步不受影响。</small>
+    ${field(enabled?'替换节点链接':'添加节点链接','<input type="password" autocomplete="new-password" id="nodeLink" placeholder="vless://…">')}
+    <small>支持公网 IPv4 或可解析到 IPv4 的域名，TLS / REALITY，TCP、WS、gRPC、XHTTP。保存后不显示原链接。</small>
+    <div class="flex wrap"><button class="btn primary" data-node="save">保存并启用</button>
+    ${enabled?'<button class="btn" data-node="test">测试 TLS 连接</button><button class="btn" data-node="remove">删除并恢复 Mac 直连</button>':''}
+    ${btn('openai','返回分析',null,'btn')}</div><span role="status" id="nodeResult"></span></div>`);
+  for(const b of modal.querySelectorAll('[data-node]'))b.onclick=async()=>{
+    const op=b.dataset.node;
+    if(op==='remove'&&!confirm('确认删除节点并恢复 Mac 直连？'))return;
+    const out=modal.querySelector('#nodeResult'),link=modal.querySelector('#nodeLink');
+    b.disabled=true;out.textContent='处理中…';
+    try{
+      await api('ai-route',op==='save'?{op,link:link.value}:{op});
+      if(op==='test')out.textContent='OpenAI TLS 证书验证通过，未发送 API 请求。';
+      else{link.value='';await openRoute()}
+    }catch(err){out.textContent=err.message}finally{b.disabled=false}
+  };
+}
 async function openAnalysis(owner){
   const choices=Object.fromEntries(info.desktopLinks.filter(t=>t.expires>Date.now()).map(t=>[t.account,(t.accountName||'账户')+' · '+t.account]));
   owner=owner||Object.keys(choices)[0];
-  if(!owner)return toast('请先配对 Mac 助手');
+  if(!owner)return dialog('OpenAI 分析',`<p>请先配对 Mac 助手。</p>${btn('ai-route','管理 VLESS 代理',null,'btn')}`);
   const call=(op,params={})=>api('ai',{owner,subject:state.subject,op,...params});
   const c=await call('status');
   const models=Object.fromEntries(Object.entries(prices).map(([m,[i,o]])=>[m,m+' · $'+i+' / $'+o]));
   dialog('OpenAI 分析',`<div class="stack">
+    <div class="flex">${btn('ai-route','管理 VLESS 代理',null,'btn')}</div>
     ${selectField('已配对账户','aiOwner',choices,owner)}
     ${selectField('模型 · 每百万输入 / 输出 tokens（美元）','aiModel',models,c.model||'gpt-6-luna')}
     <small>标准短上下文参考价，实际以 <a href="https://developers.openai.com/api/docs/pricing/" target="_blank" rel="noopener">OpenAI 价格表</a> 为准。</small>
@@ -653,6 +676,7 @@ async function showIdea(id){
     ${item.cpaSnapshot?'<button class="link" id="origin-cpa">'+icon('ChartColumnBig')+'查看账户成本拆解</button>':''}
     ${values(item.baseline,['cost',goal==='cpa'?'conversions':'qualified',goal])}
     ${[['数据依据',item.evidence],['建议操作',item.action],['验证方法 · 执行后 '+item.days+' 天',item.verify]].map(([label,text])=>`<div><h3>${label}</h3><p>${e(text)}</p></div>`).join('')}
+    ${item.planRows?`<details ${/第\d+/.test(item.title+item.evidence)?'open':''}><summary>分析行号与计划对照</summary>${item.planRows.map((r,i)=>`<p>第 ${i+1} 行 · ${e(r.name)}（尾号 ${e(r.tail)}） · ${fmt('cost',r.cost)} · ${r.conversions} 次转化</p>`).join('')}</details>`:''}
     ${item.allocation?`<div class="hint">预算试算 · ${metrics[item.allocation.goal]} · 日预算 ${fmt('cost',item.allocation.budgetCents/100)} · 调整上限 ${item.allocation.limitPct}% · 请核对当前平台配置。</div>`:''}
     ${item.allocationChanged?'<div class="hint alert">报表、试算日期、预算目标或规则已有变化，请重新试算。</div>':''}
     ${item.goalChanged||item.strategyChanged?'<div class="hint alert">关联的目标或策略已变化，建议重新复盘后再执行。</div>':''}
@@ -757,6 +781,7 @@ async function click(ev){
       state.end=a.end;state.start=a.start<shift(a.end,-365)?shift(a.end,-365):a.start;clearSearch();
       history.replaceState(null,'','#'+a.level);await refresh();break;
     }
+    case 'ai-route':return openRoute();
     case 'openai':return openAnalysis();
     case 'ask':if(state.route==='material'&&state.columns==='lifecycle')return an().ask();await copy(promptText());break;
     case 'copy-block':await copy(b.closest('section').querySelector('pre').textContent);break;

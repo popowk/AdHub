@@ -1,3 +1,4 @@
+import {aiRoute} from './ai-route.mjs';
 import { followupWorkbook } from './followup.mjs';
 import { upload,serve,remove } from './media.mjs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -45,6 +46,7 @@ export function createWeb(shared,updates){
     return 'adhub='+t+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+(origin.startsWith('https:')?'; Secure':'');
   }
   const store=openStore(dbPath);
+  const proxy=aiRoute(store,dbPath);
   let auth,jobs,hooks,credentials,checkingPassword=false;
   function updateStatus(){
     const status=updates.status();
@@ -190,7 +192,14 @@ export function createWeb(shared,updates){
       if(body.space!==undefined)spaceOf(body.space);
       if(body.query?.space!==undefined)spaceOf(body.query.space);
       if(desktop){
-        if(path==='/api/desktop/ai')return ok(store.ai.worker(store.desktop.owner(req.headers.authorization),body));
+        if(path==='/api/desktop/ai'){
+          const owner=store.desktop.owner(req.headers.authorization);
+          check(owner,'请重新配对桌面助手');
+          if(body.op==='tls')return ok(await proxy.exchange(owner,body));
+          const result=store.ai.worker(owner,body,body.op==='poll'?proxy.version():null);
+          if(body.op==='finish')proxy.close(body.id);
+          return ok(result);
+        }
         if(path==='/api/desktop/detail-sync')return ok(store.detailSync.call(store.desktop.owner(req.headers.authorization),body));
         if(path==='/api/desktop/delivery')return ok(store.delivery.apply(body,store.desktop.owner(req.headers.authorization)||null));
         if(path==='/api/desktop/login-profile')return ok(store.desktop.syncLogin(req.headers.authorization,body));
@@ -242,6 +251,10 @@ export function createWeb(shared,updates){
         check(credentials.enabled&&site&&allowed.includes(site)&&auth.status().secure,'请从已登录的 HTTPS 工作台管理通知');
         const result=await hooks.action(body);
         return ok({...result,channels:hooks.status()});
+      }
+      if(path==='/api/ai-route'){
+        check(credentials.enabled&&site&&allowed.includes(site)&&site.startsWith('https://'),'请从 HTTPS 工作台设置代理');
+        return ok(await proxy.manage(body));
       }
       if(path==='/api/ai')return ok(store.scoped(body.subject,()=>store.ai.control(body)));
       if(path==='/api/desktop/login-note')return ok(store.desktop.saveLogin(body));

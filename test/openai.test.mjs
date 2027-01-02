@@ -15,7 +15,7 @@ test('OpenAI tasks use anonymous metrics, single claim, scoped target and revoca
  assert.deepEqual(task.rows,[[2345,100,3,1]])
  assert.deepEqual(poll(),{})
  const finish=()=>db.ai.worker(owner,{op:'finish',id:task.id,ideas:[{index:1,title:'建议',action:'观察',verify:'核对',evidence:'数据'}]})
- finish();assert.throws(finish);assert.equal(db.list().total,1)
+ finish();assert.throws(finish);assert.equal(db.list().total,1);assert.equal(db.idea("live",db.list().items[0].id).planRows[0].tail,"2345")
  db.ai.control({...b,op:'schedule',time:'08:00'})
  db.desktop.link({op:'revoke',account:owner})
  assert.throws(()=>db.ai.control(b))

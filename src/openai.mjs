@@ -30,13 +30,14 @@ export function openAIStore(db,review,propose,write){
   }
   return {model:c.model,days:c.days,time:c.time,status:c.job?.until<=Date.now()?'任务已过期，未重试':c.status,at:c.at}
  }
- function worker(owner,b){
+ function worker(owner,b,routeVersion=null){
   const now=clock(),today=now.slice(0,10)
   const due=c=>c.pending||c.time&&c.last!==today&&c.time<=now.slice(11,16)&&!(c.job?.until>Date.now())
   if(b.op==='check')return {ready:db.prepare('SELECT config FROM openai_config JOIN desktop_links ON account=owner WHERE expires>?').all(Date.now()).some(r=>due(JSON.parse(r.config)))}
   const c=get(owner)
   if(b.op==='poll'){
    if(!due(c))return {}
+   check(!routeVersion||b.tunnel===1,'需要更新 Mac 分析服务')
    const {model,days}=c.pending||c
    if(!c.pending)c.last=today
    delete c.pending
@@ -46,9 +47,9 @@ export function openAIStore(db,review,propose,write){
     delete c.job;c.status='日报为空或同步未完成，已跳过';save(owner,c);return {}
    }
    const items=v.objects.slice(0,20)
-   c.job={id:randomUUID(),until:Date.now()+600000,model,query:v.query,snapshot:v.snapshot,keys:items.map(i=>i.key)}
+   c.job={routeVersion,id:randomUUID(),until:Date.now()+600000,model,query:v.query,snapshot:v.snapshot,keys:items.map(i=>i.key)}
    c.status='等待 Mac 确认';save(owner,c)
-   return {id:c.job.id,model,days,rows:items.map(i=>[Math.round(i.cost*100),i.impressions,i.clicks,i.conversions])}
+   return {proxy:!!routeVersion,id:c.job.id,model,days,rows:items.map(i=>[Math.round(i.cost*100),i.impressions,i.clicks,i.conversions])}
   }
   const job=c.job
   check(b.op==='finish'&&job&&job.id===b.id&&job.until>Date.now(),'任务已失效')
@@ -65,5 +66,21 @@ export function openAIStore(db,review,propose,write){
   }
   save(owner,c);return {status:c.status}
  }
- return {control:b=>write(()=>control(b)),worker:(owner,b)=>write(()=>worker(owner,b))}
+ function authorized(owner,id){
+  const j=get(owner).job
+  return !!(j?.routeVersion&&j.id===id&&j.until>Date.now())
+ }
+ function route(value){
+  if(value===undefined)return db.prepare("SELECT v FROM meta WHERE k='openai-vless'").get()?.v
+  if(value===null)return db.prepare("DELETE FROM meta WHERE k='openai-vless'").run()
+  db.prepare("INSERT OR REPLACE INTO meta(k,v) VALUES('openai-vless',?)").run(value)
+ }
+ function claimRoute(owner,id,version){
+  return write(()=>{
+   const c=get(owner)
+   if(!authorized(owner,id)||c.job.routeVersion!==version||c.job.started)return false
+   c.job.started=true;save(owner,c);return true
+  })
+ }
+ return {route,authorized,claimRoute,control:b=>write(()=>control(b)),worker:(owner,b,version)=>write(()=>worker(owner,b,version))}
 }
