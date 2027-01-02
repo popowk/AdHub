@@ -1,3 +1,4 @@
+import {prices} from './openai.js';
 import {peopleRequest,peoplePage,peopleReset} from './people.js';
 import {cpaDialog,costInstruction} from './cpa.js';
 import {bindDelivery} from './delivery.js';
@@ -313,9 +314,37 @@ function reports(){
       ${state.tagFilter?`<div class="ix-filter">${badge('active',channels[state.tagFilter.platform]+' · '+state.tagFilter.account+' · '+(state.tagFilter.tag||'未标注'))}${btn('ix-reset','清除筛选','X','link')}</div>`:''}
       <div id="results">${table()}</div></div><p class="note">${material&&state.columns==='diagnosis'?'同账户其他素材作对照，以总消耗除以平台转化总数。':''}${!home&&state.columns==='crm'?statusNote(v):''} ${v.totals.days<v.daily.length?'只统计有记录的 '+v.totals.days+' 天。':''}</p></div>`;
 }
+async function openAnalysis(owner){
+  const choices=Object.fromEntries(info.desktopLinks.filter(t=>t.expires>Date.now()).map(t=>[t.account,(t.accountName||'账户')+' · '+t.account]));
+  owner=owner||Object.keys(choices)[0];
+  if(!owner)return toast('请先配对 Mac 助手');
+  const call=(op,params={})=>api('ai',{owner,subject:state.subject,op,...params});
+  const c=await call('status');
+  const models=Object.fromEntries(Object.entries(prices).map(([m,[i,o]])=>[m,m+' · $'+i+' / $'+o]));
+  dialog('OpenAI 分析',`<div class="stack">
+    ${selectField('已配对账户','aiOwner',choices,owner)}
+    ${selectField('模型 · 每百万输入 / 输出 tokens（美元）','aiModel',models,c.model||'gpt-6-luna')}
+    <small>标准短上下文参考价，实际以 <a href="https://developers.openai.com/api/docs/pricing/" target="_blank" rel="noopener">OpenAI 价格表</a> 为准。</small>
+    ${selectField('截至昨日的完整日报','aiDays',{1:'昨日',7:'近 7 天',14:'近 14 天',30:'近 30 天'},String(c.days||7))}
+    ${field('每日时间（北京时间）',`<input id="aiTime" type="time" value="${e(c.time||'09:00')}">`)}
+    <small>仅发送消耗前 20 个计划的匿名消耗、展示、点击和转化。需本机分析服务在线，每次弹窗确认费用后才发送。取消或失败不自动重试。</small>
+    <div role="status">${e(c.time?'每天 '+c.time:'定时已关闭')} · ${e(c.status||'尚未运行')} ${e(c.at||'')}</div>
+    <div class="flex wrap"><button class="btn primary" data-ai="run">手动分析</button><button class="btn" data-ai="schedule">保存定时</button><button class="btn" data-ai="pause">停用并取消待办</button><button class="btn" data-ai="status">刷新状态</button></div></div>`);
+  const val=id=>modal.querySelector('#ai'+id).value;
+  const fail=err=>{const el=modal.querySelector('.error');el.hidden=false;el.textContent=err.message};
+  modal.querySelector('#aiOwner').onchange=()=>openAnalysis(val('Owner')).catch(fail);
+  for(const button of modal.querySelectorAll('[data-ai]'))button.onclick=async()=>{
+    button.disabled=true;
+    try{
+      const op=button.dataset.ai;
+      if(op!=='status')await call(op,{model:val('Model'),days:Number(val('Days')),time:val('Time')});
+      await openAnalysis(owner);
+    }catch(err){button.disabled=false;fail(err)}
+  };
+}
 function ideasPage(){
   const {items,total}=ideas;
-  return heading('外部 AI 通过 MCP 回传建议，采纳后请在投放平台手动调整。',`<div class="tools">${btn('ask','复制分析指令','Copy','btn primary')}</div>`)+
+  return heading('用 OpenAI 分析计划，或通过 MCP 接收建议。投放调整需手动执行。',`<div class="tools">${btn('openai','OpenAI 分析',null,'btn primary')}${btn('ask','复制分析指令','Copy','btn')}</div>`)+
     `<div class="stack">${seg('status',ideaLabels,state.status)}${items.map(it=>`<button class="panel reco stack" data-act="idea" data-id="${it.id}">
       <div class="between"><div class="flex wrap">${badge(it.priority,tags[it.priority])}${badge(it.status,states[it.status])}${it.stale?badge('medium',it.allocationChanged?'预算需重算':'依据已变化'):''}<small>${e(it.source)} · ${dateTime(it.ts)}</small></div>${icon('ChevronRight')}</div>
       <div><h2>${e(it.title)}</h2><p>${e(it.action)}</p></div>${scoreLine(it.effect)}
@@ -728,6 +757,7 @@ async function click(ev){
       state.end=a.end;state.start=a.start<shift(a.end,-365)?shift(a.end,-365):a.start;clearSearch();
       history.replaceState(null,'','#'+a.level);await refresh();break;
     }
+    case 'openai':return openAnalysis();
     case 'ask':if(state.route==='material'&&state.columns==='lifecycle')return an().ask();await copy(promptText());break;
     case 'copy-block':await copy(b.closest('section').querySelector('pre').textContent);break;
     case 'export':{
