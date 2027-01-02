@@ -28,11 +28,19 @@ export function subscriptions(db,authorized){
  CREATE TABLE IF NOT EXISTS ai_subscription_runs (
  id TEXT PRIMARY KEY,subscription TEXT NOT NULL,start TEXT NOT NULL,end TEXT NOT NULL,at TEXT NOT NULL,
  state TEXT NOT NULL,model TEXT NOT NULL,metrics TEXT NOT NULL,report TEXT,usage TEXT,expires INTEGER NOT NULL,
+ trigger TEXT NOT NULL DEFAULT 'scheduled',version TEXT NOT NULL DEFAULT '',
  UNIQUE(subscription,end), FOREIGN KEY(subscription) REFERENCES ai_subscriptions(id)) STRICT;`)
+ // Add-only migration: keep earlier reports (including unresolved billing outcomes).
+ const cols=new Set(db.prepare('PRAGMA table_info(ai_subscription_runs)').all().map(c=>c.name))
+ if(!cols.has('trigger'))db.exec("ALTER TABLE ai_subscription_runs ADD COLUMN trigger TEXT NOT NULL DEFAULT 'scheduled'")
+ if(!cols.has('version'))db.exec("ALTER TABLE ai_subscription_runs ADD COLUMN version TEXT NOT NULL DEFAULT ''")
  const all=()=>db.prepare('SELECT * FROM ai_subscriptions ORDER BY label,kind,cadence').all()
  const row=id=>db.prepare('SELECT * FROM ai_subscriptions WHERE id=?').get(id)
  const activeRows=db.prepare('SELECT * FROM ai_subscriptions WHERE enabled=1 AND nextCheck<=? ORDER BY id')
  const runBy=db.prepare('SELECT * FROM ai_subscription_runs WHERE id=? AND subscription=?')
+ const priorRun=db.prepare('SELECT * FROM ai_subscription_runs WHERE subscription=? AND end=?')
+ const subscriptionByScope=db.prepare('SELECT * FROM ai_subscriptions WHERE kind=? AND target=? AND cadence=?')
+ const waiting=db.prepare("SELECT * FROM ai_subscription_runs WHERE subscription=? AND trigger='manual' AND state='等待执行' AND expires>? ORDER BY at,id LIMIT 1")
  const live=db.prepare(`WITH owners AS (SELECT account AS owner FROM desktop_links
   UNION SELECT DISTINCT CASE WHEN platform='ad' THEN 'ad:' ELSE '' END || account FROM facts WHERE space='live' AND level='plan')
  SELECT owner,d.expires,m.merchant,m.merchantName,m.accountName,l.loginId,l.loginRemark
@@ -59,9 +67,10 @@ export function subscriptions(db,authorized){
  const allowed=members=>members.every(m=>visible(target(m.owner)))
  const summarize=s=>({id:s.id,kind:s.kind,target:s.target,label:s.label,cadence:s.cadence,time:s.time,model:s.model,
   enabled:!!s.enabled,status:s.status,count:JSON.parse(s.members).length,version:s.version})
- const historyRows=db.prepare(`SELECT id,start,end,at,state,model,report IS NOT NULL AS hasReport,usage,expires FROM ai_subscription_runs WHERE subscription=? AND NOT EXISTS(SELECT 1 FROM json_each(metrics) WHERE (? IS NOT NULL AND COALESCE(NULLIF(value->>'merchant',''),'unassigned')!=?) OR NOT visible_account(value->>'platform',CASE WHEN value->>'platform'='ad' THEN substr(value->>'owner',4) ELSE value->>'owner' END)) ORDER BY end DESC LIMIT 12`)
+ const historyRows=db.prepare(`SELECT id,start,end,at,state,model,trigger,report IS NOT NULL AS hasReport,usage,expires FROM ai_subscription_runs WHERE subscription=? AND NOT EXISTS(SELECT 1 FROM json_each(metrics) WHERE (? IS NOT NULL AND COALESCE(NULLIF(value->>'merchant',''),'unassigned')!=?) OR NOT visible_account(value->>'platform',CASE WHEN value->>'platform'='ad' THEN substr(value->>'owner',4) ELSE value->>'owner' END)) ORDER BY end DESC LIMIT 12`)
+ const runState=r=>r.expires<=Date.now()?(r.state==='执行中'?'结果未确认，未重试':r.state==='等待执行'?'等待执行超时，未发送':r.state):r.state
  function history(s){const filter=selected()?.id||null;return historyRows.all(s.id,filter,filter).map(({usage,expires,...rest})=>({...rest,
-  state:rest.state==='执行中'&&expires<=Date.now()?'结果未确认，未重试':rest.state,
+  state:runState({...rest,expires}),
   usage:usage?JSON.parse(usage):null}))}
  const accessible=(s,dirs)=>!!s&&allowed(JSON.parse(s.members))&&(!dirs.has(s.kind+'/'+s.target)||allowed(dirs.get(s.kind+'/'+s.target).members))
  function status(id,message,next=0,off=false){
@@ -70,7 +79,7 @@ export function subscriptions(db,authorized){
  }
  function pause(id,message){
   status(id,message,0,true)
-  db.prepare("UPDATE ai_subscription_runs SET state='已停用，未重试' WHERE subscription=? AND state='执行中'").run(id)
+  db.prepare("UPDATE ai_subscription_runs SET state='已停用，未重试' WHERE subscription=? AND trigger='scheduled' AND state='执行中'").run(id)
  }
  function control(b){
   const dirs=directory(),s=typeof b.id==='string'?row(b.id):null
@@ -89,12 +98,13 @@ export function subscriptions(db,authorized){
    const metrics=JSON.parse(r.metrics)
    // A membership revision never reveals earlier groups through a narrower subject filter.
    check(allowed(metrics)&&(!selected()||metrics.every(m=>(m.merchant||'unassigned')===selected().id)),'本期数据不属于当前主体')
-   return {start:r.start,end:r.end,model:r.model,at:r.at,state:r.state==='执行中'&&r.expires<=Date.now()?'结果未确认，未重试':r.state,report:r.report?JSON.parse(r.report):null,
+   return {start:r.start,end:r.end,model:r.model,at:r.at,state:runState(r),trigger:r.trigger,report:r.report?JSON.parse(r.report):null,
     usage:r.usage?JSON.parse(r.usage):null,accounts:metrics}
   }
   if(b.op==='pause'){
    check(accessible(s,dirs),'找不到该订阅');pause(s.id,'已停用');return {ok:true}
   }
+  if(b.op==='preview'||b.op==='run')return manual(b,dirs)
   check(b.op==='save'&&types.includes(b.kind)&&typeof b.target==='string','订阅范围无效')
   const scope=dirs.get(b.kind+'/'+b.target)
   check(scope&&scope.members.length>0&&allowed(scope.members),'订阅范围不在当前主体或尚未关联')
@@ -108,7 +118,7 @@ export function subscriptions(db,authorized){
    const legacy=db.prepare('SELECT config FROM openai_config WHERE owner=?').get(b.target)
    check(!legacy||!JSON.parse(legacy.config).time,'此账户已有旧版每日定时。请先停用旧定时，避免重复计费')
   }
-  const old=db.prepare('SELECT * FROM ai_subscriptions WHERE kind=? AND target=? AND cadence=?').get(b.kind,b.target,b.cadence)
+  const old=subscriptionByScope.get(b.kind,b.target,b.cadence)
   if(old)check(accessible(old,dirs),'已有订阅包含其他主体，请在全部主体中管理')
   check(old||all().length<300,'订阅数已达上限')
   if(old)pause(old.id,'已重新配置')
@@ -156,29 +166,132 @@ export function subscriptions(db,authorized){
   return {owner:m.owner,name:m.name,merchant:m.merchant,platform,paired:m.paired,values:sum,missing:days-seen.size,blocked}
  }
  const due=(s,now)=>closedPeriod(s.cadence,s.time,now).end>s.afterEnd
- function queue(){return activeRows.all(Date.now()).filter(s=>due(s,Date.now())).map(s=>s.id)}
- const current=(id,job)=>{
+ function queue(){
+  const now=Date.now(),manual=db.prepare("SELECT DISTINCT subscription FROM ai_subscription_runs WHERE trigger='manual' AND state='等待执行' AND expires>?").all(now)
+  return [...new Set([...manual.map(r=>r.subscription),...activeRows.all(now).filter(s=>due(s,now)).map(s=>s.id)])]
+ }
+ const samePeriod=(a,p)=>a?.start===p.start&&a?.end===p.end
+ function legacyConflict(owner,p){
+  const old=db.prepare('SELECT config FROM openai_config WHERE owner=?').get(owner)
+  if(!old)return false
+  const c=JSON.parse(old.config),today=shift(p.end,1)
+  // Legacy in-flight payload or persisted receipt; a scheduled worker checks
+  // the shared period again at claim time. Different lookbacks may overlap.
+  if(samePeriod(c.job?.query,p)||samePeriod(c.lastPeriod,p))return true
+  if(c.pending&&samePeriod({start:shift(closedPeriod('day','00:00').end,1-c.pending.days),end:closedPeriod('day','00:00').end},p))return true
+  return c.at?.slice(0,10)===today&&Number.isInteger(c.days)&&shift(today,-c.days)===p.start&&
+   (/^已新增 |未知|未重试/.test(c.status||''))
+ }
+ function snapshot(members,p){
+  const days=Math.round((Date.parse(p.end)-Date.parse(p.start))/dayMs)+1
+  const rows=members.map(m=>metrics(m,p,days))
+  return {days,rows,missing:rows.reduce((a,r)=>a+r.missing,0),blocked:rows.filter(r=>r.blocked).length,idle:rows.every(r=>r.values.every(x=>x===0))}
+ }
+ function manual(b,dirs){
+  check(types.includes(b.kind)&&typeof b.target==='string','分析范围无效')
+  const scope=dirs.get(b.kind+'/'+b.target)
+  check(scope&&scope.members.length>0&&allowed(scope.members),'分析范围不在当前主体或尚未关联')
+  check(scope.members.length<=500,'单次分析超过 500 个账户，请按主体拆分')
+  const v=version(scope.members)
+  check(v===b.version,'账户归属已变化，请刷新后重新确认')
+  check(Object.hasOwn(prices,b.model),'分析模型无效')
+  const period=closedPeriod(b.cadence,'00:00')
+  const old=subscriptionByScope.get(b.kind,b.target,b.cadence)
+  if(old)check(accessible(old,dirs),'已有订阅包含其他主体，请在全部主体中管理')
+  const base={period,count:scope.members.length,model:b.model,missing:0,blocked:0,canRun:false}
+  const previous=old&&priorRun.get(old.id,period.end)
+  if(previous){
+   // Do not disclose a receipt whose saved membership is not visible in the current filter.
+   const rows=JSON.parse(previous.metrics)
+   check(allowed(rows)&&(!selected()||rows.every(m=>(m.merchant||'unassigned')===selected().id)),'本期数据不属于当前主体')
+   const state=runState(previous)
+   return {...base,id:old.id,run:previous.id,status:'本期已有分析记录：'+state,state}
+  }
+  if(b.op==='run')check(b.confirmed===true,'请先明确确认本次分析费用')
+  if(!authorized())return {...base,status:'请先配置服务端分析密钥和代理'}
+  if(b.kind==='account'&&legacyConflict(b.target,period))return {...base,status:'旧版单账户分析已处理或在执行本期，未重复调用'}
+  const {days,rows,missing,blocked,idle}=snapshot(scope.members,period)
+  const info={...base,missing,blocked}
+  if(missing||blocked)return {...info,status:'等待补采：缺 '+missing+' 个账户日，'+blocked+' 个账户有待核对数据；本次未调用 API，请补齐后重新发起'}
+  if(old&&db.prepare("SELECT 1 FROM ai_subscription_runs WHERE subscription=? AND state IN ('等待执行','执行中') AND expires>?").get(old.id,Date.now()))
+   return {...info,status:'本范围尚有上一期任务正在执行，请稍后再发起本期'}
+  const [i,o]=prices[b.model],estimate={input:idle?[0,0]:[500,2000],output:idle?[0,0]:[200,1600],
+   min:idle?0:(500*i+200*o)/1e6,max:idle?0:(2000*i+1600*o)/1e6}
+  const quote=digest([b.kind,b.target,b.cadence,b.model,v,period,rows,estimate])
+  if(b.op==='preview')return {...info,canRun:true,quote,estimate,status:idle?'本期无投放，无 API 费用':'数据已准备好，待确认本次分析费用'}
+  check(b.quote===quote,'确认内容或日报已变化，请重新预览本次分析')
+  check(old||all().length<300,'分析范围数已达上限')
+  const id=old?.id||randomUUID(),job=randomUUID()
+  if(!old)db.prepare(`INSERT INTO ai_subscriptions(id,kind,target,cadence,time,model,label,members,version,enabled,afterEnd,status,nextCheck)
+   VALUES(?,?,?,?,'09:00',?,?,?,?,0,?,'未开启定时，仅手动分析',0)`).run(id,b.kind,b.target,b.cadence,b.model,scope.label,JSON.stringify(scope.members),v,period.end)
+  const state=idle?'本期无投放，未调用 API':'等待执行'
+  db.prepare(`INSERT INTO ai_subscription_runs(id,subscription,start,end,at,state,model,metrics,expires,trigger,version)
+   VALUES(?,?,?,?,?,?,?,?,?,'manual',?)`).run(job,id,period.start,period.end,timestamp(),state,b.model,JSON.stringify(rows),Date.now()+600000,v)
+  return {...info,id,run:job,state,status:state}
+ }
+ const current=(id,job,beforeSend=false)=>{
   const s=row(id),r=runBy.get(job,id)
-  if(!s?.enabled||r?.state!=='执行中'||r.expires<=Date.now()||!authorized())return false
+  if(!s||!r||r.state!=='执行中'||r.expires<=Date.now()||!authorized())return false
   const members=directory().get(s.kind+'/'+s.target)?.members
+  if(r.trigger==='manual'){
+   if(!members||version(members)!==r.version){
+    db.prepare("UPDATE ai_subscription_runs SET state='归属已变化，已停止，未重试' WHERE id=?").run(job)
+    return false
+   }
+   if(beforeSend){
+    const {rows,missing,blocked}=snapshot(members,r)
+    if(missing||blocked||digest(rows)!==digest(JSON.parse(r.metrics))){
+     db.prepare("UPDATE ai_subscription_runs SET state='日报已变化，未调用 API' WHERE id=?").run(job)
+     return false
+    }
+   }
+   return true
+  }
+  if(!s.enabled)return false
   if(!members||version(members)!==s.version){pause(id,'归属已变化，请重新确认');return false}
   return true
  }
  function poll(id){
-  const s=row(id)
-  if(!s?.enabled||!authorized()||s.nextCheck>Date.now()||!due(s,Date.now()))return {}
+  const now=Date.now(),s=row(id)
+  if(!s||!authorized())return {}
+  const periodJob=waiting.get(id,now)
   const members=directory().get(s.kind+'/'+s.target)?.members
-  if(!members||version(members)!==s.version){pause(id,'归属已变化，请重新确认');return {}}
-  const p=closedPeriod(s.cadence,s.time),days=Math.round((Date.parse(p.end)-Date.parse(p.start))/dayMs)+1
-  const rows=members.map(m=>metrics(m,p,days)),missing=rows.reduce((a,r)=>a+r.missing,0),blocked=rows.filter(r=>r.blocked).length
-  if(missing||blocked){
-   status(id,'等待补采：缺 '+missing+' 个账户日，'+blocked+' 个账户有待核对数据；未调用 API',Date.now()+300000);return {}
+  if(periodJob){
+   let failure
+   if(!members||version(members)!==periodJob.version)failure='归属已变化，未调用 API'
+   else{
+    const {rows,missing,blocked}=snapshot(members,periodJob)
+    if(missing||blocked||digest(rows)!==digest(JSON.parse(periodJob.metrics)))failure='日报已变化，未调用 API'
+    if(s.kind==='account'&&legacyConflict(s.target,periodJob))failure='旧版账户已有本期分析，未重复调用'
+   }
+   if(failure){db.prepare('UPDATE ai_subscription_runs SET state=? WHERE id=?').run(failure,periodJob.id);return {}}
+   db.prepare("UPDATE ai_subscription_runs SET state='执行中',expires=? WHERE id=?").run(now+180000,periodJob.id)
+   return taskFor(periodJob.id,periodJob.model,periodJob,JSON.parse(periodJob.metrics))
   }
-  const job=randomUUID(),idle=rows.every(r=>r.values.every(x=>x===0)),state=idle?'本期无投放，未调用 API':'执行中'
+  if(!s.enabled||s.nextCheck>now||!due(s,now))return {}
+  if(!members||version(members)!==s.version){pause(id,'归属已变化，请重新确认');return {}}
+  const p=closedPeriod(s.cadence,s.time,now),old=priorRun.get(id,p.end)
+  if(old){
+   db.prepare('UPDATE ai_subscriptions SET afterEnd=?,status=?,nextCheck=0 WHERE id=?').run(p.end,'本期已有分析记录：'+runState(old),id)
+   return {}
+  }
+  if(s.kind==='account'&&legacyConflict(s.target,p)){
+   db.prepare('UPDATE ai_subscriptions SET afterEnd=?,status=?,nextCheck=0 WHERE id=?').run(p.end,'旧版单账户分析已处理本期，未重复调用',id)
+   return {}
+  }
+  const {rows,missing,blocked,idle}=snapshot(members,p)
+  if(missing||blocked){
+   status(id,'等待补采：缺 '+missing+' 个账户日，'+blocked+' 个账户有待核对数据；未调用 API',now+300000);return {}
+  }
+  const job=randomUUID(),state=idle?'本期无投放，未调用 API':'执行中'
   const ok=db.prepare(`INSERT OR IGNORE INTO ai_subscription_runs(id,subscription,start,end,at,state,model,metrics,expires)
-   VALUES(?,?,?,?,?,?,?,?,?)`).run(job,id,p.start,p.end,timestamp(),state,s.model,JSON.stringify(rows),Date.now()+180000).changes
+   VALUES(?,?,?,?,?,?,?,?,?)`).run(job,id,p.start,p.end,timestamp(),state,s.model,JSON.stringify(rows),now+180000).changes
   db.prepare('UPDATE ai_subscriptions SET afterEnd=?,status=?,nextCheck=0 WHERE id=?').run(p.end,state,id)
   if(!ok||idle)return {}
+  return taskFor(job,s.model,p,rows)
+ }
+ function taskFor(job,model,p,rows){
+  const days=Math.round((Date.parse(p.end)-Date.parse(p.start))/dayMs)+1
   // Single bounded call. Full additive totals plus numbered accounts (sample only);
   // never sum conversions across accounts with possibly different definitions.
   const totals=[],byPlatform=new Map()
@@ -188,7 +301,7 @@ export function subscriptions(db,authorized){
   })
   check(totals.every(bucket=>bucket.every(Number.isSafeInteger)),'统计数值超出范围')
   const sample=rows.map((r,i)=>[i+1,r.platform==='local'?0:1,...r.values]).sort((a,b)=>b[2]-a[2]||a[0]-b[0]).slice(0,20)
-  return {id:job,model:s.model,subscription:{days,importOnly:rows.filter(r=>!r.paired).length,totals,sample}}
+  return {id:job,model,subscription:{days,importOnly:rows.filter(r=>!r.paired).length,totals,sample}}
  }
  const verifiedUsage=(r,u)=>u&&['input','output'].every(k=>Number.isSafeInteger(u[k])&&u[k]>=0)?{model:r.model,input:u.input,output:u.output}:null
  function usage(id,job,value){
@@ -197,7 +310,7 @@ export function subscriptions(db,authorized){
  }
  function finish(id,b){
   const s=row(id),r=runBy.get(b.id,id)
-  if(!s?.enabled||r?.state!=='执行中'||r.expires<=Date.now())return {status:'任务已失效'}
+  if(!s||!r||r.state!=='执行中'||r.expires<=Date.now()||(r.trigger!=='manual'&&!s.enabled))return {status:'任务已失效'}
   const u=verifiedUsage(r,b.usage)
   const report=b.report
   const valid=report&&!Array.isArray(report)&&text(report.summary,1200)&&Array.isArray(report.actions)&&report.actions.length<=4&&
@@ -205,8 +318,11 @@ export function subscriptions(db,authorized){
   const state=b.error?b.error:valid?'已完成':'分析格式异常，未重试'
   db.prepare('UPDATE ai_subscription_runs SET state=?,report=?,usage=? WHERE id=?')
    .run(state,!b.error&&valid?JSON.stringify({summary:report.summary,actions:report.actions}):null,u?JSON.stringify(u):null,b.id)
-  status(id,state);return {status:state}
+  if(r.trigger!=='manual')status(id,state);return {status:state}
  }
- return {control,queue,poll,current,finish,usage,disable:()=>{for(const s of all())if(s.enabled)pause(s.id,'服务端任务已停用')},
+ return {control,queue,poll,current,finish,usage,disable:()=>{for(const s of all())if(s.enabled)pause(s.id,'服务端任务已停用')
+   db.prepare("UPDATE ai_subscription_runs SET state=CASE WHEN state='等待执行' THEN '服务端任务已停用，未调用 API' ELSE '服务端任务已停用，未重试' END WHERE trigger='manual' AND state IN ('等待执行','执行中')").run()
+  },
+  hasPeriod:(owner,start,end)=>!!db.prepare(`SELECT 1 FROM ai_subscription_runs r JOIN ai_subscriptions s ON r.subscription=s.id WHERE s.kind='account' AND s.target=? AND r.start=? AND r.end=?`).get(owner,start,end),
   hasDaily:owner=>!!db.prepare("SELECT 1 FROM ai_subscriptions WHERE kind='account' AND target=? AND cadence='day' AND enabled=1").get(owner)}
 }

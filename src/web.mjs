@@ -23,7 +23,7 @@ export function validateAccess({host,origin},env=process.env){
   return {local,password,token};
 }
 
-export function createWeb(shared,updates){
+export function createWeb(shared,updates,{makeAnalysis=serverAnalysis}={}){
   const {host,port,dbPath,mcpPath,sessions,attempts,states}=shared;
   let {origin,address,bindOrigin}=shared;
   const offline=offlineBridge(shared,updates);
@@ -48,7 +48,7 @@ export function createWeb(shared,updates){
   }
   const store=openStore(dbPath);
   const proxy=aiRoute(store,dbPath);
-  const ai=serverAnalysis(store.ai,proxy,dbPath);
+  const ai=makeAnalysis(store.ai,proxy,dbPath);
   let auth,jobs,hooks,credentials,checkingPassword=false;
   function updateStatus(){
     const status=updates.status();
@@ -259,8 +259,10 @@ export function createWeb(shared,updates){
         return ok(await proxy.manage(body));
       }
       if(path==='/api/ai/subscriptions'){
-        if(body.op==='save')check(credentials.enabled&&site&&allowed.includes(site)&&site.startsWith('https://'),'请从已登录的 HTTPS 工作台开启付费订阅');
-        return ok({...store.scoped(body.subject,()=>store.ai.subscriptions(body)),...ai.status()});
+        if(['save','run','preview'].includes(body.op))check(credentials.enabled&&site&&allowed.includes(site)&&site.startsWith('https://'),'请从已登录的 HTTPS 工作台管理分析费用');
+        const result=store.scoped(body.subject,()=>store.ai.subscriptions(body));
+        if(body.op==='run'&&result.state==='等待执行')ai.wake();
+        return ok({...result,...ai.status()});
       }
       if(path==='/api/ai-server'||path==='/api/ai'&&body.executor==='server'){
         check(credentials.enabled&&site&&allowed.includes(site)&&site.startsWith('https://'),'请从 HTTPS 工作台管理服务端分析');

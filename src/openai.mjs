@@ -51,12 +51,17 @@ export function openAIStore(db,review,propose,write){
    if(!c.pending)c.last=today
    delete c.pending
    delete c.usage
-   const v=review({...target(owner),space:'live',level:'plan',start:shift(today,-days),end:shift(today,-1)})
+   const period={start:shift(today,-days),end:shift(today,-1)}
+   if(subs.hasPeriod(owner,period.start,period.end)){
+    c.status='本期已有分析记录，未重复调用';save(owner,c);return {}
+   }
+   const v=review({...target(owner),space:'live',level:'plan',...period})
    c.at=now.slice(0,16).replace('T',' ')
    if(!v.objects.length||v.freshness?.blocked){
     delete c.job;c.status='日报为空或同步未完成，已跳过';save(owner,c);return {}
    }
    const items=v.objects.slice(0,20)
+   c.lastPeriod=period
    c.job={executor,routeVersion,id:randomUUID(),until:Date.now()+600000,model,query:v.query,snapshot:v.snapshot,keys:items.map(i=>i.key)}
    c.status=executor==='server'?'服务器正在分析':'等待 Mac 确认';save(owner,c)
    return {proxy:!!routeVersion,id:c.job.id,model,days,rows:items.map(i=>[Math.round(i.cost*100),i.impressions,i.clicks,i.conversions])}
@@ -112,7 +117,7 @@ export function openAIStore(db,review,propose,write){
   })
  }
  return {subscriptions:b=>write(()=>subs.control(b)),subQueue:subs.queue,subPoll:id=>write(()=>subs.poll(id)),
-  subUsage:(id,job,u)=>write(()=>subs.usage(id,job,u)),subCurrent:(id,job)=>write(()=>subs.current(id,job)),subFinish:(id,b)=>write(()=>subs.finish(id,b)),credential:value=>value===null?write(()=>{disableServer();credential(null)}):credential(value),
+  subUsage:(id,job,u)=>write(()=>subs.usage(id,job,u)),subCurrent:(id,job,beforeSend=false)=>write(()=>subs.current(id,job,beforeSend)),subFinish:(id,b)=>write(()=>subs.finish(id,b)),credential:value=>value===null?write(()=>{disableServer();credential(null)}):credential(value),
   server:(owner,b)=>write(()=>worker(owner,b,null,'server')),
   current:(owner,id)=>{const j=get(owner).job;return j?.executor==='server'&&j.id===id&&j.until>Date.now()},
   route,authorized,claimRoute,control:b=>write(()=>control(b)),worker:(owner,b,version)=>write(()=>worker(owner,b,version))}
