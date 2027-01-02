@@ -55,7 +55,7 @@ async function open(node){
   const socket=net.connect(port,'127.0.0.1')
   try{await once(socket,'connect')}catch{socket.destroy();continue}
   socket.on('error',()=>{});socket.on('close',()=>child.kill())
-  socket.setTimeout(20000,()=>socket.destroy())
+  socket.setTimeout(95000,()=>socket.destroy())
   return socket
  }
  child.kill();throw Error('proxy')
@@ -114,5 +114,5 @@ export function aiRoute(store,path,dial=open){
    return {data:chunk?.toString('base64')||'',end:sock.destroyed||sock.readableEnded}
   }finally{s.busy=false}
  }
- return {manage,exchange,close:id=>{clearTimeout(sessions.get(id)?.timer);sessions.get(id)?.socket?.destroy();sessions.delete(id)},version:()=>state().enabled?read().version:null}
+ return {dial:()=>dial(read().node),manage,exchange,close:id=>{clearTimeout(sessions.get(id)?.timer);sessions.get(id)?.socket?.destroy();sessions.delete(id)},version:()=>state().enabled?read().version:null}
 }

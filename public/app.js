@@ -314,19 +314,40 @@ function reports(){
       ${state.tagFilter?`<div class="ix-filter">${badge('active',channels[state.tagFilter.platform]+' · '+state.tagFilter.account+' · '+(state.tagFilter.tag||'未标注'))}${btn('ix-reset','清除筛选','X','link')}</div>`:''}
       <div id="results">${table()}</div></div><p class="note">${material&&state.columns==='diagnosis'?'同账户其他素材作对照，以总消耗除以平台转化总数。':''}${!home&&state.columns==='crm'?statusNote(v):''} ${v.totals.days<v.daily.length?'只统计有记录的 '+v.totals.days+' 天。':''}</p></div>`;
 }
+async function serverKey(){
+  const {serverKey}=await api('ai-server',{op:'status'});
+  dialog('服务端专用密钥',`<div class="stack">
+    <p>${serverKey?'已加密保存。替换后，现有服务端定时任务将使用新密钥。':'尚未设置。请使用独立项目的服务端密钥，勿复用 Mac 钥匙串中需逐次授权的密钥。'}</p>
+    ${field('OpenAI API 密钥','<input id="aiSecret" type="password" placeholder="sk-…" autocomplete="new-password" spellcheck="false">')}
+    <small>全工作台共用。保存后不回显，不联网验密。服务端任务需要配置 VLESS。删除密钥将停用服务端定时任务。</small>
+    <div class="flex wrap"><button class="btn primary" data-key-op="save">${serverKey?'替换密钥':'加密保存'}</button>
+    ${serverKey?'<button class="btn" data-key-op="remove">删除密钥</button>':''}
+    ${btn('openai','返回分析',null,'btn')}</div></div>`);
+  for(const b of modal.querySelectorAll('[data-key-op]'))b.onclick=async()=>{
+    const op=b.dataset.keyOp,el=modal.querySelector('#aiSecret');
+    if(op==='remove'&&!confirm('确认删除密钥并停用所有服务端分析任务？'))return;
+    if(op==='save'&&serverKey&&!confirm('替换所有服务端分析任务使用的密钥？'))return;
+    b.disabled=true;
+    try{
+      const pending=api('ai-server',op==='save'?{op,secret:el.value.trim()}:{op});
+      el.value='';await pending;await openAnalysis();
+    }catch(err){const error=modal.querySelector('.error');error.hidden=false;error.textContent=err.message}
+    finally{b.disabled=false}
+  };
+}
 async function openRoute(){
   const {enabled}=await api('ai-route',{op:'status'});
   dialog('OpenAI 专用代理',`<div class="stack">
-    <p>${enabled?'已启用 VLESS。连接失败时停止分析，不会切换到直连。':'未设置节点，当前由 Mac 直接请求 OpenAI。'}</p>
-    <small>对全部账户生效。仅转发 OpenAI 分析流量。Mac 验证 OpenAI 证书，API 密钥留在钥匙串。巨量同步不受影响。</small>
+    <p>${enabled?'已启用 VLESS。连接失败时停止分析，不会切换到直连。':'未设置节点，服务端分析不可用。Mac 模式可直连。'}</p>
+    <small>对全部账户生效。仅转发 OpenAI 分析流量。执行端验证 OpenAI 证书。巨量同步不受影响。</small>
     ${field(enabled?'替换节点链接':'添加节点链接','<input type="password" autocomplete="new-password" id="nodeLink" placeholder="vless://…">')}
     <small>支持公网 IPv4 或可解析到 IPv4 的域名，TLS / REALITY，TCP、WS、gRPC、XHTTP。保存后不显示原链接。</small>
     <div class="flex wrap"><button class="btn primary" data-node="save">保存并启用</button>
-    ${enabled?'<button class="btn" data-node="test">测试 TLS 连接</button><button class="btn" data-node="remove">删除并恢复 Mac 直连</button>':''}
+    ${enabled?'<button class="btn" data-node="test">测试 TLS 连接</button><button class="btn" data-node="remove">删除节点</button>':''}
     ${btn('openai','返回分析',null,'btn')}</div><span role="status" id="nodeResult"></span></div>`);
   for(const b of modal.querySelectorAll('[data-node]'))b.onclick=async()=>{
     const op=b.dataset.node;
-    if(op==='remove'&&!confirm('确认删除节点并恢复 Mac 直连？'))return;
+    if(op==='remove'&&!confirm('确认删除节点并停用服务端分析任务？Mac 模式将恢复直连。'))return;
     const out=modal.querySelector('#nodeResult'),link=modal.querySelector('#nodeLink');
     b.disabled=true;out.textContent='处理中…';
     try{
@@ -337,21 +358,25 @@ async function openRoute(){
   };
 }
 async function openAnalysis(owner){
-  const choices=Object.fromEntries(info.desktopLinks.filter(t=>t.expires>Date.now()).map(t=>[t.account,(t.accountName||'账户')+' · '+t.account]));
+  const choices=Object.fromEntries([...info.live.filter(a=>a.level==='plan').map(a=>[linkId(a),'账户 · '+linkId(a)]),...info.desktopLinks.filter(t=>t.expires>Date.now()).map(t=>[t.account,(t.accountName||'账户')+' · '+t.account])]);
+  const configButtons=btn('ai-key','服务端密钥',null,'btn')+btn('ai-route','管理 VLESS 代理',null,'btn');
   owner=owner||Object.keys(choices)[0];
-  if(!owner)return dialog('OpenAI 分析',`<p>请先配对 Mac 助手。</p>${btn('ai-route','管理 VLESS 代理',null,'btn')}`);
+  if(!owner)return dialog('OpenAI 分析',`<p>请先导入计划日报或配对助手。</p>${configButtons}`);
   const call=(op,params={})=>api('ai',{owner,subject:state.subject,op,...params});
   const c=await call('status');
   const models=Object.fromEntries(Object.entries(prices).map(([m,[i,o]])=>[m,m+' · $'+i+' / $'+o]));
   dialog('OpenAI 分析',`<div class="stack">
-    <div class="flex">${btn('ai-route','管理 VLESS 代理',null,'btn')}</div>
-    ${selectField('已配对账户','aiOwner',choices,owner)}
+    <div class="flex wrap">${configButtons}</div>
+    <small>服务端密钥${c.serverKey?'已保存':'未配置'} · VLESS ${c.serverProxy?'已设置':'未设置'}</small>
+    ${selectField('投放账户','aiOwner',choices,owner)}
+    ${selectField('执行位置','aiExecutor',{server:'阿里云服务器 · 无需 Mac 在线',mac:'Mac · 每次弹窗确认'},c.time?c.executor:c.serverKey||!c.paired?'server':c.executor)}
     ${selectField('模型 · 每百万输入 / 输出 tokens（美元）','aiModel',models,c.model||'gpt-6-luna')}
     <small>标准短上下文参考价，实际以 <a href="https://developers.openai.com/api/docs/pricing/" target="_blank" rel="noopener">OpenAI 价格表</a> 为准。</small>
     ${selectField('截至昨日的完整日报','aiDays',{1:'昨日',7:'近 7 天',14:'近 14 天',30:'近 30 天'},String(c.days||7))}
     ${field('每日时间（北京时间）',`<input id="aiTime" type="time" value="${e(c.time||'09:00')}">`)}
-    <small>仅发送消耗前 20 个计划的匿名消耗、展示、点击和转化。需本机分析服务在线，每次弹窗确认费用后才发送。取消或失败不自动重试。</small>
-    <div role="status">${e(c.time?'每天 '+c.time:'定时已关闭')} · ${e(c.status||'尚未运行')} ${e(c.at||'')}</div>
+    <small>仅发送消耗前 20 个计划的匿名消耗、展示、点击和转化。服务端使用专用密钥和 VLESS，按预约自动计费。Mac 关机期间只分析已入库数据，不能代替助手采集。失败不自动重试。</small>
+    ${c.usage?`<small>上次服务端用量 · ${e(c.usage.model)} · 输入 ${c.usage.input} / 输出 ${c.usage.output} tokens</small>`:''}
+    <div role="status">${e(c.time?(c.executor==='server'?'服务器':'Mac')+' 每天 '+c.time:'定时已关闭')} · ${e(c.status||'尚未运行')} ${e(c.at||'')}</div>
     <div class="flex wrap"><button class="btn primary" data-ai="run">手动分析</button><button class="btn" data-ai="schedule">保存定时</button><button class="btn" data-ai="pause">停用并取消待办</button><button class="btn" data-ai="status">刷新状态</button></div></div>`);
   const val=id=>modal.querySelector('#ai'+id).value;
   const fail=err=>{const el=modal.querySelector('.error');el.hidden=false;el.textContent=err.message};
@@ -360,7 +385,17 @@ async function openAnalysis(owner){
     button.disabled=true;
     try{
       const op=button.dataset.ai;
-      if(op!=='status')await call(op,{model:val('Model'),days:Number(val('Days')),time:val('Time')});
+      const executor=val('Executor'),model=val('Model'),days=Number(val('Days')),time=val('Time');
+      let confirmed=false;
+      if(executor==='server'&&['run','schedule'].includes(op)){
+        if(!c.serverKey||!c.serverProxy||!c.live)throw Error('请先配置服务端专用密钥、VLESS，并确认账户有计划日报');
+        const [i,o]=prices[model];
+        confirmed=confirm(`${choices[owner]} · 近 ${days} 天
+${op==='run'?'服务端立即调用一次':'按北京时间每天 '+time+' 自动调用一次，持续计费直至停用'}
+${model} · 每百万输入 $${i}、输出 $${o}。按输入 900、输出 800 tokens 估算，每次约 $${((900*i+800*o)/1e6).toFixed(6)}，输出上限 1,600。确认使用服务端专用密钥？`);
+        if(!confirmed)return;
+      }
+      if(op!=='status')await call(op,{executor,confirmed,model,days,time});
       await openAnalysis(owner);
     }catch(err){button.disabled=false;fail(err)}
   };
@@ -781,6 +816,7 @@ async function click(ev){
       state.end=a.end;state.start=a.start<shift(a.end,-365)?shift(a.end,-365):a.start;clearSearch();
       history.replaceState(null,'','#'+a.level);await refresh();break;
     }
+    case 'ai-key':return serverKey();
     case 'ai-route':return openRoute();
     case 'openai':return openAnalysis();
     case 'ask':if(state.route==='material'&&state.columns==='lifecycle')return an().ask();await copy(promptText());break;
