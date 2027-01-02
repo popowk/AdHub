@@ -29,7 +29,7 @@ export function createWeb(shared,updates){
   let {local,password,token}=validateAccess(shared,env);
 
   const types={html:'text/html',css:'text/css',js:'text/javascript',svg:'image/svg+xml'};
-  const assets=new Map(['index.html','app.js','delivery.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','people.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','webhooks.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
+  const assets=new Map(['index.html','app.js','openai.js','delivery.js','creative-review.js','cpa.js','sales.js','accounts.js','allocation.js','analysis.js','people.js','adjustments.js','feedback.js','reports.js','planning.js','studio.js','manage.js','connect.js','webhooks.js','insights.js','view.js','import.js','style.css','icons.svg','mark.svg'].map(f=>[
     f==='index.html'?'/':'/'+f,[types[f.split('.').pop()],readFileSync(new URL('../public/'+f,import.meta.url))]
   ]));
   // Keep every icon available synchronously, even with no-store responses.
@@ -100,7 +100,7 @@ export function createWeb(shared,updates){
         res.setHeader('Set-Cookie',auth.cookie(''));
         res.writeHead(303,{Location:'/?oauth='+outcome+'#data'});return res.end();
       }
-      const desktop=post&&['/api/desktop/daily','/api/desktop/login-profile','/api/desktop/detail-sync','/api/desktop/delivery'].includes(path);
+      const desktop=post&&['/api/desktop/ai','/api/desktop/daily','/api/desktop/login-profile','/api/desktop/detail-sync','/api/desktop/delivery'].includes(path);
       if(desktop){
         if(!credentials.enabled||!store.desktop.owner(req.headers.authorization))return send(401,{error:'请重新配对桌面助手'});
       }else if(mcp){
@@ -190,6 +190,7 @@ export function createWeb(shared,updates){
       if(body.space!==undefined)spaceOf(body.space);
       if(body.query?.space!==undefined)spaceOf(body.query.space);
       if(desktop){
+        if(path==='/api/desktop/ai')return ok(store.ai.worker(store.desktop.owner(req.headers.authorization),body));
         if(path==='/api/desktop/detail-sync')return ok(store.detailSync.call(store.desktop.owner(req.headers.authorization),body));
         if(path==='/api/desktop/delivery')return ok(store.delivery.apply(body,store.desktop.owner(req.headers.authorization)||null));
         if(path==='/api/desktop/login-profile')return ok(store.desktop.syncLogin(req.headers.authorization,body));
@@ -242,6 +243,7 @@ export function createWeb(shared,updates){
         const result=await hooks.action(body);
         return ok({...result,channels:hooks.status()});
       }
+      if(path==='/api/ai')return ok(store.scoped(body.subject,()=>store.ai.control(body)));
       if(path==='/api/desktop/login-note')return ok(store.desktop.saveLogin(body));
       if(path==='/api/desktop/differences'){
         check(!jobs.busy(),'工作台正在同步，请稍后重试');

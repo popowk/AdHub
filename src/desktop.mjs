@@ -151,6 +151,7 @@ export function desktopStore(db,{write,ingest,detailSync}){
       db.prepare('DELETE FROM desktop_preview WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_merchants WHERE account=?').run(account);
       db.prepare('DELETE FROM desktop_logins WHERE account=?').run(account);
+      db.prepare('DELETE FROM openai_config WHERE owner=?').run(account);
       db.prepare('DELETE FROM desktop_links WHERE account=?').run(account);
       return {ok:true};
     }

@@ -1,3 +1,4 @@
+import {openAIStore} from './openai.mjs';
 import {subjectStore,selected,visible,visibleQuery,filterAccounts,ideaClause} from './subjects.mjs';
 import { creativeReviewService } from './creative-review.mjs';
 import { cpaService } from './cpa.mjs';
@@ -361,7 +362,7 @@ export function openStore(filename=defaultDB) {
     catalog,review,list,jobs,journal,daily,accounts:{...accounts,list:()=>({...accounts.list(),...journal.list()})},allocate:allocation.read,studio,planning,knowledge,feedback,quality,reports,analysis,adjustments,saveRules,idea:detailIdea,
     resolveAlert:arg=>within(db,()=>resolveAlert(arg)),
     setTags:arg=>within(db,()=>setTags(arg)),
-    desktop,delivery,detailSync,scoped,subjects,webhooks:webhookStore(db,subjects),
+    ai:openAIStore(db,review,propose,fn=>within(db,fn)),desktop,delivery,detailSync,scoped,subjects,webhooks:webhookStore(db,subjects),
     readWebPassword:()=>db.prepare("SELECT v FROM meta WHERE k='web-password'").get()?.v,
     replaceWebPassword:(expected,value)=>{
       if(expected===undefined)return db.prepare("INSERT OR IGNORE INTO meta(k,v) VALUES('web-password',?)").run(value).changes===1;
