@@ -54,8 +54,8 @@ export function serverAnalysis(ai,proxy,path,send=sendAnalysis){
    if(!ai.credential()||!ai.route())return
    const jobs=[...ai.server(null,{op:'queue'}).map(id=>[id,false]),...ai.subQueue().map(id=>[id,true])]
    for(const [owner,sub] of jobs){
-    const current=id=>sub?ai.subCurrent(owner,id):ai.current(owner,id)
-    const finish=r=>sub?ai.subFinish(owner,r):ai.server(owner,{op:'finish',...r})
+    const current=id=>sub?ai.subCurrent(owner,id,task.lease):ai.current(owner,id)
+    const finish=r=>sub?ai.subFinish(owner,{...r,lease:task.lease}):ai.server(owner,{op:'finish',...r})
     if(closed||!ai.credential()||!ai.route())break
     let task,socket,usage,stage='代理连接失败，未发送'
     try{
@@ -67,10 +67,11 @@ export function serverAnalysis(ai,proxy,path,send=sendAnalysis){
      stage='配置已变更或无法解密，未发送'
      if(!version||version!==proxy.version()||credential!==ai.credential())throw Error('changed')
      const {secret}=unpack(vault(false),credential)
+     if(sub&&!ai.subBeginSend(owner,task.id,task.lease))continue
      stage='OpenAI 请求结果未知，未重试'
      const result=await send(socket,secret,task)
      usage=result.usage
-     if(sub&&usage&&!closed)ai.subUsage(owner,task.id,usage) // an already-sent request can still be billed after pause
+     if(sub&&usage&&!closed)ai.subUsage(owner,task.id,task.lease,usage) // an already-sent request can still be billed after pause
      stage='建议格式错误或日报已变化，未重试'
      if(!closed&&current(task.id))finish({id:task.id,...result})
     }catch{
