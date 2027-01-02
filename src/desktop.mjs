@@ -333,22 +333,31 @@ export function desktopStore(db,{write,ingest,detailSync}){
     for(const link of links){
       const snap=days?null:current(link.account);
       const data=days?index.get(link.account):snap?.[level==='plan'?'project':'video'];
-      const row={...link,stats:data?{...data,at:snap?.at,metric:snap?.metric}:null};
+      // A current preview is not evidence of the metric used by a historical import.
+      const row={...link,stats:data?{...data,at:snap?.at,metric:snap?.metric??null}:null};
       rows.push(row);
       const key=link.merchant||'account-'+link.account;
       if(!groups.has(key))groups.set(key,{id:link.merchant,name:link.merchantName,rows:[]});
       groups.get(key).rows.push(row);
     }
     function total(rows){
-      const valid=rows.map(r=>r.stats).filter(Boolean);
+      const valid=rows.filter(r=>r.stats);
       if(!valid.length)return null;
-      const sum={count:valid.length};
-      for(const k of ['cents','impressions','clicks','conversions']){
-        sum[k]=valid.reduce((a,r)=>a+r[k],0);
-        check(Number.isSafeInteger(sum[k]),'统计值过大，请缩小范围');
+      function sum(list,k){
+        const n=list.reduce((v,r)=>v+r.stats[k],0);
+        check(Number.isSafeInteger(n),'统计值过大，请缩小范围');
+        return n;
       }
-      if(new Set(valid.map(r=>r.metric)).size>1)sum.conversions=null;
-      return sum;
+      const traffic=list=>({count:list.length,cents:sum(list,'cents'),impressions:sum(list,'impressions'),clicks:sum(list,'clicks')});
+      // Equal metric names do not imply equal attribution across platforms. Two
+      // historical accounts without recorded metric names aren't a common basis.
+      const basis=r=>[r.account.startsWith('ad:')?'ad':'local',r.stats.metric];
+      const byBasis=Array.from(Map.groupBy(valid,r=>JSON.stringify(basis(r))).values(),list=>{
+        const [platform,metric]=basis(list[0]);
+        return {platform,metric,...traffic(list),conversions:metric!==null||list.length===1?sum(list,'conversions'):null};
+      });
+      const only=byBasis.length===1?byBasis[0]:null;
+      return {...traffic(valid),metric:only?.metric??null,conversions:only?.conversions??null,byBasis};
     }
     return {start,end,days,level,total:total(rows),groups:[...groups.values()].map(g=>({...g,total:total(g.rows)}))};
   }
