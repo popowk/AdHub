@@ -62,8 +62,9 @@ export function detailSyncStore(db,{write,ingest,delivery}){
   // A setting belongs to an account + project, never to every day of a
   // campaign. A date range is only a hint for locating archived projects.
   const plans=db.prepare(`SELECT f.objectId plan,max(f.day) day,s.at,s.config,s.source,
-    max(r.day IS NOT NULL) reported,
-    max(CASE WHEN f.platform='local' AND json_extract(r.config,'$.投放类型')='搜索' THEN 1 ELSE 0 END) search
+    max(r.day) reportDay,
+    max(CASE WHEN f.platform='local' AND json_type(r.config,'$.投放类型')='text'
+      THEN r.day||':'||json_extract(r.config,'$.投放类型') END) datedType
     FROM facts f LEFT JOIN plan_settings s ON s.platform=f.platform AND s.account=f.account AND s.planId=f.objectId
     LEFT JOIN plan_report_fields r ON r.platform=f.platform AND r.account=f.account AND r.planId=f.objectId AND r.day=f.day
     WHERE f.space='live' AND f.level='plan' AND f.platform=? AND f.account=? AND f.day<=?
@@ -147,9 +148,12 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         // came from the data center instead of the management list.
         if(p.day<shift(through,-6)||Math.max(Date.parse(p.at),Number(last?.stamp)||0)>now-86400000)continue;
       }
-      if(!p.config&&p.reported)status.reportOnly++;
+      if(!p.config&&p.reportDay)status.reportOnly++;
       status.settingsDue++;
-      consider('settings',{day:p.day,plan:p.plan,refresh:!!p.config,needsFields:!p.reported&&!p.config,search:!!p.search});
+      // Older report dimensions are still valid for their own dates only. If
+      // a later daily arrived without dimensions, ask for that exact day.
+      consider('settings',{day:p.day,plan:p.plan,refresh:!!p.config,needsFields:p.reportDay!==p.day&&!p.config,
+        search:p.datedType?.slice(11)==='搜索'});
     }
     status.first=facts.findLast(r=>r.cents>0)?.day||'';
     if(origin)status.origin=origin;
@@ -428,8 +432,13 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       // A plan can occupy 24 hourly rows. Keep large lists manageable
       // without splitting a single date across separate reads.
       if(!ad&&kind==='hours'&&selected.length>=20&&item.day!==selected.at(-1).day)break;
-      if(burst&&!item.priority&&!repeat)break;
-      if(burst&&emptyRange&&!emptyReasons.has(item.reason))break;
+      if(burst&&(!item.priority&&!repeat||emptyRange&&!emptyReasons.has(item.reason))){
+        // Daily ranges must remain continuous. Material retries instead bind
+        // individual (day, plan) pairs; a new peer on the same day must not
+        // hide the chosen retry or cause an empty ticket.
+        if(kind==='days')break;
+        continue;
+      }
       if(item.attempt&&!first.attempt)continue;
       if(kind==='pairs'&&!ad&&item.plan!==first.plan){
         if(!group||first.attempt&&!(split(first)&&split(item)))continue;

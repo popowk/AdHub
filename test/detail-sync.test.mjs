@@ -954,3 +954,39 @@ test('live media repair preserves verified days and hours, validates every autho
   assert.equal(view().totals.cost,0.4);
   assert.equal(view({dimension:'区县'}).coverage.partial,1);
 });
+
+test('explicit material retry skips newly discovered unrelated plans on the same day',t=>{
+  const {s,run,next,owner,commit,status,read}=open(t,'ad');
+  const d=next(),date=d.end,known={...row,day:date,planId:other};
+  commit(d,[known]);
+  commit(next(),[{...known,bucket:'09'}]);
+  const p=next();assert.equal(p.kind,'pairs');
+  commit(p,[],{empty:true,reportedDays:[]});
+  s.detailSync.reset(owner,false,true);
+  // A later acquisition adds a plan that sorts before the requested retry.
+  s.importRows([{...daily,platform:'ad',day:date}]);
+  const retry=run({op:'next',retryRanges:true}).task;
+  assert.equal(retry.kind,'pairs');assert.equal(retry.start,date);assert.equal(retry.end,date);
+  commit(retry,[{...known,materialId}],{empty:false,reportedDays:[date]});
+  assert.equal(status().pairs,1);assert.equal(status().waiting,0);
+  assert.equal(read(planId,'plan',date).delivery.related.length,0);
+});
+
+for(const platform of ['ad','local'])test(platform+' old plan-report columns do not hide missing columns for a newer day',t=>{
+  const {s,run,owner,read,status}=open(t,platform);
+  const push=(task,reportRows)=>run({op:'commit',token:task.token,report:{...task,platform,account,verified:true,rows:[],reportRows}});
+  const retry=()=>{s.detailSync.reset(owner,false,true);return run({op:'next',settings:true}).task};
+  const r={...daily,platform},newer=shift(day,1);
+  s.importRows([r]);
+  const first=retry();
+  push(first,[{objectId:planId,day,reportFields:{投放类型:'搜索'}}]);
+  s.importRows([{...r,day:newer}]);
+  const second=retry();
+  assert.deepEqual(second.reportDays,{[planId]:newer});
+  push(second,[{objectId:planId,day:newer,reportFields:{投放类型:'通投'}}]);
+  assert.equal(read(planId,'plan',day).delivery.reportSettings.fields.投放类型,'搜索');
+  assert.equal(read(planId,'plan',newer).delivery.reportSettings.fields.投放类型,'通投');
+  assert.equal(status().settings,0);
+  const after=retry();
+  assert.deepEqual(after.reportDays,{});assert.equal(!!after.search,false);
+});
