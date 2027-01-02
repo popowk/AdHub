@@ -51,7 +51,7 @@ type settingsPage func(context.Context, Account, bool, []string, *reportRange, m
 type reportSetting struct {
 	ObjectID string `json:"objectId"`
 	Day string `json:"day"`
-	Fields map[string]string `json:"reportFields"`
+	Fields map[string]string `json:"reportFields,omitempty"`
 }
 
 // Only the exact plan and day requested by the server can contribute
@@ -71,14 +71,14 @@ func matchingFields(t detailTask, rows []reportSetting, found []configuration) [
 	return fields
 }
 
-func projectFields(ctx context.Context,a Account,today string,t detailTask)[]reportSetting{
+func projectFields(ctx context.Context,a Account,today string,t detailTask)([]reportSetting,bool){
 	if !a.isAd(){
 		raw,err:=collectLocal(context.WithValue(ctx,freshHistory{},true),a,today,false,&reportRange{Start:t.Start,End:t.End})
 		var report struct{Project []reportSetting}
-		if err!=nil||json.Unmarshal(raw,&report)!=nil{return nil}
-		return report.Project
+		if err!=nil||json.Unmarshal(raw,&report)!=nil{return nil,false}
+		return report.Project,true
 	}
-	if openReportDocument(ctx,dataPage(a),"项目报表")!=nil{return nil}
+	if openReportDocument(ctx,dataPage(a),"项目报表")!=nil{return nil,false}
 	id:=strings.TrimPrefix(a.ID,"ad:")
 	args:=map[string]any{"kind":"days","start":t.Start,"end":t.End,"fields":true}
 	code:="(async()=>{"+collector+"\n"+adReportScript+"\nreturn adReport("+quote(id)+","+quote(today)+","+quote(args)+")})()"
@@ -88,10 +88,10 @@ func projectFields(ctx context.Context,a Account,today string,t detailTask)[]rep
 		Rows []struct{PlanID,Day string;ReportFields map[string]string}
 	}
 	if evaluate(ctx,code,&r,60*time.Second)!=nil||!r.Verified||r.Account!=id||r.Kind!="days"||
-		r.Start!=t.Start||r.End!=t.End||r.Metric!="转化数"||len(r.Rows)>30000{return nil}
+		r.Start!=t.Start||r.End!=t.End||r.Metric!="转化数"||r.Rows==nil||len(r.Rows)>30000{return nil,false}
 	var rows []reportSetting
 	for _,v:=range r.Rows{rows=append(rows,reportSetting{v.PlanID,v.Day,v.ReportFields})}
-	return rows
+	return rows,true
 }
 
 func addReportFields(parent context.Context,a Account,today string,t detailTask,data json.RawMessage,reason string)(json.RawMessage,string){
@@ -102,7 +102,9 @@ func addReportFields(parent context.Context,a Account,today string,t detailTask,
 	if len(data)>0&&json.Unmarshal(data,&result)!=nil{return data,reason}
 	if len(result.Rows)==len(t.PlanIDs){return data,reason}
 	ctx,cancel:=context.WithTimeout(parent,65*time.Second);defer cancel()
-	observed:=matchingFields(t,projectFields(ctx,a,today,t),result.Rows)
+	rows,verified:=projectFields(ctx,a,today,t)
+	if !verified{return data,reason}
+	observed:=matchingFields(t,rows,result.Rows)
 	if len(observed)==0{return data,reason}
 	if result.Rows==nil{result.Rows=[]configuration{}}
 	platform:="local"
