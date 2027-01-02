@@ -1,9 +1,10 @@
 import {execFileSync} from 'node:child_process'
 import {userInfo,homedir} from 'node:os'
 import {mkdirSync,chmodSync,openSync,fchmodSync,writeSync,closeSync,constants} from 'node:fs'
+import {tunnelAgent} from './openai-tunnel.mjs'
 import {request} from 'node:https'
 import {prices} from '../public/openai.js'
-export async function analyze(rows,model){
+export async function analyze(rows,model,exchange){
  if(!Object.hasOwn(prices,model)||!Array.isArray(rows)||!rows.length||rows.length>20||!rows.every(r=>r.length===4&&r.every(Number.isFinite)))throw Error('参数错误')
  const service=process.argv[2]
  if(!/^openai-[a-z0-9-]{1,40}$/.test(service))throw Error('未配置钥匙串服务')
@@ -16,10 +17,10 @@ export async function analyze(rows,model){
  let key
  try{key=execFileSync('/usr/bin/security',['find-generic-password','-s',service,'-a',userInfo().username,'-w'],{encoding:'utf8',timeout:120000,stdio:['ignore','pipe','ignore']}).trim()}catch{rec.status='not_sent';throw Error('钥匙串不可用')}
  if(!key||/\s/.test(key))throw Error('密钥格式错误')
- const body=JSON.stringify({model,store:false,max_output_tokens:1600,input:'你是投放分析师。各行按1起始编号，列为消耗分、展示、点击、转化。分析效率和数据缺口，不推测原因，不自动调价。仅输出JSON数组，最多3项，格式 [{"index":正整数,"title":"标题","evidence":"数字依据","action":"建议","verify":"复核方式"}]，中文，金额转元。'+JSON.stringify(rows)})
+ const body=JSON.stringify({model,store:false,max_output_tokens:1600,input:'你是投放分析师。各行按1起始编号，列为消耗分、展示、点击、转化。一条建议只分析一个计划，index 指向该计划。不要在正文使用行号或合并多个计划。分析效率和数据缺口，不推测原因，不自动调价。仅输出JSON数组，最多3项，格式 [{"index":正整数,"title":"标题","evidence":"数字依据","action":"建议","verify":"复核方式"}]，中文，金额转元。'+JSON.stringify(rows)})
  let data
  try{data=await new Promise((resolve,reject)=>{
- const req=request('https://api.openai.com/v1/responses',{method:'POST',agent:false,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},signal:AbortSignal.timeout(90000)},res=>{
+ const req=request('https://api.openai.com/v1/responses',{method:'POST',agent:exchange?tunnelAgent(exchange):false,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},signal:AbortSignal.timeout(90000)},res=>{
  rec.request_id=res.headers['x-request-id']||null;rec.status=res.statusCode
  let s='';res.on('data',d=>s+=d);res.setEncoding('utf8');res.on('error',reject);res.on('end',()=>{try{resolve(JSON.parse(s))}catch{reject()}})
  });req.on('error',reject);req.end(body)

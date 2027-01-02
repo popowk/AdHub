@@ -4,11 +4,17 @@
 
 AdHub 默认无需模型密钥，不提供调价、建计划或启停广告的工具。
 
+### OpenAI 专用 VLESS（0.6.44）
+
+在「AI 建议 → OpenAI 分析 → 管理 VLESS 代理」保存或替换节点，然后测试 TLS。节点仅支持公网 IPv4、TLS 或 REALITY。此功能需 HTTPS、Linux 服务端安装 Xray 到 `/usr/local/bin/adhub-xray`，并同步升级 Mac 分析组件。节点保存在加密存储中，备份请保留数据库旁的 .ai-key。删除节点后恢复 Mac 直连。
+
+启用后，每个已确认的分析任务使用一个临时 Xray 进程，目标固定为 api.openai.com:443。Mac 负责端到端 TLS 和密钥读取。代理失败不回退直连。节点测试只检查 TLS 证书，不调用模型。
+
 ### OpenAI 计划建议（0.6.43）
 
 在「AI 建议 → OpenAI 分析」选择已配对账户、模型和周期。手动或按北京时间每日生成任务，选择消耗最高的 20 个计划。Mac 确认费用后仅提交匿名数字。建议需通过日报快照校验，不会自动调整投放。每次仅领取一次，失败后请手动检查。停用无法撤回已经发出的请求。
 
-可选 Mac 组件需 Node 26、已配对的 AdHub Runner 和专用钥匙串通用密码条目（账户为当前用户名）。运行 `node scripts/openai-worker.mjs openai-example` 检查一次任务，最后一项为钥匙串服务名。可通过登录用户 LaunchAgent 每分钟调用。请保留 public/openai.js 和 scripts 下两个 openai 脚本的相对路径。请勿把密钥填写在命令行或上传至服务器。每次请求的用量元数据保存在本机对应服务名的 Application Support 目录。
+可选 Mac 组件需 Node 26、已配对的 AdHub Runner 和专用钥匙串通用密码条目（账户为当前用户名）。运行 `node scripts/openai-worker.mjs openai-example` 检查一次任务，最后一项为钥匙串服务名。可通过登录用户 LaunchAgent 每分钟调用。请保留 public/openai.js 和 scripts 下三个 openai 脚本的相对路径。请勿把密钥填写在命令行或上传至服务器。每次请求的用量元数据保存在本机对应服务名的 Application Support 目录。
 
 ### 零消耗日的八大人群（0.6.42）
 

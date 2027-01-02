@@ -257,7 +257,14 @@ export function openStore(filename=defaultDB) {
     const row=db.prepare('SELECT id,ts,status,payload,history FROM ideas WHERE space=? AND id=?').get(spaceOf(space),num(id,'编号'));
     check(row&&visibleQuery(JSON.parse(row.payload).query),'建议不存在');return withEffect(row);
   }
-  function detailIdea(space,id){return inspect(idea(space,id))}
+  function detailIdea(space,id){
+    const item=inspect(idea(space,id));
+    if(!item.stale&&item.source.startsWith('OpenAI ')&&item.query.level==='plan'&&item.query.account){
+      const v=review(item.query);
+      if(v.snapshot===item.snapshot)item.planRows=v.objects.slice(0,20).map(({name,objectId,cost,conversions})=>({name,tail:objectId.slice(-4),cost,conversions}));
+    }
+    return item;
+  }
   function propose(input) {
     const {query,snapshot,suggestions}=input;
     check(query && typeof query==='object' && query.space && query.start && query.end,'需原样传回复盘查询条件');

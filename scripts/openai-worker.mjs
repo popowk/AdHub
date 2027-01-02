@@ -30,7 +30,7 @@ async function run(){
     ready=(await call({op:'check'})).ready
     if(!ready)return
    }
-   task=await call({op:'poll'})
+   task=await call({op:'poll',tunnel:1})
   }catch{continue}
   if(!task.id)continue
   const {id,model,rows,days}=task
@@ -38,14 +38,14 @@ async function run(){
   try{
    if(!Object.hasOwn(prices,model)||![1,7,14,30].includes(days)||!Array.isArray(rows)||rows.length>20)throw Error()
    const [i,o]=prices[model],input=300+rows.length*30
-   if(!dialog(`账户尾号 ${owner.slice(-4)} · 近 ${days} 天 · ${rows.length} 个计划\n只发送匿名消耗、展示、点击和转化。\n本次使用本机 ${process.argv[2]} 密钥调用 ${model} 一次。\n标准短上下文每百万输入 $${i}，输出 $${o}。预估输入 ${input}、输出 800 tokens，约 $${((input*i+800*o)/1e6).toFixed(6)}，输出上限 1600。\n取消或失败不重试。`,true)){
+   if(!dialog(`账户尾号 ${owner.slice(-4)} · 近 ${days} 天 · ${rows.length} 个计划\n${task.proxy?'经工作台 VLESS 节点转发，密钥仅在本机使用。':'本机直连 OpenAI。'}只发送匿名消耗、展示、点击和转化。\n本次使用本机 ${process.argv[2]} 密钥调用 ${model} 一次。\n标准短上下文每百万输入 $${i}，输出 $${o}。预估输入 ${input}、输出 800 tokens，约 $${((input*i+800*o)/1e6).toFixed(6)}，输出上限 1600。\n取消或失败不重试。`,true)){
     await finish({error:'cancel'});return
    }
-   const {rec,ideas,error}=await analyze(rows,model)
+   const {rec,ideas,error}=await analyze(rows,model,task.proxy?part=>call({...part,id}):undefined)
    const usage=rec.usage
    const msg=usage?`实际输入 ${usage.input_tokens}、输出 ${usage.output_tokens} tokens，账单金额未知。`:'实际用量及费用未知。'
    let status='回传失败，请核对工作台'
-   try{status=(await finish(error?{error:'failed'}:{ideas})).status}catch{}
+   try{status=(await finish(error?{error:'failed'}:{ideas})).status}catch{await finish({error:'failed'}).catch(()=>{})}
    dialog(model+' · '+status+'\n'+msg)
   }catch{
    await finish({error:'failed'}).catch(()=>{})
