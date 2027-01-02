@@ -106,6 +106,7 @@ var placementVideoScript string
 type detailTask struct {
 	Kind, Start, End, PlanID, Token string
     PlanIDs []string
+    FieldItems []fieldItem
     ProjectIDs []string
     FallbackDays []string
     ReportDays map[string]string
@@ -128,7 +129,9 @@ func (t detailTask) validRange(ad bool,today string) bool {
 	end,e2:=time.Parse(time.DateOnly,t.End)
 	when,e3:=time.Parse(time.DateOnly,today)
 	if e1!=nil || e2!=nil || e3!=nil || end.Before(start) || !end.Before(when) {return false}
-	if t.Search&&(t.Kind!="settings"||ad){return false}
+	if t.Kind=="reportFields"{return t.validDatedFields(ad,when)}
+    if len(t.FieldItems)>0{return false}
+    if t.Search&&(t.Kind!="settings"||ad){return false}
 	if len(t.FallbackDays)>0{
 		if !ad||t.Kind!="pairs"||len(t.FallbackDays)>7{return false}
 		seen:=map[string]bool{}
@@ -193,6 +196,7 @@ func detailProblem(msg string) string {
 // left over from another report must never determine the next report.
 func readDetail(ctx context.Context,a Account,today string,t detailTask)(json.RawMessage,string){
     if !t.validFor(a.isAd(),today){return nil,"calendar"}
+    if t.Kind=="reportFields"{return readDatedFields(ctx,a,today,t)}
     if t.Kind=="insights"||t.Kind=="chart"{return readExtra(ctx,a,t)}
     if t.Kind=="audience"{return readAudience(ctx,a,t)}
     if t.Kind=="origin"||t.Kind=="ledger"{return readFunding(ctx,a,t)}
@@ -317,7 +321,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
 		return postReport(key,[]byte(quote(body)),"detail-sync")
 	}
 	count,repairs,settingBatches,audienceBatches:=0,0,0,0
-    extraBatches:=0
+    extraBatches,fieldBatches:=0,0
 	for i:=0;i<16 && ctx.Err()==nil;i++{
 		// Leave time to restore the original sort and any temporary columns.
 		end,_:=ctx.Deadline()
@@ -333,10 +337,13 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if !a.isAd()&&remaining>155*time.Second{channelDetails=true}
         var audience any="status"
         if remaining>185*time.Second&&audienceBatches<1{audience=true}
-        r,e:=send(map[string]any{"op":"next","extended":true,"zeroCharts":true,"extra":!a.isAd()&&remaining>170*time.Second&&extraBatches<2,"liveScopes":true,"audience":audience,"recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements,"channelDetails":channelDetails,"channelVideos":channelDetails})
+        var datedFields any="status"
+        if fieldBatches<1&&remaining>170*time.Second{datedFields=true}
+        r,e:=send(map[string]any{"op":"next","datedFields":datedFields,"extended":true,"zeroCharts":true,"extra":!a.isAd()&&remaining>170*time.Second&&extraBatches<2,"liveScopes":true,"audience":audience,"recheck":repairs<3,"settings":settings,"retryRanges":true,"retryDetail":i==2,"projectColumn":!a.isAd()&&remaining>50*time.Second,"combination":a.isAd(),"origin":remaining>155*time.Second,"earlyLedger":true,"localFinance":!a.isAd(),"channels":placements,"channelDetails":channelDetails,"channelVideos":channelDetails})
 		if e!=nil{return "明细任务未获取，请核对工作台版本和网络",true,false}
 		if r.Task==nil{return r.Status,r.Pending>0,r.Pending>0&&r.SettingsOnly}
         t:=*r.Task
+        if t.Kind=="reportFields"{fieldBatches++}
         if t.Kind=="recheck"{repairs++}
         if t.Kind=="settings"{settingBatches++}
         if t.Kind=="audience"{audienceBatches++}
@@ -348,7 +355,7 @@ func syncDetails(parent context.Context,a Account,today,key string)(note string,
         if t.Kind=="channels"{retryWindow=95*time.Second}
         if t.Kind=="channelDetails"||t.Kind=="channelVideos"{retryWindow=155*time.Second}
         if len(t.ProjectIDs)>0{retryWindow=50*time.Second}
-        if time.Until(end)>retryWindow&&t.Kind!="settings"&&t.Kind!="audience"&&retryDetail(reason)&&waitRetry(ctx,1){
+        if time.Until(end)>retryWindow&&t.Kind!="settings"&&t.Kind!="audience"&&t.Kind!="reportFields"&&retryDetail(reason)&&waitRetry(ctx,1){
             logLine(fmt.Sprintf("重读 %s %s 至 %s · %s",t.Kind,t.Start,t.End,reason))
             if (reason=="pages"||reason=="columns"||reason=="totals")&&!a.isAd()&&(t.Kind=="hours"||t.Kind=="pairs")&&time.Until(end)>55*time.Second{
                 logLine("页面明细未通过核对，改用本地推数据明细下载表复核")

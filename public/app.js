@@ -1,3 +1,4 @@
+import {subscriptionDialog} from './ai-subscriptions.js';
 import {prices} from './openai.js';
 import {peopleRequest,peoplePage,peopleReset} from './people.js';
 import {cpaDialog,costInstruction} from './cpa.js';
@@ -359,7 +360,7 @@ async function openRoute(){
 }
 async function openAnalysis(owner){
   const choices=Object.fromEntries([...info.live.filter(a=>a.level==='plan').map(a=>[linkId(a),'账户 · '+linkId(a)]),...info.desktopLinks.filter(t=>t.expires>Date.now()).map(t=>[t.account,(t.accountName||'账户')+' · '+t.account])]);
-  const configButtons=btn('ai-key','服务端密钥',null,'btn')+btn('ai-route','管理 VLESS 代理',null,'btn');
+  const configButtons=btn('ai-subs','分析订阅与历史报告',null,'btn primary')+btn('ai-key','服务端密钥',null,'btn')+btn('ai-route','管理 VLESS 代理',null,'btn');
   owner=owner||Object.keys(choices)[0];
   if(!owner)return dialog('OpenAI 分析',`<p>请先导入计划日报或配对助手。</p>${configButtons}`);
   const call=(op,params={})=>api('ai',{owner,subject:state.subject,op,...params});
@@ -374,7 +375,7 @@ async function openAnalysis(owner){
     <small>标准短上下文参考价，实际以 <a href="https://developers.openai.com/api/docs/pricing/" target="_blank" rel="noopener">OpenAI 价格表</a> 为准。</small>
     ${selectField('截至昨日的完整日报','aiDays',{1:'昨日',7:'近 7 天',14:'近 14 天',30:'近 30 天'},String(c.days||7))}
     ${field('每日时间（北京时间）',`<input id="aiTime" type="time" value="${e(c.time||'09:00')}">`)}
-    <small>仅发送消耗前 20 个计划的匿名消耗、展示、点击和转化。服务端使用专用密钥和 VLESS，按预约自动计费。Mac 关机期间只分析已入库数据，不能代替助手采集。失败不自动重试。</small>
+    <small>此处「保存定时」为旧版单账户每日滚动分析；自然日、周和月请使用上方「分析订阅与历史报告」。仅发送消耗前 20 个计划的匿名消耗、展示、点击和转化。服务端使用专用密钥和 VLESS，按预约自动计费。Mac 关机期间只分析已入库数据，不能代替助手采集。失败不自动重试。</small>
     ${c.usage?`<small>上次服务端用量 · ${e(c.usage.model)} · 输入 ${c.usage.input} / 输出 ${c.usage.output} tokens</small>`:''}
     <div role="status">${e(c.time?(c.executor==='server'?'服务器':'Mac')+' 每天 '+c.time:'定时已关闭')} · ${e(c.status||'尚未运行')} ${e(c.at||'')}</div>
     <div class="flex wrap"><button class="btn primary" data-ai="run">手动分析</button><button class="btn" data-ai="schedule">保存定时</button><button class="btn" data-ai="pause">停用并取消待办</button><button class="btn" data-ai="status">刷新状态</button></div></div>`);
@@ -819,6 +820,7 @@ async function click(ev){
     case 'ai-key':return serverKey();
     case 'ai-route':return openRoute();
     case 'openai':return openAnalysis();
+    case 'ai-subs':return subscriptionDialog({modal,dialog,api,subject:state.subject,field,selectField});
     case 'ask':if(state.route==='material'&&state.columns==='lifecycle')return an().ask();await copy(promptText());break;
     case 'copy-block':await copy(b.closest('section').querySelector('pre').textContent);break;
     case 'export':{

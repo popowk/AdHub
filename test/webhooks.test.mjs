@@ -202,16 +202,22 @@ const daily=(hooks,kind,settings,op='daily')=>hooks.action({kind,op,daily:settin
 test('closed Beijing day, independent preview and delivery across all providers, no duplicate after restart or edit',async t=>{
   const {hooks,calls,s,advance,start}=setup(t,at('08:59'));
   const prev=shift(yesterday,-1),other={...local,account:'78912345'};
-  s.importRows([plan(local),plan(local,prev,{cost:20}),plan(ad),plan(ad,prev,{cost:20}),
+  s.importRows([plan(local),plan(local,prev,{cost:20,conversions:2}),
+    plan(ad,yesterday,{impressions:600,clicks:15,conversions:5}),plan(ad,prev,{cost:20,conversions:7}),
     plan(local,yesterday,{level:'material',cost:9000}),plan(other,yesterday,{cost:9000})]);
   const draft=digest([local,ad]);
   const {preview}=await daily(hooks,'wecom',draft,'preview');
   assert.equal(preview.day,yesterday);
   assert.match(preview.text,/已汇总 2\/2 户/);
-  assert.match(preview.text,/消耗 ¥80.10 · 转化 6 次 · 单次转化成本 ¥13.35/);
-  assert.match(preview.text,/展示 2400 · 点击 120 · 点击率 5.00%/);
-  assert.match(preview.text,/较前日 · 消耗 \+40.10 元/);
-  assert.match(preview.text,/本地推/);assert.match(preview.text,/巨量营销/);
+  const lines=preview.text.split('\n');
+  assert.ok(lines.includes('消耗 ¥80.10'));
+  assert.ok(lines.includes('展示 1800 · 点击 75 · 点击率 4.17%'));
+  assert.ok(lines.includes('较前日 · 消耗 +40.10 元'));
+  assert.ok(lines.includes('本地推 · 消耗 ¥40.05 · 转化 3 次 · 单次转化成本 ¥13.35'));
+  assert.ok(lines.includes('巨量营销 · 消耗 ¥40.05 · 转化 5 次 · 单次转化成本 ¥8.01'));
+  assert.ok(lines.includes('本地推较前日 · 转化 +1 次 · 单次转化成本 +3.35 元'));
+  assert.ok(lines.includes('巨量营销较前日 · 转化 -2 次 · 单次转化成本 +5.15 元'));
+  assert.doesNotMatch(preview.text,/转化 8 次|成本 ¥10\.01/);
   assert.doesNotMatch(preview.text,/9000|78912345|123456|夏季计划|成交|回访/);
   assert.equal(calls.length,0);assert.equal(state(hooks,'wecom').configured,false);
   for(const kind in links){
@@ -230,6 +236,22 @@ test('closed Beijing day, independent preview and delivery across all providers,
   advance(60000);await fresh.tick();assert.equal(calls.length,3);
   assert.equal(state(fresh,'wecom').nextReport,at('09:01')+86400000);
   fresh.close();
+});
+
+test('only compare a channel with matching two-day coverage; single-channel digest keeps its original metrics',async t=>{
+  const {hooks,s,calls}=setup(t,at('08:59')),prev=shift(yesterday,-1);
+  s.importRows([plan(local),plan(local,prev,{cost:30,conversions:2}),plan(ad,yesterday,{cost:10,conversions:0})]);
+  const previewText=async selected=>(await daily(hooks,'wecom',digest(selected),'preview')).preview.text;
+  const mixed=await previewText([local,ad]);
+  assert.match(mixed,/两日汇总未齐，暂不比较总消耗/);
+  assert.match(mixed,/本地推较前日 · 转化 \+1 次/);
+  assert.match(mixed,/巨量营销 · 消耗 ¥10\.00 · 转化 0 次 · 单次转化成本 —/);
+  assert.doesNotMatch(mixed,/巨量营销较前日|^较前日 · 消耗/m);
+  const single=await previewText([local]);
+  assert.match(single,/^消耗 ¥40\.05 · 转化 3 次 · 单次转化成本 ¥13\.35$/m);
+  assert.match(single,/^较前日 · 消耗 \+10\.05 元 · 转化 \+1 次$/m);
+  assert.doesNotMatch(single,/按平台口径分列/);
+  assert.equal(calls.length,0);
 });
 
 test('missing desktop receipts wait, distinguish verified zero from unreported and send on arrival',async t=>{

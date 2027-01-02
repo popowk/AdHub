@@ -23,6 +23,10 @@ export function dailyTiming(config,receipt,now){
 const money=x=>x==null?'—':'¥'+x.toFixed(2);
 const metrics=r=>'消耗 '+money(r.cost)+' · 转化 '+r.conversions+' 次 · 单次转化成本 '+money(r.cpa);
 const delta=n=>(n>0?'+':'')+n;
+const moneyDelta=(a,b)=>{
+  const cents=Math.round(a*100)-Math.round(b*100);
+  return (cents>0?'+':'')+(cents/100).toFixed(2)+' 元';
+};
 const tail=id=>/^\d{5,}$/.test(id)?'尾号 '+id.slice(-4):'账户';
 const label=r=>platform[r.platform]+' '+tail(r.account);
 function short(value){
@@ -31,7 +35,7 @@ function short(value){
     .replace(/[\p{Cc}\p{Cf}<>@&.]/gu,' ').replace(/\d{5,}/g,'***').replace(/\s+/g,' ').trim();
   return [...text].slice(0,18).join('');
 }
-function render(day,rows,waiting,prior,top,names){
+function render(day,rows,waiting,prior,top,names,accounts){
   const n=rows.length,missing=waiting.length,lines=['【AdHub】投放日报 · '+day,
     '已汇总 '+n+'/'+(n+missing)+' 户'+(missing?' · 待核对 '+missing+' 户':'')];
   if(missing){
@@ -39,16 +43,27 @@ function render(day,rows,waiting,prior,top,names){
   }
   if(!n)lines.push('昨日暂无可汇总的计划日报，未同步账户不按零消耗统计。');
   else{
-    const t=aggregate(rows);
-    lines.push((missing?'已同步小计 · ':'')+metrics(t),
+    const t=aggregate(rows),scope=Map.groupBy(accounts,r=>r.platform),mixed=scope.size>1;
+    // Platform conversions can represent different events. Only spend and traffic add across platforms.
+    lines.push((missing?'已同步小计 · ':'')+(mixed?'消耗 '+money(t.cost):metrics(t)),
       '展示 '+t.impressions+' · 点击 '+t.clicks+' · 点击率 '+(t.ctr==null?'—':t.ctr.toFixed(2)+'%'));
     if(!missing&&prior.length===n){
-      const p=aggregate(prior),change=Math.round((t.cost-p.cost)*100)/100;
-      lines.push('较前日 · 消耗 '+(change>0?'+':'')+change.toFixed(2)+' 元 · 转化 '+delta(t.conversions-p.conversions)+' 次');
-    }else lines.push('两日数据未齐，暂不比较');
+      const p=aggregate(prior);
+      lines.push('较前日 · 消耗 '+moneyDelta(t.cost,p.cost)+(mixed?'':' · 转化 '+delta(t.conversions-p.conversions)+' 次'));
+    }else lines.push(mixed?'两日汇总未齐，暂不比较总消耗':'两日数据未齐，暂不比较');
     if(!t.cost)lines.push(missing?'已汇总账户无消耗':'昨日无消耗');
-    if(n>1)for(const [p,group] of Map.groupBy(rows,r=>r.platform)){
-      if(group.length<n)lines.push(platform[p]+' · '+metrics(aggregate(group)));
+    if(mixed){
+      lines.push('转化及其成本按平台口径分列，不合计。');
+      const previous=Map.groupBy(prior,r=>r.platform);
+      for(const [p,group] of Map.groupBy(rows,r=>r.platform)){
+        const current=aggregate(group),prev=previous.get(p)||[],complete=group.length===scope.get(p).length;
+        lines.push(platform[p]+(complete?'':'（已同步小计）')+' · '+metrics(current));
+        if(complete&&prev.length===group.length){
+          const before=aggregate(prev);
+          lines.push(platform[p]+'较前日 · 转化 '+delta(current.conversions-before.conversions)+' 次'
+            +(current.cpa!=null&&before.cpa!=null?' · 单次转化成本 '+moneyDelta(current.cpa,before.cpa):''));
+        }
+      }
     }
     const ranked=rows.filter(r=>r.cents||r.conversions).sort((a,b)=>b.cents-a.cents);
     if(ranked.length){
@@ -136,7 +151,7 @@ export function dailyReports(db,subjects){
       if(prev)prior.push(prev);
     }
     const plans=names&&rows.length?top.all(day,JSON.stringify(rows.map(r=>[r.platform,r.account]))):[];
-    return render(day,rows,waiting,prior,plans,names);
+    return render(day,rows,waiting,prior,plans,names,accounts);
   }
   return {config,build};
 }

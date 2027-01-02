@@ -720,3 +720,6 @@ try{
   if(stdio)stdio.kill();
   srv.kill();rmSync(dir,{recursive:true,force:true});
 }
+
+// Uses a separate HTTPS workbench, ephemeral storage, and a mock AI transport.
+await import('./ai-subscriptions-browser.mjs');

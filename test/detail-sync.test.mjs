@@ -954,3 +954,129 @@ test('live media repair preserves verified days and hours, validates every autho
   assert.equal(view().totals.cost,0.4);
   assert.equal(view({dimension:'区县'}).coverage.partial,1);
 });
+
+test('explicit material retry skips newly discovered unrelated plans on the same day',t=>{
+  const {s,run,next,owner,commit,status,read}=open(t,'ad');
+  const d=next(),date=d.end,known={...row,day:date,planId:other};
+  commit(d,[known]);
+  commit(next(),[{...known,bucket:'09'}]);
+  const p=next();assert.equal(p.kind,'pairs');
+  commit(p,[],{empty:true,reportedDays:[]});
+  s.detailSync.reset(owner,false,true);
+  // A later acquisition adds a plan that sorts before the requested retry.
+  s.importRows([{...daily,platform:'ad',day:date}]);
+  const retry=run({op:'next',retryRanges:true}).task;
+  assert.equal(retry.kind,'pairs');assert.equal(retry.start,date);assert.equal(retry.end,date);
+  commit(retry,[{...known,materialId}],{empty:false,reportedDays:[date]});
+  assert.equal(status().pairs,1);assert.equal(status().waiting,0);
+  assert.equal(read(planId,'plan',date).delivery.related.length,0);
+});
+
+for(const platform of ['ad','local'])test(platform+' old plan-report columns do not hide missing columns for a newer day',t=>{
+  const {s,run,owner,read,status}=open(t,platform);
+  const push=(task,reportRows)=>run({op:'commit',token:task.token,report:{...task,platform,account,verified:true,rows:[],reportRows}});
+  const retry=()=>{s.detailSync.reset(owner,false,true);return run({op:'next',settings:true}).task};
+  const r={...daily,platform},newer=shift(day,1);
+  s.importRows([r]);
+  const first=retry();
+  push(first,[{objectId:planId,day,reportFields:{投放类型:'搜索'}}]);
+  s.importRows([{...r,day:newer}]);
+  const second=retry();
+  assert.deepEqual(second.reportDays,{[planId]:newer});
+  push(second,[{objectId:planId,day:newer,reportFields:{投放类型:'通投'}}]);
+  assert.equal(read(planId,'plan',day).delivery.reportSettings.fields.投放类型,'搜索');
+  assert.equal(read(planId,'plan',newer).delivery.reportSettings.fields.投放类型,'通投');
+  assert.equal(status().settings,0);
+  const after=retry();
+  assert.deepEqual(after.reportDays,{});assert.equal(!!after.search,false);
+});
+
+for(const platform of ['local','ad'])test(platform+' separate historical fields recover the missing middle date, even with saved management settings',t=>{
+  const {s,run,owner,read,status}=open(t,platform);
+  const a=shift(day,-1),b=day,c=shift(day,1),dailyAt=d=>s.importRows([{...daily,platform,day:d}]);
+  // Existing management/backfill protocol seeds independently dated D1 and D3.
+  for(const d of [a,c]){
+    dailyAt(d);s.detailSync.reset(owner,false,true);
+    const task=run({op:'next',settings:true}).task;
+    run({op:'commit',token:task.token,report:{...task,platform,account,verified:true,rows:[],
+      reportRows:[{objectId:planId,day:d,reportFields:{投放类型:d===a?'搜索':'通投'}}]}});
+  }
+  dailyAt(b);
+  const manual={platform,account,settings:[{planId,fields:{出价:'20 元'}}]};
+  s.delivery.apply({...manual,...s.delivery.preview(manual)});
+  assert.notEqual(run({op:'next'}).task?.kind,'reportFields');
+  const task=run({op:'next',datedFields:true}).task;
+  assert.equal(task.kind,'reportFields');assert.equal(task.start,b);assert.equal(task.end,b);
+  assert.deepEqual(task.fieldItems,[{day:b,plan:planId}]);
+  const row={objectId:planId,day:b,reportFields:{优化目标:'线索'}};
+  const send=(items,patch={})=>run({op:'commit',token:task.token,report:{kind:task.kind,start:b,end:b,platform,account,verified:true,rows:items,...patch}});
+  for(const invalid of [[{...row,day:a}],[{...row,objectId:other}],[row,row],[{...row,reportFields:{出价:'20 元'}}]])assert.throws(()=>send(invalid));
+  assert.throws(()=>send([row],{platform:platform==='local'?'ad':'local'}));
+  assert.throws(()=>send([row],{verified:false}));
+  send([row]);assert.throws(()=>send([row]),/失效/);
+  assert.equal(read(planId,'plan',b).delivery.reportSettings.fields.优化目标,'线索');
+  assert.equal(read(planId,'plan',a).delivery.reportSettings.fields.投放类型,'搜索');
+  assert.equal(read(planId,'plan',c).delivery.reportSettings.fields.投放类型,'通投');
+  assert.equal(read(planId,'plan',b).delivery.settings.fields.出价,'20 元');
+  assert.deepEqual({...status().reportFieldCoverage},{total:3,present:3,unavailable:0});
+  assert.notEqual(run({op:'next',datedFields:true}).task?.kind,'reportFields');
+});
+
+test('history field gaps are bounded, preserve saved facts, and distinguish errors, absent rows and undisclosed columns',t=>{
+  const {s,run,owner,read,status}=open(t);
+  const d=shift(day,-1),old=shift(dayNow(),-750),fresh=shift(day,1);
+  s.importRows([daily,{...daily,day:d,objectId:other},{...daily,day:old},{...daily,account:'999999'}]);
+  const next=()=>run({op:'next',datedFields:true}).task;
+  const send=(task,rows)=>run({op:'commit',token:task.token,report:{kind:'reportFields',start:task.start,end:task.end,account,platform:'local',verified:true,rows}});
+  const one=next();assert.equal(one.fieldItems.length,2);
+  send(one,[{day,objectId:planId}]); // missing row vs missing columns
+  assert.notEqual(next()?.kind,'reportFields');assert.equal(status().reportFieldCoverage.unavailable,0);
+  s.detailSync.reset(owner,false,true);
+  const two=next();assert.equal(two.start,two.end);assert.equal(two.end,day);
+  run({op:'failed',token:two.token,reason:'timeout'}); // an error cannot confirm a prior empty observation
+  const secondDay=next();assert.equal(secondDay.start,secondDay.end);assert.equal(secondDay.end,d);
+  send(secondDay,[]);assert.equal(status().reportFieldCoverage.unavailable,1);
+  s.detailSync.reset(owner,false,true);send(next(),[{day,objectId:planId}]);
+  assert.equal(status().reportFieldCoverage.unavailable,1);s.detailSync.reset(owner,false,true);
+  send(next(),[{day,objectId:planId}]);assert.equal(status().reportFieldCoverage.unavailable,2);
+  assert.equal(read().delivery.reportSettings,undefined);assert.equal(read().totals.cost,0.72);
+  assert.notEqual(next()?.kind,'reportFields'); // two consistent reads do not spin
+  const changed={...daily,conversions:1};s.importRows([changed,{...daily,day:fresh}]);
+  const reopened=next();assert.deepEqual(reopened.fieldItems.map(r=>r.day),[day,fresh]);
+  s.importRows([{...changed,conversions:2}]);
+  assert.throws(()=>send(reopened,[{day,objectId:planId,reportFields:{投放类型:'搜索'}}]),/已变化/);
+  assert.equal(read().delivery.reportSettings,undefined);
+});
+
+test('field tickets cap owners to 64 exact pairs over one week and preserve fields arriving while a ticket is open',t=>{
+  const {s,run,read,status}=open(t);
+  const dates=Array.from({length:12},(_,i)=>shift(day,-i));
+  s.importRows(dates.flatMap(d=>Array.from({length:11},(_,i)=>({...daily,day:d,objectId:String(20000+i)}))));
+  const next=()=>run({op:'next',datedFields:true}).task,ticket=next();
+  assert.equal(ticket.kind,'reportFields');assert.ok(ticket.fieldItems.length<=64);
+  assert.ok(Date.parse(ticket.end)-Date.parse(ticket.start)<=6*86400000);
+  // Existing paired daily path can fill a field while the independent read runs.
+  const key='f'.repeat(64),fingerprint=createHash('sha256').update(key).digest('hex');
+  s.desktop.link({op:'pair',account,fingerprint});
+  const date=shift(dayNow(),-1);s.importRows([{...daily,day:date}]);
+  const latest=next();assert.equal(latest.end,date);
+  const live={...row,day:date,name:'A',objectId:planId,reportFields:{投放类型:'通投'}};
+  s.desktop.receive('Bearer '+key,{account,today:dayNow(),start:date,end:date,historyVersion:1,metric:'线索留资数(计费时间)',empty:false,project:[live],video:[]});
+  run({op:'commit',token:latest.token,report:{kind:'reportFields',verified:true,start:date,end:date,platform:'local',account,rows:[{day:date,objectId:planId,reportFields:{投放类型:'搜索'}}]}});
+  assert.equal(read(planId,'plan',date).delivery.reportSettings.fields.投放类型,'通投');
+  assert.equal(status().reportFieldCoverage.present,1);
+});
+
+test('current deliveries do not starve the oldest recoverable day; verified absences also stop the management fallback',t=>{
+  const {s,run,owner}=open(t),old=shift(day,-300),next=(opts={})=>run({op:'next',datedFields:true,...opts}).task;
+  s.importRows([daily,{...daily,day:old}]);
+  const send=(task,rows)=>run({op:'commit',token:task.token,report:{kind:'reportFields',start:task.start,end:task.end,account,platform:'local',verified:true,rows}});
+  const latest=next();assert.equal(latest.start,day);send(latest,[]);
+  const another=shift(day,1);s.importRows([{...daily,day:another,objectId:other}]);
+  const historical=next();assert.equal(historical.start,old);send(historical,[{day:old,objectId:planId,reportFields:{投放类型:'搜索'}}]);
+  s.detailSync.reset(owner,false,true);
+  const repeated=next();assert.equal(repeated.end,day);send(repeated,[]);
+  const settings=run({op:'next',settings:true}).task;
+  assert.equal(settings.kind,'settings');
+  assert.ok(!(planId in settings.reportDays),'two confirmed misses cannot be re-read as a latest-only fallback');
+});

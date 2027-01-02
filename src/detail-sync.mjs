@@ -1,3 +1,4 @@
+import {reportFieldGaps} from './report-field-gaps.mjs';
 import {insightStore} from './placement-reports.mjs';
 import {audienceStore,verifyAudience} from './audience.mjs';
 import {randomUUID} from 'node:crypto';
@@ -8,7 +9,7 @@ import {visible} from './subjects.mjs';
 import {meaningfulSettings} from './delivery.mjs';
 
 const videoChannel='账户视频分析';
-const labels={chart:'八大人群',insights:'投放分析',audience:'人群分析',channelVideos:videoChannel,origin:'首投核对',ledger:'账户消耗',supplement:'流水缺日补采',channels:'移动端与全域投放',channelDetails:'移动端和全域明细',settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
+const labels={reportFields:'历史项目报表字段',chart:'八大人群',insights:'投放分析',audience:'人群分析',channelVideos:videoChannel,origin:'首投核对',ledger:'账户消耗',supplement:'流水缺日补采',channels:'移动端与全域投放',channelDetails:'移动端和全域明细',settings:'投放设置',recheck:'复核日报',days:'项目日报',hours:'分时',pairs:'素材关联'};
 const reasons={chartMissing:'图表没有可核对的完整分组，待单日复查',audiencePart:'人群报表仅覆盖部分消耗，待复核',audienceEmpty:'人群报表为空，待复核',conversion:'转化列未加载',ambiguous:'转化列重复',values:'指标数值未加载',project:'报表中未匹配到该项目',
   range:'平台限制分日查询跨度',unavailable:'管理列表未显示该计划',incomplete:'项目可见，但未读取到可核对的设置',reviewed:'日报差异已处理，待重新核对明细',
   settingsDate:'管理页未开放历史日期',platform:'平台提示报表加载失败',
@@ -52,7 +53,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     id INTEGER PRIMARY KEY,owner TEXT,at TEXT,message TEXT) STRICT;
     CREATE INDEX IF NOT EXISTS detail_event_owner ON detail_events(owner,id);
     CREATE INDEX IF NOT EXISTS hourly_review ON breakdowns(space,dimension,level,platform,account,objectId,day);`);
-  const audiences=audienceStore(db),analysisReports=insightStore(db);
+  const audiences=audienceStore(db),analysisReports=insightStore(db),fieldGaps=reportFieldGaps(db,delivery);
   const base=db.prepare(`SELECT f.day,f.objectId plan,f.cents,f.impressions,f.clicks,f.conversions,
     EXISTS(SELECT 1 FROM breakdowns b WHERE b.space='live' AND b.level='plan' AND b.dimension='hour' AND
       b.platform=f.platform AND b.account=f.account AND b.day=f.day AND b.objectId=f.objectId) hours,
@@ -62,8 +63,9 @@ export function detailSyncStore(db,{write,ingest,delivery}){
   // A setting belongs to an account + project, never to every day of a
   // campaign. A date range is only a hint for locating archived projects.
   const plans=db.prepare(`SELECT f.objectId plan,max(f.day) day,s.at,s.config,s.source,
-    max(r.day IS NOT NULL) reported,
-    max(CASE WHEN f.platform='local' AND json_extract(r.config,'$.投放类型')='搜索' THEN 1 ELSE 0 END) search
+    max(r.day) reportDay,
+    max(CASE WHEN f.platform='local' AND json_type(r.config,'$.投放类型')='text'
+      THEN r.day||':'||json_extract(r.config,'$.投放类型') END) datedType
     FROM facts f LEFT JOIN plan_settings s ON s.platform=f.platform AND s.account=f.account AND s.planId=f.objectId
     LEFT JOIN plan_report_fields r ON r.platform=f.platform AND r.account=f.account AND r.planId=f.objectId AND r.day=f.day
     WHERE f.space='live' AND f.level='plan' AND f.platform=? AND f.account=? AND f.day<=?
@@ -147,9 +149,13 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         // came from the data center instead of the management list.
         if(p.day<shift(through,-6)||Math.max(Date.parse(p.at),Number(last?.stamp)||0)>now-86400000)continue;
       }
-      if(!p.config&&p.reported)status.reportOnly++;
+      if(!p.config&&p.reportDay)status.reportOnly++;
       status.settingsDue++;
-      consider('settings',{day:p.day,plan:p.plan,refresh:!!p.config,needsFields:!p.reported&&!p.config,search:!!p.search});
+      // Older report dimensions are still valid for their own dates only. If
+      // a later daily arrived without dimensions, ask for that exact day.
+      consider('settings',{day:p.day,plan:p.plan,refresh:!!p.config,needsFields:p.reportDay!==p.day&&!p.config&&
+        !fieldGaps.confirmedAbsent(owner,p.day,p.plan,map.get('reportFields/'+p.day+'/'+p.plan)),
+        search:p.datedType?.slice(11)==='搜索'});
     }
     status.first=facts.findLast(r=>r.cents>0)?.day||'';
     if(origin)status.origin=origin;
@@ -304,9 +310,14 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     }
     return reserve(owner,task,items);
   }
-  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin,earlyLedger,localFinance,placements,details,videos,audience,liveScopes,extended,more,zeroCharts){
+  function next(owner,recheck,settings,retryRanges,historyOnly,retryDetail,projectColumn,combination,origin,earlyLedger,localFinance,placements,details,videos,audience,liveScopes,extended,more,zeroCharts,datedFields){
     const {status,pending,ad,reviews}=inspect(owner);
     const enabled=ad||localFinance;
+    if(!historyOnly&&datedFields===true){
+      const items=fieldGaps.next(owner);
+      if(items.length)return reserve(owner,{kind:'reportFields',start:items[0].day,end:items.at(-1).day,
+        fieldItems:items.map(({day,plan})=>({day,plan})),token:randomUUID()},items);
+    }
     if(enabled&&origin){
       // Upgrade a receipt made by an earlier runner without losing its
       // confirmed dates if the longer search is interrupted.
@@ -386,14 +397,16 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       const extraDue=extended&&!ad?Object.values(status.extra).reduce((n,x)=>n+x.total-x.done,0):0;
       const people=audience?status.audience.total-status.audience.done-status.audience.expired:0;
       const financial=enabled&&(pending.origin.length||status.ledger&&(status.ledger.checked<status.ledger.total||status.ledger.remaining||placements&&status.ledger.channelDue||details&&status.ledger.detailDone<status.ledger.detailCount||videos&&status.ledger.videoDone<status.ledger.videoCount)||status.issues.some(r=>r.kind==='origin'));
-      const count=people+extraDue+2*status.total-status.hours-status.pairs-status.paused-status.unavailable+(ad?status.dayCount-status.days:0)+Number(!!financial);
+      const fieldTotals=datedFields===true||datedFields==='status'?fieldGaps.status(owner):null;
+      const fieldDue=fieldTotals?fieldTotals.total-fieldTotals.present-fieldTotals.unavailable:0;
+      const count=fieldDue+people+extraDue+2*status.total-status.hours-status.pairs-status.paused-status.unavailable+(ad?status.dayCount-status.days:0)+Number(!!financial);
       const due=settings===true||settings==='status'?status.settingsDue:0;
       const note=due?'设置待补或刷新 '+due+' 个计划':'';
       const paused=status.paused?'保留工作台日报，暂停核对 '+status.paused+' 组':'';
       const unavailable=status.unavailable?'两张素材报表复核均为空，停止自动重试 '+status.unavailable+' 组':'';
       const spent=status.origin?.spent||status.ledger?.first;
       const wallet=!ad&&localFinance&&spent&&spent!==status.first?'账户流水最早消耗 '+spent:'';
-      const summary=[extraDue?'投放分析待补 '+extraDue+' 组':'',people?'人群待补 '+people+' 组':'',count>people+extraDue?'明细待重试 '+(count-people-extraDue)+' 组':'',note,paused,unavailable].filter(Boolean).join(' · ')||'可查明细已核对';
+      const summary=[fieldDue?'历史项目报表字段待补 '+fieldDue+' 份':'',extraDue?'投放分析待补 '+extraDue+' 组':'',people?'人群待补 '+people+' 组':'',count>people+extraDue+fieldDue?'明细待重试 '+(count-people-extraDue-fieldDue)+' 组':'',note,paused,unavailable].filter(Boolean).join(' · ')||'可查明细已核对';
       return {ok:true,status:[summary,wallet].filter(Boolean).join(' · '),
         pending:count+due,settingsOnly:count===0&&due>0&&status.paused===0};
     }
@@ -428,8 +441,13 @@ export function detailSyncStore(db,{write,ingest,delivery}){
       // A plan can occupy 24 hourly rows. Keep large lists manageable
       // without splitting a single date across separate reads.
       if(!ad&&kind==='hours'&&selected.length>=20&&item.day!==selected.at(-1).day)break;
-      if(burst&&!item.priority&&!repeat)break;
-      if(burst&&emptyRange&&!emptyReasons.has(item.reason))break;
+      if(burst&&(!item.priority&&!repeat||emptyRange&&!emptyReasons.has(item.reason))){
+        // Daily ranges must remain continuous. Material retries instead bind
+        // individual (day, plan) pairs; a new peer on the same day must not
+        // hide the chosen retry or cause an empty ticket.
+        if(kind==='days')break;
+        continue;
+      }
       if(item.attempt&&!first.attempt)continue;
       if(kind==='pairs'&&!ad&&item.plan!==first.plan){
         if(!group||first.attempt&&!(split(first)&&split(item)))continue;
@@ -456,7 +474,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     db.prepare("DELETE FROM detail_state WHERE owner=? AND kind IN ('chart','insights') AND day>=?").run(owner,floor);
     db.prepare('DELETE FROM insight_reports WHERE owner=? AND (day>=? OR ?)').run(owner,floor,Number(remove));
     db.prepare('DELETE FROM channel_details WHERE owner=? AND (day>=? OR ?)').run(owner,floor,Number(remove));
-    db.prepare("DELETE FROM detail_state WHERE owner=? AND kind='audienceFloor'").run(owner);
+    db.prepare("DELETE FROM detail_state WHERE owner=? AND kind IN ('audienceFloor','reportFields','reportFieldsTurn')").run(owner);
     db.prepare('DELETE FROM audience_reports WHERE owner=? AND (day>=? OR ?)').run(owner,floor,Number(remove));
     db.prepare("DELETE FROM detail_state WHERE owner=? AND kind='audience' AND day>=?").run(owner,floor);
     if(remove){
@@ -529,7 +547,7 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     check(owner&&owner===input.account&&valid(accountOf(owner).account),'桌面授权与账户不一致');
     if(input.op==='extra')return requestExtra(owner,inspect(owner).pending,input);
     if(input.op==='audience')return requestAudience(owner,inspect(owner).pending.audience,input,input.liveScopes===true,input.extended===true);
-    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true,input.earlyLedger===true,input.localFinance===true,input.channels===true||input.channels==='status'&&'status',input.channelDetails===true||input.channelDetails==='status'&&'status',input.channelVideos===true||input.channelVideos==='status'&&'status',input.audience===true||input.audience==='status'&&'status',input.liveScopes===true,input.extended===true,input.extra===true,input.zeroCharts===true);
+    if(input.op==='next')return next(owner,input.recheck===true,input.settings,input.retryRanges===true,input.historyOnly===true,input.retryDetail===true,input.projectColumn===true,input.combination===true,input.origin===true,input.earlyLedger===true,input.localFinance===true,input.channels===true||input.channels==='status'&&'status',input.channelDetails===true||input.channelDetails==='status'&&'status',input.channelVideos===true||input.channelVideos==='status'&&'status',input.audience===true||input.audience==='status'&&'status',input.liveScopes===true,input.extended===true,input.extra===true,input.zeroCharts===true,input.datedFields);
     const t=ticket.get(owner);
     check(t&&t.token===input.token&&t.expires>Date.now(),'明细任务已失效，请重新领取');
     const spec=JSON.parse(t.spec),{kind,start,end,planId,items}=spec;
@@ -542,6 +560,15 @@ export function detailSyncStore(db,{write,ingest,delivery}){
         save.run(owner,kind,kind==='settings'?'':r.day,r.plan,reason?(r.saved||''):kind==='settings'?String(Date.now()):r.stamp,attempt,
           reason?Date.now()+retryDelay(attempt):0,reason||receipt||'');
       };
+      if(kind==='reportFields'){
+        if(input.op==='failed'){
+          const reason=typeof input.reason==='string'&&Object.hasOwn(reasons,input.reason)?input.reason:'report';
+          fieldGaps.fail(owner,spec,reason);
+          return record(owner,title+' · '+reasons[reason]+'，保留缺口按退避重试');
+        }
+        check(input.op==='commit','历史项目字段任务操作无效');
+        return record(owner,title+fieldGaps.commit(owner,spec,input.report));
+      }
       if(input.op==='failed'){
         const reason=typeof input.reason==='string'&&input.reason!=='bothEmpty'&&Object.hasOwn(reasons,input.reason)?input.reason:'report';
         for(const item of items)done(item,reason);
@@ -930,5 +957,5 @@ export function detailSyncStore(db,{write,ingest,delivery}){
     check(data,'请刷新核对进度');
     return {day,channel,cents:videos?target.cents:part.cents,...JSON.parse(data.report)};
   }
-  return {call,placement,insights:q=>analysisReports.read(q,inspect),audience:q=>audiences.read(q,inspect),status:owner=>inspect(owner).status,reset,reviewed,checkRecheck,finishRecheck,supplement,reportFields:delivery.reportFields};
+  return {call,placement,insights:q=>analysisReports.read(q,inspect),audience:q=>audiences.read(q,inspect),status:owner=>({...inspect(owner).status,reportFieldCoverage:fieldGaps.status(owner)}),reset,reviewed,checkRecheck,finishRecheck,supplement,reportFields:delivery.reportFields};
 }

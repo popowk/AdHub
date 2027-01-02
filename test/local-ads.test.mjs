@@ -114,12 +114,13 @@ test('hourly preview replaces per-level totals without affecting daily reports',
 
 test('subject totals deduplicate IDs, separate same names and levels, exclude missing rows and refuse unknown IDs',t=>{
   const {store}=setup(t);
-  const second='9999123400000002',third='9999123400000003';
+  const second='9999123400000002',third='9999123400000003',credentials=new Map();
   for(const [i,id] of [account,second,third].entries()){
     const key=randomBytes(32).toString('hex');
     store.desktop.link({op:'pair',account:id,merchant:i<2?'55555':'55556',merchantName:'同名',accountName:'账户 '+i,
       fingerprint:createHash('sha256').update(key).digest('hex')});
     if(i===2)continue;
+    credentials.set(id,'Bearer '+key);
     const preview={project:{cents:100,impressions:5,clicks:2,conversions:1},video:null};
     store.desktop.receive('Bearer '+key,{...data,metric:i?'转化数':data.metric,account:id,preview,video:[{...row,cents:90}]});
   }
@@ -130,9 +131,21 @@ test('subject totals deduplicate IDs, separate same names and levels, exclude mi
   assert.equal(result.groups.length,2);
   assert.equal(result.groups[1].total,null);
   assert.equal(result.groups[0].rows.length,2);
-  assert.equal(stats([second],'material',1).total.cents,90);
+  assert.equal(result.total.conversions,null); // Do not turn two unknown historical bases into one.
+  assert.equal(result.groups[0].total.conversions,null);
+  assert.deepEqual(result.total.byBasis,[{platform:'local',metric:null,count:2,cents:602,impressions:170,clicks:12,conversions:null}]);
+  assert.deepEqual(result.groups[0].rows.map(r=>r.stats.conversions),[1,1]);
+  const single=stats([second],'material',1).total;
+  assert.equal(single.cents,90);assert.equal(single.metric,null);assert.equal(single.conversions,1);
   assert.equal(stats([account,second],'plan',0).total.cents,200);
-  assert.equal(stats([account,second],'plan',0).total.conversions,null);
+  const distinct=stats([account,second],'plan',0).total;
+  assert.equal(distinct.conversions,null);
+  assert.deepEqual(distinct.byBasis.map(b=>[b.metric,b.conversions]),[[data.metric,1],['转化数',1]]);
+  store.desktop.receive(credentials.get(second),{...data,account:second,preview:{project:{cents:100,impressions:5,clicks:2,conversions:0},video:null}});
+  const common=stats([account,second],'plan',0).total;
+  assert.equal(common.conversions,1);assert.equal(common.metric,data.metric);
+  assert.equal(common.byBasis.length,1);
+  assert.equal(stats([account,second],'plan',1).total.conversions,null); // No borrowing of today's metric.
   assert.equal(stats([account],'material',0).total,null);
   assert.throws(()=>stats([]),/勾选/);
   assert.throws(()=>stats(['987654']),/配对/);
@@ -159,8 +172,17 @@ test('ad and local can share the same numeric ID without sharing uploads, spend,
   const stats=accounts=>store.desktop.statistics({accounts,days:1,level:'plan'});
   assert.equal(stats([account]).total.cents,301);
   assert.equal(stats([ad]).total.cents,505);
-  assert.equal(stats([ad,account]).total.cents,806);
-  assert.equal(stats([ad,account]).groups.length,2);
+  const history=stats([ad,account]);
+  assert.equal(history.total.cents,806);assert.equal(history.groups.length,2);
+  assert.equal(history.total.conversions,null);
+  assert.deepEqual(history.total.byBasis.map(b=>[b.platform,b.metric,b.cents,b.conversions]).sort(),
+    [['ad',null,505,1],['local',null,301,1]]);
+  const preview={project:{cents:100,impressions:8,clicks:2,conversions:1},video:null};
+  send({...data,metric:'转化数',preview});upload({...v,project:[{...row,cents:505}],preview});
+  const current=store.desktop.statistics({accounts:[ad,account],days:0,level:'plan'}).total;
+  assert.equal(current.conversions,null);assert.equal(current.cents,200);
+  assert.deepEqual(current.byBasis.map(b=>[b.platform,b.metric,b.conversions]).sort(),
+    [['ad','转化数',1],['local','转化数',1]]);
   assert.equal(store.review({account,space:'live',level:'plan',platform:'ad',start:yesterday,end:yesterday}).objects[0].cost,5.05);
   store.desktop.link({op:'revoke',account:ad});
   assert(!store.desktop.owner(adAuth));
