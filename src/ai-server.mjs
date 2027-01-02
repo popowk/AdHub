@@ -4,7 +4,7 @@ import {check} from './domain.mjs'
 import {pack,unpack,keyFile} from './vault.mjs'
 
 const host='api.openai.com'
-export async function sendAnalysis(socket,key,{rows,model}){
+export async function sendAnalysis(socket,key,{rows,model,subscription}){
  const agent=new Agent({keepAlive:false,maxSockets:1})
  let connected=false
  agent.createConnection=()=>{
@@ -12,7 +12,7 @@ export async function sendAnalysis(socket,key,{rows,model}){
   connected=true
   return connect({socket,servername:host,rejectUnauthorized:true,ALPNProtocols:['http/1.1']})
  }
- const input='你是投放分析师。每行按 1 开始编号，列为消耗分、展示、点击、转化。每条建议对应单个计划，不使用行号描述，不合并计划。用实际指标分析效率，不推测原因，不自动调价。中文，金额转元。仅输出 JSON 数组，最多 3 条，格式 [{"index":正整数,"title":"标题","evidence":"数字依据","action":"建议","verify":"复核方式"}]。'+JSON.stringify(rows)
+ const input=subscription?'你是广告投放分析师。仅根据以下匿名数字，用中文为已结束周期写报告。days=自然日数；totals 为全部账户按平台的 [平台、账户数、消耗分、展示、点击]；sample 仅为消耗最高的至多20个账户，[编号、平台、消耗分、展示、点击、平台转化或留资]。平台0=本地推，1=巨量营销。不要跨账户合计转化数、比较不同口径的转化成本或把样本说成全部。不要臆测原因、趋势或更改预算；金额转元。只输出 JSON 对象 {"summary":"有实际数字的总结","actions":["建议或复核事项"]}，至多4条。'+JSON.stringify(subscription):'你是投放分析师。每行按 1 开始编号，列为消耗分、展示、点击、转化。每条建议对应单个计划，不使用行号描述，不合并计划。用实际指标分析效率，不推测原因，不自动调价。中文，金额转元。仅输出 JSON 数组，最多 3 条，格式 [{"index":正整数,"title":"标题","evidence":"数字依据","action":"建议","verify":"复核方式"}]。'+JSON.stringify(rows)
  try{
   const res=await new Promise((resolve,reject)=>{
    const req=request({hostname:host,path:'/v1/responses',method:'POST',agent,signal:AbortSignal.timeout(90000),
@@ -30,7 +30,7 @@ export async function sendAnalysis(socket,key,{rows,model}){
    if(data.status!=='completed')throw Error('incomplete')
    const text=data.output.flatMap(o=>o.content||[]).filter(o=>o.type==='output_text').map(o=>o.text).join('')
    const ideas=JSON.parse(text.replace(/^\s*```(?:json)?|```\s*$/g,''))
-   return {usage,ideas}
+   return subscription?{usage,report:ideas}:{usage,ideas}
   }catch{return {usage,error:'分析未完成或格式异常，未重试'}}
  }finally{agent.destroy()}
 }
@@ -52,15 +52,18 @@ export function serverAnalysis(ai,proxy,path,send=sendAnalysis){
   running=true
   try{
    if(!ai.credential()||!ai.route())return
-   for(const owner of ai.server(null,{op:'queue'})){
+   const jobs=[...ai.server(null,{op:'queue'}).map(id=>[id,false]),...ai.subQueue().map(id=>[id,true])]
+   for(const [owner,sub] of jobs){
+    const current=id=>sub?ai.subCurrent(owner,id):ai.current(owner,id)
+    const finish=r=>sub?ai.subFinish(owner,r):ai.server(owner,{op:'finish',...r})
     if(closed||!ai.credential()||!ai.route())break
     let task,socket,usage,stage='代理连接失败，未发送'
     try{
-     task=ai.server(owner,{op:'poll'})
+     task=sub?ai.subPoll(owner):ai.server(owner,{op:'poll'})
      if(!task.id)continue
      const version=proxy.version(),credential=ai.credential()
      socket=await proxy.dial()
-     if(closed||!ai.current(owner,task.id))continue
+     if(closed||!current(task.id))continue
      stage='配置已变更或无法解密，未发送'
      if(!version||version!==proxy.version()||credential!==ai.credential())throw Error('changed')
      const {secret}=unpack(vault(false),credential)
@@ -68,9 +71,9 @@ export function serverAnalysis(ai,proxy,path,send=sendAnalysis){
      const result=await send(socket,secret,task)
      usage=result.usage
      stage='建议格式错误或日报已变化，未重试'
-     if(!closed)ai.server(owner,{op:'finish',id:task.id,...result})
+     if(!closed&&current(task.id))finish({id:task.id,...result})
     }catch{
-     if(!closed&&task?.id&&ai.current(owner,task.id))ai.server(owner,{op:'finish',id:task.id,error:stage,usage})
+     if(!closed&&task?.id&&current(task.id))finish({id:task.id,error:stage,usage})
     }finally{socket?.destroy()}
    }
   }finally{running=false}

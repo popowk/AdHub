@@ -1,0 +1,73 @@
+// Offline UI acceptance: route the browser's HTTPS origin to the actual web
+// handler in-process. Fresh SQLite, synthetic ads, a fake model and no external
+// network, deployment, browser profile, production key or ad-platform access.
+import assert from 'node:assert/strict'
+import {mkdtempSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {createRequire} from 'node:module'
+import {createHash} from 'node:crypto'
+import {Readable} from 'node:stream'
+import {openStore} from '../src/store.mjs'
+import {createWeb} from '../src/web.mjs'
+import {serverAnalysis} from '../src/ai-server.mjs'
+
+const {chromium}=createRequire(import.meta.url)('playwright-core')
+const dir=mkdtempSync(join(tmpdir(),'adhub-ui-synthetic-')),dbPath=join(dir,'ui.sqlite')
+const origin='https://adhub-fixture.test',host='adhub-fixture.test',owner='10001',day='2027-01-03'
+const realNow=Date.now;let instant=Date.parse('2027-01-04T00:59:00Z')
+Date.now=()=>instant
+const env=process.env.ADHUB_PASSWORD
+process.env.ADHUB_PASSWORD='fixture-password-for-local-test'
+const db=openStore(dbPath),apps=[],external=[],calls=[]
+let browser
+try{
+ db.desktop.link({op:'pair',account:owner,merchant:'99381',merchantName:'测试主体',accountName:'测试投放账户',
+  fingerprint:createHash('sha256').update('synthetic-ui').digest('hex')})
+ db.desktop.saveLogin({id:'',remark:'测试登录',accounts:[owner],previous:[]})
+ db.importRows([{platform:'local',account:owner,level:'plan',day,objectId:'55555',name:'私有计划名',cost:4.56,impressions:84,clicks:4,conversions:1}])
+ const worker=serverAnalysis(db.ai,{version:()=>1,dial:async()=>({destroy(){}})},dbPath,async(_s,_k,t)=>{
+  calls.push(t);return {report:{summary:'本期消耗 4.56 元。',actions:['复核转化。']},usage:{input:54,output:17}}
+ })
+ apps.push(worker);worker.manage({op:'save',secret:'sk-'+'synthetic-key-do-not-use-0000'});db.ai.route('offline-test')
+ const app=createWeb({dbPath,host:'127.0.0.1',port:8787,origin,address:origin,sessions:new Map,states:new Map,attempts:new Map},
+  {status:()=>({}),action:()=>({})});apps.push(app)
+ browser=await chromium.launch({executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome'})
+ const page=await browser.newPage();page.setDefaultTimeout(8000)
+ await page.route('**/*',async route=>{
+  const r=route.request(),url=new URL(r.url())
+  if(url.origin!==origin){external.push(url.origin);await route.abort();return}
+  const headers=await r.allHeaders(),body=r.postDataBuffer(),req=Readable.from(body?[body]:[])
+  Object.assign(req,{url:url.pathname+url.search,method:r.method(),headers:{...headers,host},socket:{remoteAddress:'127.0.0.1'}})
+  let status=0,bytes,respond={}
+  await app.handle(req,{setHeader(k,v){respond[k]=v},writeHead(code,h={}){status=code;Object.assign(respond,h)},end(x){bytes=x}})
+  await route.fulfill({status,headers:respond,body:bytes||''})
+ })
+ await page.goto(origin+'/#ideas');await page.locator('input[type=password]').fill(process.env.ADHUB_PASSWORD)
+ await page.locator('#login button').click();await page.getByRole('button',{name:'OpenAI 分析',exact:true}).click()
+ await page.getByRole('button',{name:'分析订阅与历史报告'}).click()
+ await page.getByRole('heading',{name:'OpenAI 分析订阅'}).waitFor()
+ assert.deepEqual(await page.locator('#ais-kind option').allTextContents(),['登录账号','主体','广告账户'])
+ await page.selectOption('#ais-kind','subject');await page.locator('#ais-target option').filter({hasText:'测试主体'}).waitFor({state:'attached'})
+ await page.selectOption('#ais-period','month')
+ await page.getByText('北京时间 · 每月 1 日',{exact:false}).waitFor()
+ await page.selectOption('#ais-kind','account')
+ await page.selectOption('#ais-period','day')
+ await page.getByText('北京时间 · 每天',{exact:false}).waitFor()
+ page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'开启订阅'}).click()
+ assert.equal(db.ai.subscriptions({op:'list'}).subscriptions.length,0)
+ page.once('dialog',async d=>{assert.match(d.message(),/每周期最多一次/);await d.accept()})
+ await page.getByRole('button',{name:'开启订阅'}).click();await page.getByRole('button',{name:'更新订阅'}).waitFor()
+ assert.equal(calls.length,0);instant+=60000;await worker.tick();assert.equal(calls.length,1)
+ await page.getByRole('button',{name:'返回单账户分析'}).click();await page.getByRole('button',{name:'分析订阅与历史报告'}).click()
+ await page.locator('details summary').filter({hasText:'最近 1 期'}).click()
+ await page.locator('[data-ais-report]').click();await page.getByText('本期消耗 4.56 元。',{exact:true}).waitFor()
+ assert.ok(await page.locator('tbody tr').filter({hasText:'10001'}).count())
+ await page.getByRole('button',{name:'返回我的订阅'}).click();await page.getByRole('button',{name:'停用',exact:true}).click()
+ await page.locator('section .note').filter({hasText:'已停用'}).waitFor()
+ assert.deepEqual(external,[]);console.log('PASS: real login → all 3 scope menus → period choices → cancel/confirm → mocked scheduler → saved report → pause; no external network.')
+}finally{
+ await browser?.close();for(const a of apps.reverse())a.close();db.close();Date.now=realNow
+ if(env===undefined)delete process.env.ADHUB_PASSWORD;else process.env.ADHUB_PASSWORD=env
+ rmSync(dir,{recursive:true,force:true})
+}
