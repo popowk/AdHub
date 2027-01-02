@@ -12,7 +12,7 @@ export async function sendAnalysis(socket,key,{rows,model,subscription}){
   connected=true
   return connect({socket,servername:host,rejectUnauthorized:true,ALPNProtocols:['http/1.1']})
  }
- const input=subscription?'你是广告投放分析师。仅根据以下匿名数字，用中文为已结束周期写报告。days=自然日数；totals 为全部账户按平台的 [平台、账户数、消耗分、展示、点击]；sample 仅为消耗最高的至多20个账户，[编号、平台、消耗分、展示、点击、平台转化或留资]。平台0=本地推，1=巨量营销。不要跨账户合计转化数、比较不同口径的转化成本或把样本说成全部。不要臆测原因、趋势或更改预算；金额转元。只输出 JSON 对象 {"summary":"有实际数字的总结","actions":["建议或复核事项"]}，至多4条。'+JSON.stringify(subscription):'你是投放分析师。每行按 1 开始编号，列为消耗分、展示、点击、转化。每条建议对应单个计划，不使用行号描述，不合并计划。用实际指标分析效率，不推测原因，不自动调价。中文，金额转元。仅输出 JSON 数组，最多 3 条，格式 [{"index":正整数,"title":"标题","evidence":"数字依据","action":"建议","verify":"复核方式"}]。'+JSON.stringify(rows)
+ const input=subscription?'你是广告投放分析师。仅根据以下匿名数字，用中文为已结束周期写报告。days=自然日数；importOnly 是仅手工导入的账户数；非零时须说明仅分析已入库的值，不能证明上游完整性。totals 为全部账户按平台的 [平台、账户数、消耗分、展示、点击]；sample 仅为消耗最高的至多20个账户，[编号、平台、消耗分、展示、点击、平台转化或留资]。平台0=本地推，1=巨量营销。不要跨账户合计转化数、比较不同口径的转化成本或把样本说成全部。不要臆测原因、趋势或更改预算；金额转元。只输出 JSON 对象 {"summary":"有实际数字的总结","actions":["建议或复核事项"]}，至多4条。'+JSON.stringify(subscription):'你是投放分析师。每行按 1 开始编号，列为消耗分、展示、点击、转化。每条建议对应单个计划，不使用行号描述，不合并计划。用实际指标分析效率，不推测原因，不自动调价。中文，金额转元。仅输出 JSON 数组，最多 3 条，格式 [{"index":正整数,"title":"标题","evidence":"数字依据","action":"建议","verify":"复核方式"}]。'+JSON.stringify(rows)
  try{
   const res=await new Promise((resolve,reject)=>{
    const req=request({hostname:host,path:'/v1/responses',method:'POST',agent,signal:AbortSignal.timeout(90000),
@@ -70,6 +70,7 @@ export function serverAnalysis(ai,proxy,path,send=sendAnalysis){
      stage='OpenAI 请求结果未知，未重试'
      const result=await send(socket,secret,task)
      usage=result.usage
+     if(sub&&usage&&!closed)ai.subUsage(owner,task.id,usage) // an already-sent request can still be billed after pause
      stage='建议格式错误或日报已变化，未重试'
      if(!closed&&current(task.id))finish({id:task.id,...result})
     }catch{

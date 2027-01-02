@@ -28,7 +28,7 @@ export async function subscriptionDialog(ctx,chosen={}){
  ${scope?`<div class="formrow">${selectField('订阅范围','ais-kind',kindsInUse,kind)}${selectField('选择'+kinds[kind],'ais-target',Object.fromEntries(subset.map(s=>[s.target,s.label+' · '+(s.kind==='account'?s.target:s.count+' 个账户')])),scope.target)}</div>
  <div class="formrow">${selectField('分析周期','ais-period',cadences,cad)}${field('北京时间 · '+slot[cad],`<input id="ais-time" type="time" value="${e(cfg?.time||'09:00')}">`)}</div>
  ${selectField('模型 · 每百万输入 / 输出 tokens（美元）','ais-model',modelChoices,cfg?.model||'gpt-6-luna')}
- <small>保存后从下一个到点的周期开始，不追跑过往账单。每个周期最多调用一次，失败或结果未知不重发，缺日报先等补采。成员变更须重新确认。服务端密钥${d.serverKey?'已配置':'未配置'}，代理${d.serverProxy?'已配置':'未配置'}。</small>
+ <small>保存后从下一个到点的周期开始，不追跑过往账单。每个周期最多调用一次，失败或结果未知不重发，缺日报先等补采。开启的不同范围和周期单独计费，即便部分账户重叠。停用不撤回已发出的请求。成员变更须重新确认。服务端密钥${d.serverKey?'已配置':'未配置'}，代理${d.serverProxy?'已配置':'未配置'}。</small>
  <button id="ais-save" class="btn primary">${cfg?.enabled?'更新订阅':'开启订阅'}</button>`:'<p>没有可订阅的账户。先导入投放计划日报，或在账户管理中关联账号和主体。</p>'}
  <h3>我的订阅</h3>${rows||'<p class="note">暂未开启任何分析订阅。</p>'}</div>`)
  if(scope){
@@ -40,8 +40,9 @@ export async function subscriptionDialog(ctx,chosen={}){
    try{
     if(!d.serverKey||!d.serverProxy)throw Error('请先配置已有的专用密钥和服务端代理，再回来开启订阅')
     const time=pick('time').value,model=pick('model').value,[i,o]=prices[model]
+    const estimate=(input,output)=>'$'+((input*i+output*o)/1e6).toFixed(5)
     if(!time)throw Error('请选择执行时间')
-    const confirmed=confirm(`${kinds[kind]}：${scope.label}（${scope.count} 个广告账户）\n${cadences[cad]}，北京时间${slot[cad]} ${time}，每周期最多一次。\n${model} 输入 $${i}、输出 $${o} / 百万 tokens，输出上限 1,600。仅发送匿名统计，将持续使用服务端 API 计费，直至停用。确认开启？`)
+    const confirmed=confirm(`${kinds[kind]}：${scope.label}（${scope.count} 个广告账户）\n${cadences[cad]}，北京时间${slot[cad]} ${time}，每周期最多一次。\n${model} 输入 $${i}、输出 $${o} / 百万 tokens，输出上限 1,600。若每期输入约 500–2,000、输出约 200–1,600 tokens，单次参考 ${estimate(500,200)}–${estimate(2000,1600)}；非封顶价，以实际用量为准。多个范围或周期重叠会分别计费。仅发送匿名统计，将持续使用服务端 API 计费，直至停用。确认开启？`)
     if(!confirmed)return
     await call('save',{kind,target:scope.target,version:scope.version,cadence:cad,time,model,confirmed});await redraw({kind,target:scope.target,cadence:cad})
    }catch(err){showError(err)}finally{b.disabled=false}
@@ -55,9 +56,9 @@ export async function subscriptionDialog(ctx,chosen={}){
    const money=v=>(v/100).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})
    dialog('订阅报告 · '+s.label,`<div class="stack"><p>${e(cadences[s.cadence])} · ${e(r.start)} 至 ${e(r.end)} · ${e(r.state)}</p>
    ${r.report?`<p>${e(r.report.summary)}</p><ul>${r.report.actions.map(v=>'<li>'+e(v)+'</li>').join('')}</ul>`:''}
-   <small>本期完整计划汇总 · 转化按各平台原口径，不能跨账户合并。模型只收到各平台完整的消耗、展示、点击和最多 20 个匿名账户样本。</small>
+   <small>本期已入库计划汇总。已配对账户须有日报回执；纯手动导入的账户只能确认已入库数据，不能证明上游完整性。转化按各平台原口径，不能跨账户合并。模型只收到各平台完整的消耗、展示、点击和最多 20 个匿名账户样本。</small>
    <div class="scroll"><table><thead><tr><th>编号 / 广告账户</th><th>消耗（元）</th><th>展示</th><th>点击</th><th>转化 / 留资</th></tr></thead>
-   <tbody>${r.accounts.map((a,i)=>`<tr><td>${i+1} · ${e(a.name)} · ${e(a.owner)}</td><td>${money(a.values[0])}</td>${a.values.slice(1).map(n=>'<td>'+e(n)+'</td>').join('')}</tr>`).join('')}</tbody></table></div>
+   <tbody>${r.accounts.map((a,i)=>`<tr><td>${i+1} · ${e(a.name)} · ${e(a.owner)} · ${a.paired?'日报已核对':'仅手动导入'}</td><td>${money(a.values[0])}</td>${a.values.slice(1).map(n=>'<td>'+e(n)+'</td>').join('')}</tr>`).join('')}</tbody></table></div>
    ${r.usage?`<small>${e(r.model)}：输入 ${e(r.usage.input)} / 输出 ${e(r.usage.output)} tokens</small>`:''}
    <button class="btn" id="ais-back">返回我的订阅</button></div>`)
    pick('back').onclick=()=>redraw(s).catch(showError)

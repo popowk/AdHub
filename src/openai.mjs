@@ -112,7 +112,7 @@ export function openAIStore(db,review,propose,write){
   })
  }
  return {subscriptions:b=>write(()=>subs.control(b)),subQueue:subs.queue,subPoll:id=>write(()=>subs.poll(id)),
-  subCurrent:(id,job)=>write(()=>subs.current(id,job)),subFinish:(id,b)=>write(()=>subs.finish(id,b)),credential:value=>value===null?write(()=>{disableServer();credential(null)}):credential(value),
+  subUsage:(id,job,u)=>write(()=>subs.usage(id,job,u)),subCurrent:(id,job)=>write(()=>subs.current(id,job)),subFinish:(id,b)=>write(()=>subs.finish(id,b)),credential:value=>value===null?write(()=>{disableServer();credential(null)}):credential(value),
   server:(owner,b)=>write(()=>worker(owner,b,null,'server')),
   current:(owner,id)=>{const j=get(owner).job;return j?.executor==='server'&&j.id===id&&j.until>Date.now()},
   route,authorized,claimRoute,control:b=>write(()=>control(b)),worker:(owner,b,version)=>write(()=>worker(owner,b,version))}

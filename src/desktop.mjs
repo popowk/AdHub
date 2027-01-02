@@ -304,7 +304,9 @@ export function desktopStore(db,{write,ingest,detailSync}){
           live=' · 报表暂无今日数据';
         }
       }
-      if(tracked&&!recheck&&!supplement)for(let d=start;d<=end;d=shift(d,1))mark.run(account,d);
+      // For ads the validated desktop daily batch covers exactly one closed day.
+      // Persist it beyond the rolling 24 log entries (needed for calendar month reports).
+      if((tracked||ad)&&!recheck&&!supplement)for(let d=start;d<=end;d=shift(d,1))mark.run(account,d);
       const result=empty?'暂无投放数据'+(conflicts?'，保留 '+conflicts+' 条旧记录':''):
         '新增 '+created+'，更新 '+updated+'，相同 '+skipped+'，保留 '+conflicts+' · '+data.metric+live;
       // A repair has its own receipt. Keep the most recent scheduled daily

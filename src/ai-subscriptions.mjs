@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {check,shift,digest} from './domain.mjs'
-import {visible} from './subjects.mjs'
+import {visible,selected} from './subjects.mjs'
 import {prices} from '../public/openai.js'
 
 const cadences=['day','week','month'],types=['login','subject','account'],dayMs=86400000
@@ -59,8 +59,8 @@ export function subscriptions(db,authorized){
  const allowed=members=>members.every(m=>visible(target(m.owner)))
  const summarize=s=>({id:s.id,kind:s.kind,target:s.target,label:s.label,cadence:s.cadence,time:s.time,model:s.model,
   enabled:!!s.enabled,status:s.status,count:JSON.parse(s.members).length,version:s.version})
- const historyRows=db.prepare(`SELECT id,start,end,at,state,model,report IS NOT NULL AS hasReport,usage,expires FROM ai_subscription_runs WHERE subscription=? AND NOT EXISTS(SELECT 1 FROM json_each(metrics) WHERE NOT visible_account(value->>'platform',CASE WHEN value->>'platform'='ad' THEN substr(value->>'owner',4) ELSE value->>'owner' END)) ORDER BY end DESC LIMIT 12`)
- function history(s){return historyRows.all(s.id).map(({usage,expires,...rest})=>({...rest,
+ const historyRows=db.prepare(`SELECT id,start,end,at,state,model,report IS NOT NULL AS hasReport,usage,expires FROM ai_subscription_runs WHERE subscription=? AND NOT EXISTS(SELECT 1 FROM json_each(metrics) WHERE (? IS NOT NULL AND COALESCE(NULLIF(value->>'merchant',''),'unassigned')!=?) OR NOT visible_account(value->>'platform',CASE WHEN value->>'platform'='ad' THEN substr(value->>'owner',4) ELSE value->>'owner' END)) ORDER BY end DESC LIMIT 12`)
+ function history(s){const filter=selected()?.id||null;return historyRows.all(s.id,filter,filter).map(({usage,expires,...rest})=>({...rest,
   state:rest.state==='执行中'&&expires<=Date.now()?'结果未确认，未重试':rest.state,
   usage:usage?JSON.parse(usage):null}))}
  const accessible=(s,dirs)=>!!s&&allowed(JSON.parse(s.members))&&(!dirs.has(s.kind+'/'+s.target)||allowed(dirs.get(s.kind+'/'+s.target).members))
@@ -77,7 +77,10 @@ export function subscriptions(db,authorized){
   if(b.op==='list'){
    return {scopes:[...dirs.values()].filter(v=>allowed(v.members)).map(v=>({kind:v.kind,target:v.target,label:v.label,
     count:v.members.length,version:version(v.members)})),
-    subscriptions:all().filter(s=>accessible(s,dirs)).map(s=>({...summarize(s),history:history(s)}))}
+    subscriptions:all().filter(s=>accessible(s,dirs)).map(s=>{
+     const periods=history(s),expired=s.status==='执行中'&&periods[0]?.state==='结果未确认，未重试'
+     return {...summarize(s),status:expired?periods[0].state:s.status,history:periods}
+    })}
   }
   if(b.op==='report'){
    check(accessible(s,dirs),'找不到该订阅')
@@ -85,8 +88,8 @@ export function subscriptions(db,authorized){
    check(r,'找不到该期分析')
    const metrics=JSON.parse(r.metrics)
    // A membership revision never reveals earlier groups through a narrower subject filter.
-   check(allowed(metrics),'本期数据不属于当前主体')
-   return {start:r.start,end:r.end,model:r.model,at:r.at,state:r.state,report:r.report?JSON.parse(r.report):null,
+   check(allowed(metrics)&&(!selected()||metrics.every(m=>(m.merchant||'unassigned')===selected().id)),'本期数据不属于当前主体')
+   return {start:r.start,end:r.end,model:r.model,at:r.at,state:r.state==='执行中'&&r.expires<=Date.now()?'结果未确认，未重试':r.state,report:r.report?JSON.parse(r.report):null,
     usage:r.usage?JSON.parse(r.usage):null,accounts:metrics}
   }
   if(b.op==='pause'){
@@ -119,6 +122,9 @@ export function subscriptions(db,authorized){
  }
  const observed=db.prepare(`SELECT day,SUM(cents) cents,SUM(impressions) impressions,SUM(clicks) clicks,SUM(conversions) conversions
  FROM facts WHERE space='live' AND level='plan' AND platform=? AND account=? AND day BETWEEN ? AND ? GROUP BY day`)
+ const linkStatus=db.prepare('SELECT l.status,l.last,s.at FROM desktop_links l LEFT JOIN desktop_success s USING(account) WHERE l.account=?')
+ // Old helpers kept a bounded journal before durable per-day advertising receipts.
+ const receipts=db.prepare("SELECT substr(status,1,10) AS start,substr(status,14,10) AS end FROM desktop_logs WHERE account=? AND status GLOB '20??-??-?? 至 20??-??-?? · *'")
  const coverage=db.prepare('SELECT day FROM desktop_coverage WHERE account=? AND day BETWEEN ? AND ?')
  const recorded=db.prepare(`SELECT start,end FROM sync_runs WHERE platform=? AND account=? AND level='plan' AND start<=? AND end>=?
  AND EXISTS(SELECT 1 FROM json_each(parts) WHERE value->>'axis'='daily' AND value->>'status'='success')`)
@@ -129,12 +135,25 @@ export function subscriptions(db,authorized){
  function metrics(m,{start,end},days){
   const {platform,account}=target(m.owner),args=[platform,account]
   const seen=new Set(),sum=[0,0,0,0]
-  for(const r of observed.all(...args,start,end)){seen.add(r.day);for(const [n,k] of ['cents','impressions','clicks','conversions'].entries())sum[n]+=r[k]}
+  for(const r of observed.all(...args,start,end)){
+   if(!m.paired)seen.add(r.day) // imported account: report only what was actually imported
+   for(const [n,k] of ['cents','impressions','clicks','conversions'].entries())sum[n]+=r[k]
+  }
   check(sum.every(Number.isSafeInteger),'统计数值超出范围')
-  if(platform==='local')for(const r of coverage.all(account,start,end))seen.add(r.day)
-  for(const r of recorded.all(...args,end,start))for(let d=start>r.start?start:r.start;d<=end&&d<=r.end;d=shift(d,1))seen.add(d)
-  const blocked=!!issues.get(...args,start,end,...args,end,start,m.owner,start,end)
-  return {owner:m.owner,name:m.name,platform,values:sum,missing:days-seen.size,blocked}
+  const observe=(a,b)=>{for(let day=start>a?start:a;day<=end&&day<=b;day=shift(day,1))seen.add(day)}
+  for(const r of coverage.all(m.owner,start,end))seen.add(r.day)
+  for(const r of recorded.all(...args,end,start))observe(r.start,r.end)
+  let desktopBlocked=false
+  if(m.paired){
+   const link=linkStatus.get(m.owner)
+   const closedDay=t=>Number.isFinite(Date.parse(t))?shift(new Date(Date.parse(t)+8*3600000).toISOString().slice(0,10),-1):''
+   if(link?.at){const day=closedDay(link.at);if(day>=start&&day<=end)seen.add(day)}
+   for(const r of receipts.all(m.owner))observe(r.start,r.end)
+   const failed=closedDay(link?.last)
+   desktopBlocked=link?.status?.startsWith('同步失败')&&(!failed||failed>=start&&failed<=end)
+  }
+  const blocked=!!desktopBlocked||!!issues.get(...args,start,end,...args,end,start,m.owner,start,end)
+  return {owner:m.owner,name:m.name,merchant:m.merchant,platform,paired:m.paired,values:sum,missing:days-seen.size,blocked}
  }
  const due=(s,now)=>closedPeriod(s.cadence,s.time,now).end>s.afterEnd
  function queue(){return activeRows.all(Date.now()).filter(s=>due(s,Date.now())).map(s=>s.id)}
@@ -169,13 +188,17 @@ export function subscriptions(db,authorized){
   })
   check(totals.every(bucket=>bucket.every(Number.isSafeInteger)),'统计数值超出范围')
   const sample=rows.map((r,i)=>[i+1,r.platform==='local'?0:1,...r.values]).sort((a,b)=>b[2]-a[2]||a[0]-b[0]).slice(0,20)
-  return {id:job,model:s.model,subscription:{days,totals,sample}}
+  return {id:job,model:s.model,subscription:{days,importOnly:rows.filter(r=>!r.paired).length,totals,sample}}
+ }
+ const verifiedUsage=(r,u)=>u&&['input','output'].every(k=>Number.isSafeInteger(u[k])&&u[k]>=0)?{model:r.model,input:u.input,output:u.output}:null
+ function usage(id,job,value){
+  const r=runBy.get(job,id),u=r&&verifiedUsage(r,value)
+  if(u)db.prepare('UPDATE ai_subscription_runs SET usage=? WHERE id=? AND subscription=?').run(JSON.stringify(u),job,id)
  }
  function finish(id,b){
   const s=row(id),r=runBy.get(b.id,id)
   if(!s?.enabled||r?.state!=='执行中'||r.expires<=Date.now())return {status:'任务已失效'}
-  const u=b.usage&&['input','output'].every(k=>Number.isSafeInteger(b.usage[k])&&b.usage[k]>=0)?
-   {model:r.model,input:b.usage.input,output:b.usage.output}:null
+  const u=verifiedUsage(r,b.usage)
   const report=b.report
   const valid=report&&!Array.isArray(report)&&text(report.summary,1200)&&Array.isArray(report.actions)&&report.actions.length<=4&&
    report.actions.every(x=>text(x,350))
@@ -184,6 +207,6 @@ export function subscriptions(db,authorized){
    .run(state,!b.error&&valid?JSON.stringify({summary:report.summary,actions:report.actions}):null,u?JSON.stringify(u):null,b.id)
   status(id,state);return {status:state}
  }
- return {control,queue,poll,current,finish,disable:()=>{for(const s of all())if(s.enabled)pause(s.id,'服务端任务已停用')},
+ return {control,queue,poll,current,finish,usage,disable:()=>{for(const s of all())if(s.enabled)pause(s.id,'服务端任务已停用')},
   hasDaily:owner=>!!db.prepare("SELECT 1 FROM ai_subscriptions WHERE kind='account' AND target=? AND cadence='day' AND enabled=1").get(owner)}
 }

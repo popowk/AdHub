@@ -11,16 +11,19 @@ import {serverAnalysis} from '../src/ai-server.mjs'
 const owners=['10001','ad:10001','10002'],day='2027-01-03',model='gpt-6-luna'
 const start=Date.parse('2027-01-04T00:59:00Z')
 const synthetic='sk-'+'fixture-only-no-real-key-0000'
+const token=o=>createHash('sha256').update('fixture:'+o).digest('hex')
 const report={summary:'仅在审核后的期间观察指标。',actions:['核对计划。']}
 function pair(db,owner){
  const ad=owner.startsWith('ad:')
- db.desktop.link({op:'pair',account:owner,fingerprint:createHash('sha256').update(owner).digest('hex'),
+ db.desktop.link({op:'pair',account:owner,fingerprint:createHash('sha256').update(token(owner)).digest('hex'),
  merchant:ad?'ad:乙公司':'99881',merchantName:ad?'乙公司':'甲公司',accountName:'private-'+owner})
 }
-function ingest(db,owner,day,cents=200){
+function ingest(db,owner,day,cents=200,confirmed=true){
  const ad=owner.startsWith('ad:')
  db.importRows([{platform:ad?'ad':'local',account:owner.replace(/^ad:/,''),level:'plan',day,objectId:'55555',
   name:'PRIVATE-PLAN',cost:cents/100,impressions:cents?20:0,clicks:cents?4:0,conversions:cents?1:0}])
+ if(confirmed)db.desktop.receive('Bearer '+token(owner),{account:owner,start:day,today:'2027-01-04',metric:'转化数',
+  ...ad?{}:{historyVersion:1},project:[{day,objectId:'55555',name:'PRIVATE-PLAN',cents,impressions:cents?20:0,clicks:cents?4:0,conversions:cents?1:0}],video:[]})
 }
 function fixture(t,{ingested=owners,path=':memory:',send}={}){
  t.mock.timers.enable({apis:['Date'],now:start})
@@ -79,7 +82,7 @@ test('one anonymous request for a login group, results and actual usage preserve
  assert.deepEqual(ai.worker('10001',{op:'poll'}),{})
  await Promise.all([runner.tick(),runner.tick()]);await runner.tick()
  assert.equal(calls.length,1)
- assert.deepEqual(calls[0].subscription,{days:1,totals:[[0,1,200,20,4],[1,1,200,20,4]],sample:[[1,0,200,20,4,1],[2,1,200,20,4,1]]})
+ assert.deepEqual(calls[0].subscription,{days:1,importOnly:0,totals:[[0,1,200,20,4],[1,1,200,20,4]],sample:[[1,0,200,20,4,1],[2,1,200,20,4,1]]})
  assert.doesNotMatch(JSON.stringify(calls[0]),/private|10001|公司|运营登录|http|PRIVATE-PLAN/)
  const sub=list().subscriptions[0];assert.equal(sub.history.length,1)
  assert.equal(sub.history[0].state,'已完成');assert.equal(sub.history[0].usage.output,17)
@@ -123,4 +126,32 @@ test('unknown billing outcome survives process restart without retry',async t=>{
  const db2=openStore(path)
  try{assert.deepEqual(db2.ai.subQueue(),[]);assert.match(db2.ai.subscriptions({op:'list'}).subscriptions[0].history[0].state,/未知，未重试/)}
  finally{db2.close()}
+})
+
+test('a single paired fact is not a receipt; a desktop failure prevents spending until confirmed',async t=>{
+ const {ready,save,runner,db,list,advance,calls}=fixture(t,{ingested:[]});ready()
+ ingest(db,'10001',day,200,false)
+ save('account','10001','day');advance();await runner.tick()
+ assert.equal(calls.length,0);assert.match(list().subscriptions[0].status,/缺 1 个账户日/)
+ ingest(db,'10001',day)
+ db.desktop.failure('Bearer '+token('10001'),'报表读取未完成')
+ t.mock.timers.tick(300001);await runner.tick();assert.equal(calls.length,0)
+ assert.match(list().subscriptions[0].status,/1 个账户有待核对/)
+ ingest(db,'10001',day);t.mock.timers.tick(300001);await runner.tick();assert.equal(calls.length,1)
+})
+test('a manual import clearly reports limited source coverage across all seven days',async t=>{
+ const {ready,save,runner,db,advance,calls}=fixture(t,{ingested:[]});ready()
+ for(const d of ['2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01','2027-01-02','2027-01-03'])ingest(db,'90001',d,200,false)
+ save('account','90001','week');advance();await runner.tick()
+ assert.equal(calls.length,1);assert.deepEqual(calls[0].subscription,{days:7,importOnly:1,totals:[[0,1,1400,140,28]],sample:[[1,0,1400,140,28,7]]})
+})
+
+test('pausing after dispatch retains only confirmed token usage; no report and no repeat charge',async t=>{
+ let pause
+ const {ready,save,runner,ai,advance,list,calls}=fixture(t,{send(){pause();return {report,usage:{input:12,output:15}}}});ready()
+ const {id}=save('account','10001','day');pause=()=>ai.subscriptions({id,op:'pause'})
+ advance();await runner.tick();await runner.tick()
+ const [run]=list().subscriptions[0].history
+ assert.equal(calls.length,1);assert.equal(run.state,'已停用，未重试');assert.equal(run.usage.output,15)
+ assert.equal(ai.subscriptions({op:'report',id,run:run.id}).report,null)
 })

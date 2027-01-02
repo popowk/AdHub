@@ -23,9 +23,11 @@ const db=openStore(dbPath),apps=[],external=[],calls=[]
 let browser
 try{
  db.desktop.link({op:'pair',account:owner,merchant:'99381',merchantName:'测试主体',accountName:'测试投放账户',
-  fingerprint:createHash('sha256').update('synthetic-ui').digest('hex')})
+  fingerprint:createHash('sha256').update('1'.repeat(64)).digest('hex')})
  db.desktop.saveLogin({id:'',remark:'测试登录',accounts:[owner],previous:[]})
  db.importRows([{platform:'local',account:owner,level:'plan',day,objectId:'55555',name:'私有计划名',cost:4.56,impressions:84,clicks:4,conversions:1}])
+ db.desktop.receive('Bearer '+'1'.repeat(64),{account:owner,start:day,today:'2027-01-04',historyVersion:1,metric:'转化数',
+  project:[{day,objectId:'55555',name:'私有计划名',cents:456,impressions:84,clicks:4,conversions:1}],video:[]})
  const worker=serverAnalysis(db.ai,{version:()=>1,dial:async()=>({destroy(){}})},dbPath,async(_s,_k,t)=>{
   calls.push(t);return {report:{summary:'本期消耗 4.56 元。',actions:['复核转化。']},usage:{input:54,output:17}}
  })
@@ -51,7 +53,7 @@ try{
  await page.selectOption('#ais-kind','subject');await page.locator('#ais-target option').filter({hasText:'测试主体'}).waitFor({state:'attached'})
  await page.selectOption('#ais-period','month')
  await page.getByText('北京时间 · 每月 1 日',{exact:false}).waitFor()
- await page.selectOption('#ais-kind','account')
+ await page.selectOption('#ais-kind','account');await page.locator('#ais-target option').filter({hasText:'10001'}).waitFor({state:'attached'})
  await page.selectOption('#ais-period','day')
  await page.getByText('北京时间 · 每天',{exact:false}).waitFor()
  page.once('dialog',d=>d.dismiss());await page.getByRole('button',{name:'开启订阅'}).click()
